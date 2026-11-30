@@ -134,6 +134,7 @@ public class ExternalLoginUserResolverTests : IDisposable
         ExternalLoginUserResolution resolution = await _resolver.ResolveAsync(PROVIDER, "Analyst@Company.com", emailVerified: true, []);
 
         Assert.True(resolution.Succeeded);
+        Assert.False(resolution.SignedUp);
         Assert.Equal(user.Id, resolution.User!.Id);
     }
 
@@ -257,8 +258,19 @@ public class ExternalLoginUserResolverTests : IDisposable
         ExternalLoginUserResolution resolution = await resolver.ResolveAsync(PROVIDER, "newcomer@company.com", emailVerified: true, []);
 
         Assert.True(resolution.Succeeded);
+        Assert.True(resolution.SignedUp);
         Assert.Equal("newcomer@company.com", resolution.User!.Email);
         Assert.Equal([(PROVIDER, "newcomer@company.com")], signUp.Asked);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ASignUpThatFoundTheAccountAnotherSignInCreated_SignsInWithoutSigningUp()
+    {
+        ExternalLoginUserResolution resolution = await ResolverWith(new FindsTheAccountAnotherSignInCreated(_harness))
+            .ResolveAsync(PROVIDER, "newcomer@company.com", emailVerified: true, []);
+
+        Assert.True(resolution.Succeeded);
+        Assert.False(resolution.SignedUp);
     }
 
     [Fact]
@@ -317,6 +329,14 @@ public class ExternalLoginUserResolverTests : IDisposable
             Asked.Add((provider, email));
 
             return ExternalSignUpResult.Created(await harness.CreateUserAsync(email));
+        }
+    }
+
+    private sealed class FindsTheAccountAnotherSignInCreated(InMemoryIdentityHarness harness) : IExternalSignUp
+    {
+        public async Task<ExternalSignUpResult> SignUpAsync(string provider, string email, string? clientAddress, CancellationToken cancellationToken = default)
+        {
+            return ExternalSignUpResult.CreatedElsewhere(await harness.CreateUserAsync(email));
         }
     }
 

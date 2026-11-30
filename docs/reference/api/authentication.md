@@ -16,6 +16,8 @@ The IniaAi Platform uses OAuth 2.0 with OpenIddict for secure authentication. Th
 
 The token endpoint `POST /api/v1/connect/token` serves five grant types: `password`, `client_credentials`, `refresh_token`, `google` and `oidc`. This page documents each of them, plus the two-factor (MFA) step at `POST /api/v1/connect/token/mfa`. The `google` grant takes the same `credential` parameter as the `oidc` grant (see [OIDC SSO Authentication](../../features/user-management/sso-oidc.md)). Any other `grant_type` is refused with `400` and `error: "unsupported_grant_type"`, unless a module registered it: a module serves its own grant type through an `ICustomGrantHandler`, which decides who signs in, and the endpoint issues the tokens as for its own grants. The open build registers none.
 
+A sign-in that created the account adds `"signed_up": true` to the token answer, and every other sign-in leaves the field out. A module's grant says so with `CustomGrantResult.SignUp`, and a `google` or `oidc` sign-in when the module's `IExternalSignUp` created the account; a sign-up that found the account a racing sign-in had just created says nothing. The web app reads it to count sign-ups in Google Analytics ([Build & Deployment](../../architecture/frontend/build-and-deploy.md#content-security-policy)).
+
 
 **URL**: `/api/v1/connect/token`
 **Method**: `POST`

@@ -5,6 +5,7 @@ using IniaAi.WebApi.IntegrationTests.Builders;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using System.Net;
+using System.Text.Json;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace IniaAi.WebApi.IntegrationTests.Authorization;
@@ -31,6 +32,20 @@ public class CustomGrantTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.False(string.IsNullOrEmpty(await TestAccount.ReadTokenAsync(response, Parameters.AccessToken)));
         Assert.False(string.IsNullOrEmpty(await TestAccount.ReadTokenAsync(response, Parameters.RefreshToken)));
+        Assert.Null(await ReadSignedUpAsync(response));
+    }
+
+    [Fact]
+    public async Task AGrantThatCreatedTheAccount_SaysSoInTheTokenAnswer()
+    {
+        var api = new ClientBuilder(services => services.AddCustomGrant<SignsUpTheNamedAddress>(GRANT_TYPE));
+        await using TestAccount account = await TestAccount.CreateAsync(api);
+
+        HttpResponseMessage response = await RequestTokenAsync(api, account.User.Email!);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(string.IsNullOrEmpty(await TestAccount.ReadTokenAsync(response, Parameters.AccessToken)));
+        Assert.True(await ReadSignedUpAsync(response));
     }
 
     [Fact]
@@ -87,6 +102,21 @@ public class CustomGrantTests
                 [Parameters.Scope] = $"{Scopes.OfflineAccess} api",
             }),
             TestContext.Current.CancellationToken);
+    }
+
+    private static async Task<bool?> ReadSignedUpAsync(HttpResponseMessage response)
+    {
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+        return body.RootElement.TryGetProperty(AuthenticationController.SIGNED_UP_PARAMETER, out JsonElement signedUp) ? signedUp.GetBoolean() : null;
+    }
+
+    public sealed class SignsUpTheNamedAddress(UserManager<User> userManager) : ICustomGrantHandler
+    {
+        public async Task<CustomGrantResult> HandleAsync(CustomGrantRequest request, CancellationToken cancellationToken)
+        {
+            return CustomGrantResult.SignUp((await userManager.FindByEmailAsync(request.Parameters[EMAIL_PARAMETER]!))!);
+        }
     }
 
     public sealed class SignsInTheNamedAddress(UserManager<User> userManager) : ICustomGrantHandler

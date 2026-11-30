@@ -17,7 +17,8 @@ if [ -z "$AWS_WAF_INTEGRATION_URL" ]; then
     exit 0
 fi
 
-if ! printf '%s' "$AWS_WAF_INTEGRATION_URL" | grep -Eq '^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.awswaf\.com(/[A-Za-z0-9_-]+)*/?$'; then
+if [ "$(printf '%s' "$AWS_WAF_INTEGRATION_URL" | wc -l)" -ne 0 ] \
+    || ! printf '%s' "$AWS_WAF_INTEGRATION_URL" | grep -Eq '^https://[a-z0-9-]+(\.[a-z0-9-]+)*\.awswaf\.com(/[A-Za-z0-9_-]+)*/?$'; then
     echo "AWS_WAF_INTEGRATION_URL is \"$AWS_WAF_INTEGRATION_URL\", which is not an AWS WAF integration URL. Copy it from the web ACL's application integration page, such as https://abc123.edge.sdk.awswaf.com/abc123/def456, or leave it unset. The web container did not start. Correct the setting and start it again." >&2
     exit 1
 fi

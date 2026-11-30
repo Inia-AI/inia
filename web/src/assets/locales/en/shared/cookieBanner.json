@@ -1,0 +1,12 @@
+{
+  "heading": "Cookies on Inia AI",
+  "essential": "We use some essential cookies to make this app work.",
+  "analytics": "We'd also like to use Google Analytics cookies so we can see how people use the app and make it better.",
+  "accept": "Accept analytics cookies",
+  "reject": "Reject analytics cookies",
+  "view": "View cookies",
+  "accepted": "You've accepted analytics cookies. You can {settings} at any time.",
+  "rejected": "You've rejected analytics cookies. You can {settings} at any time.",
+  "changeSettings": "change your cookie settings",
+  "hide": "Hide cookie message"
+}

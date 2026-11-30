@@ -1,4 +1,5 @@
 <template>
+  <CookieBanner />
   <div v-if="isLoading" class="w-full h-full flex justify-center">
     <IniaLoader class="w-24" />
   </div>
@@ -29,6 +30,7 @@ import { SourceChainPanel, AgentActivityRail } from './components/organisms'
 import { useRouter, useRoute } from 'vue-router'
 import { ref, watch } from 'vue'
 import Toaster from '@/components/ui/toast/Toaster.vue'
+import CookieBanner from '@/components/organisms/CookieBanner/CookieBanner.vue'
 import { useColorMode } from '@vueuse/core'
 import { useRefreshToken } from '@/composables/refreshToken'
 import { withCapability } from '@/components/capabilities/withCapability'

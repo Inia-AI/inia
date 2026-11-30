@@ -1,0 +1,29 @@
+{
+  "title": "Cookies",
+  "intro": "Cookies are small files saved on your phone, tablet or computer when you visit a website. Inia AI uses cookies and similar storage in your browser to work and, if you agree, to measure how people use it.",
+  "essentialHeading": "Essential cookies",
+  "essentialIntro": "Essential cookies and storage make Inia AI work. We do not need to ask permission to use them. They:",
+  "essentialUses": {
+    "signedIn": "keep you signed in",
+    "preferences": "remember the organization you work in and your colour theme",
+    "draft": "keep a report you are setting up when the page reloads",
+    "firewall": "protect sign-in from automated attacks, where the app uses this protection",
+    "choice": "remember your cookie settings for one year"
+  },
+  "otherSites": "Other sites that the app sends you to, such as sign-in and payment pages, set their own cookies under their own policies.",
+  "analyticsHeading": "Analytics cookies (optional)",
+  "analyticsIntro": "With your permission, we use Google Analytics to count how many people visit Inia AI, how they found it, which pages they visit and whether they sign up. This helps us make the app better. We do not allow Google to use or share this information for its own purposes.",
+  "tableCaption": "Google Analytics cookies",
+  "name": "Name",
+  "purpose": "Purpose",
+  "expires": "Expires",
+  "visitorPurpose": "Tells Google Analytics whether you have visited before, so each visitor counts once",
+  "visitPurpose": "Keeps track of your current visit",
+  "twoYears": "2 years",
+  "question": "Do you want to accept analytics cookies?",
+  "yes": "Yes",
+  "no": "No",
+  "save": "Save cookie settings",
+  "saved": "You've set your cookie settings.",
+  "goBack": "Go back to the page you were looking at"
+}

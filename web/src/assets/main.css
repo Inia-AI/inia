@@ -426,8 +426,76 @@
    GLOBAL STYLES
    ======================================== */
 #app {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
+}
+
+.legal-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--spacing-xl, 2rem) var(--spacing-md, 1rem);
+  background: var(--bg-0);
+  color: var(--text-primary);
+}
+
+.legal-page__text {
+  max-width: 48rem;
+  margin: 0 auto;
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.legal-page__text h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  margin-bottom: var(--spacing-sm, 0.5rem);
+}
+
+.legal-page__text h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: var(--spacing-lg, 1.5rem) 0 var(--spacing-sm, 0.5rem);
+}
+
+.legal-page__text p,
+.legal-page__text ul {
+  margin-bottom: var(--spacing-sm, 0.75rem);
+}
+
+.legal-page__text ul {
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.legal-page__text table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--spacing-sm, 0.75rem) 0;
+  font-size: 0.85rem;
+}
+
+.legal-page__text th,
+.legal-page__text td {
+  border: 1px solid var(--stroke);
+  padding: 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.legal-page__text thead th {
+  background: var(--bg-1);
+  font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .legal-page__text table {
+    display: block;
+    overflow-x: auto;
+  }
 }
 
 /* Destructive treatment for cancel-run dropdown menu items.

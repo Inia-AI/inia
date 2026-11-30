@@ -666,7 +666,7 @@ const onReRun = async () => {
                    "Actions" + chevron-down. No action is treated as more
                    important than the others — they're all peers inside the
                    menu. -->
-              <div class="action-buttons">
+              <div class="action-buttons" data-report-part="actions">
                 <DropdownMenu @update:open="onActionsMenuOpenChange">
                   <DropdownMenuTrigger as-child>
                     <Button ref="actionsTrigger" variant="outline" size="sm">
@@ -826,7 +826,7 @@ const onReRun = async () => {
       />
 
       <div ref="reportBodyRef" class="content-layout" v-if="activeSection || activeDataOutput">
-        <nav class="sidebar-nav" :aria-label="$t('page.workflowDetails.sectionNav.label')">
+        <nav class="sidebar-nav" data-report-part="sections" :aria-label="$t('page.workflowDetails.sectionNav.label')">
           <div
             class="nav-menu"
             :class="!sideMenuExpanded && collapseNeeded && 'collapsed-menu'"
@@ -921,7 +921,7 @@ const onReRun = async () => {
         </div>
 
         <div class="w-full md:w-[calc(100%-336px)] pb-20">
-          <div class="card-panel">
+          <div class="card-panel" data-report-part="body">
           <div v-if="activeDataOutput" class="data-output-panel">
             <div class="section-heading-row">
               <h2 class="section-heading">

@@ -51,13 +51,13 @@ public enum ExternalLoginFailure
 /// <see cref="ExternalLoginFailure.SignUpRefused"/> failure, <paramref name="SignUpRefusal"/> is the
 /// sign-up's own refusal, which the token endpoint returns as it is.
 /// </summary>
-public record ExternalLoginUserResolution(User? User, ExternalLoginFailure? Failure, string? RejectedDomain = null, ExternalSignUpResult? SignUpRefusal = null)
+public record ExternalLoginUserResolution(User? User, ExternalLoginFailure? Failure, string? RejectedDomain = null, ExternalSignUpResult? SignUpRefusal = null, bool SignedUp = false)
 {
     public bool Succeeded => User is not null;
 
-    public static ExternalLoginUserResolution Success(User user)
+    public static ExternalLoginUserResolution Success(User user, bool signedUp = false)
     {
-        return new(user, null);
+        return new(user, null, SignedUp: signedUp);
     }
 
     public static ExternalLoginUserResolution Failed(ExternalLoginFailure failure, string? rejectedDomain = null)

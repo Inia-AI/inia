@@ -48,7 +48,7 @@ declare module 'vue-router' {
 }
 ```
 
-- `layout: 'blank'` selects a chrome-less layout (used by login, forgot-password, reset-password, 2FA, health).
+- `layout: 'blank'` selects a chrome-less layout (used by login, forgot-password, reset-password, 2FA, health and cookies).
 - `isPublic` bypasses the auth guard entirely.
 - `allowedRoles` drives role gating (see [Auth model](#authorization-roles-and-route-gating)).
 - `capability` names what the organization must be allowed to use (see [Capabilities](#capabilities-what-the-organization-may-use)).
@@ -69,8 +69,10 @@ Routes flagged `meta.isPublic` skip authentication:
 | `/reset-password` | `ResetPassword` | blank layout |
 | `/2fa-verify` | `TwoFactorVerify` | blank layout |
 | `/health` | `Health` | blank layout |
+| `/cookies` | `Cookies` | blank layout; what the app keeps in the browser, and the analytics choice where the deployment names a Google Analytics ID |
 
-No other route is public. A router test (`src/plugins/router/index.test.ts`) pins this list of five.
+No other route of the open build is public. A router test (`src/plugins/router/index.test.ts`) pins this list of six.
+
 
 ### Navigation guard
 

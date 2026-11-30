@@ -300,7 +300,7 @@ const handleCancel = () => {
 <style scoped>
 .two-factor-view {
   width: 100%;
-  height: 100vh;
+  height: 100%;
   background: var(--bg-0);
   display: flex;
   justify-content: center;

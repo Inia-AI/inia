@@ -10,6 +10,7 @@ import { signInFailure } from '@/lib/signInFailure'
 import { storeRefreshToken } from '@/lib/utils'
 import { destinationAfterSignIn } from '@/lib/signInDestination'
 import type { SignInTokens } from '@/api/authentication/schema'
+import { countSignUp } from '@/lib/analytics/signUp'
 
 const { mutateAsync: login } = API.Authentication.useLogin()
 
@@ -105,7 +106,8 @@ const onSubmit = async (data: { username: string; password: string }) => {
   }
 }
 
-const handleExternalLogin = async (tokenResponse: SignInTokens) => {
+const handleExternalLogin = async (tokenResponse: SignInTokens, method: string) => {
+  countSignUp(tokenResponse, method)
   localStorage.setItem('accessToken', tokenResponse.access_token)
   storeRefreshToken(tokenResponse.refresh_token)
   const expiry = (tokenResponse.expires_in ?? 3600) * 1000
@@ -132,7 +134,7 @@ const handleExternalLogin = async (tokenResponse: SignInTokens) => {
 <style scoped>
 .login-view {
   width: 100%;
-  height: 100vh;
+  height: 100%;
   overflow-y: auto;
   background: var(--bg-0);
   display: flex;

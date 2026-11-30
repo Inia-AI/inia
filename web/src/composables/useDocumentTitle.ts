@@ -3,7 +3,7 @@ import { useTitle } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
-const APP_NAME = 'Inia AI'
+export const APP_NAME = 'Inia AI'
 
 const itemName = ref<string>()
 let itemNameOwner: object | undefined

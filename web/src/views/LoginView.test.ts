@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { axiosError } from '@/test/helpers/axiosError'
+import { SIGN_IN_TOKENS } from '@/test/helpers/answerService'
+import { MEASUREMENT_ID, analyticsEvents, resetAnalytics } from '@/test/helpers/googleAnalytics'
+import { startGoogleAnalytics } from '@/lib/analytics/googleAnalytics'
 
 const { login, toast } = vi.hoisted(() => ({ login: vi.fn(), toast: vi.fn() }))
 
@@ -19,12 +22,16 @@ import LoginView from './LoginView.vue'
 
 const refusal = (status: number) => axiosError(status)
 
-const signIn = async () => {
+const mountView = () => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/', name: 'Home', component: { template: '<div />' } }],
   })
-  const wrapper = mount(LoginView, { global: { plugins: [router], stubs: { LoginForm: true } } })
+  return mount(LoginView, { global: { plugins: [router], stubs: { LoginForm: true } } })
+}
+
+const signIn = async () => {
+  const wrapper = mountView()
   wrapper.findComponent({ name: 'LoginForm' }).vm.$emit('submit', { username: 'analyst@example.com', password: 'secret' })
   await flushPromises()
 }
@@ -49,5 +56,19 @@ describe('LoginView', () => {
     await signIn()
 
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'page.login.errors.loginFailed' }))
+  })
+
+  it.each([
+    ['created the account', { ...SIGN_IN_TOKENS, signed_up: true }, [['event', 'sign_up', expect.objectContaining({ method: 'email-code' })]]],
+    ['signed in to an existing account', SIGN_IN_TOKENS, []],
+  ])('counts a sign-up with its method only when the sign-in %s', async (_, tokens, events) => {
+    startGoogleAnalytics(MEASUREMENT_ID)
+    onTestFinished(resetAnalytics)
+    const wrapper = mountView()
+
+    wrapper.findComponent({ name: 'LoginForm' }).vm.$emit('signed-in', tokens, 'email-code')
+    await flushPromises()
+
+    expect(analyticsEvents('sign_up')).toEqual(events)
   })
 })

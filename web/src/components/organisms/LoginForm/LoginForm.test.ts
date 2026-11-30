@@ -201,13 +201,13 @@ describe('LoginForm with a module sign-in method', () => {
     expect(wrapper.find('[data-testid="sign-in-divider"]').exists()).toBe(false)
   })
 
-  it('hands on the method\'s tokens, and tells the method while the sign-in finishes', async () => {
+  it('hands on the method\'s tokens with the method\'s name, and tells the method while the sign-in finishes', async () => {
     answerAuthentication({ [PROVIDERS_URL]: providers(SAMPLE) })
     const wrapper = await mountForm({ busy: true })
 
     await wrapper.get('[data-testid="sample-form"]').trigger('click')
 
-    expect(wrapper.emitted('signed-in')).toEqual([[TOKENS]])
+    expect(wrapper.emitted('signed-in')).toEqual([[TOKENS, SAMPLE.name]])
     expect(wrapper.get('[data-testid="sample-form"]').attributes('data-busy')).toBe('true')
   })
 })
@@ -305,12 +305,12 @@ describe('LoginForm with Google', () => {
     expect(wrapper.get('[data-testid="google-error"]').text()).toBe('page.login.errors.googleFailed')
   })
 
-  it('hands on the tokens of the listed method', async () => {
+  it('hands on Google\'s tokens as a Google sign-in, also beside a listed method', async () => {
     extensionPoints.signInMethods.push(sampleMethod)
 
     const wrapper = await signInWithGoogle({ status: 200, data: TOKENS })
 
-    expect(wrapper.emitted('signed-in')).toEqual([[TOKENS]])
+    expect(wrapper.emitted('signed-in')).toEqual([[TOKENS, 'google']])
   })
 
   it('shows the API\'s words when it refuses a Google account, and keeps the button', async () => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EN } from '@/assets/locales/en'
 import { focusTrigger, focused, mountLayout, press, pushMock, settle } from '@/test/helpers/layoutMenus'
+import { nameMeasurementId, resetAnalytics } from '@/test/helpers/googleAnalytics'
 
 vi.mock('vue-router', async () => (await import('@/test/helpers/layoutMenus')).vueRouterModule)
 vi.mock('@/api', async () => (await import('@/test/helpers/layoutMenus')).apiModule)
@@ -39,6 +40,22 @@ describe('DefaultLayout module pieces', () => {
     await press('ArrowDown')
 
     expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())).toEqual(['Profile', 'Module item', 'Logout'])
+  })
+
+  it.each([
+    ['names a Google Analytics ID', true, ['Profile', 'Cookie settings', 'Logout']],
+    ['names none', false, ['Profile', 'Logout']],
+  ])('offers Cookie settings in the account menu only where the deployment %s', async (_, measured, items) => {
+    if (measured) {
+      nameMeasurementId()
+    }
+    const wrapper = await mountLayout(DefaultLayout, EN)
+    await focusTrigger(wrapper, 'Open account menu')
+
+    await press('ArrowDown')
+
+    expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())).toEqual(items)
+    resetAnalytics()
   })
 
   it('mounts each overlay a module registers once, with the page', async () => {

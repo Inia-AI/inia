@@ -250,6 +250,7 @@ const getFileIcon = (extension: string | undefined) => {
         v-for="section in documentSections"
         :key="section.value"
         :value="section.value"
+        :data-report-part="section.value === 'generated' ? 'generated-documents' : undefined"
         class="meta-section-accordion-item meta-section"
       >
         <AccordionTrigger

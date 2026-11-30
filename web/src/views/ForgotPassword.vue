@@ -92,7 +92,7 @@ const handleLoginNow = () => {
 /* Full-height centered layout */
 .forgot-password-view {
   width: 100%;
-  height: 100vh;
+  height: 100%;
   background: var(--bg-0);
   display: flex;
   justify-content: center;

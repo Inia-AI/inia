@@ -17,30 +17,24 @@ afterEach(() => {
 })
 
 describe('ThemeToggle', () => {
-  it('renders a button with an accessible label', () => {
+  it('is a switch named Dark mode', () => {
     const wrapper = mount(ThemeToggle)
-    const button = wrapper.get('button')
-    expect(button.attributes('aria-label')).toBe('Switch to light mode')
+    const toggle = wrapper.get('button')
+    expect(toggle.attributes('role')).toBe('switch')
+    expect(toggle.attributes('aria-label')).toBe('Dark mode')
   })
 
-  it('toggles the theme on click', async () => {
+  it('switches the theme on click and says whether dark mode is on', async () => {
     const wrapper = mount(ThemeToggle)
     const store = useThemeStore()
     expect(store.theme).toBe('dark')
+    expect(wrapper.get('button').attributes('aria-checked')).toBe('true')
 
     await wrapper.get('button').trigger('click')
     expect(store.theme).toBe('light')
-    expect(wrapper.get('button').attributes('aria-label')).toBe('Switch to dark mode')
+    expect(wrapper.get('button').attributes('aria-checked')).toBe('false')
 
     await wrapper.get('button').trigger('click')
     expect(store.theme).toBe('dark')
-  })
-
-  it('shows a sun icon in dark mode and a moon in light mode', async () => {
-    const wrapper = mount(ThemeToggle)
-    expect(wrapper.text()).toContain('☀')
-
-    await wrapper.get('button').trigger('click')
-    expect(wrapper.text()).toContain('🌙')
   })
 })

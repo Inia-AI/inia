@@ -68,6 +68,7 @@ public class ExternalLoginUserResolver : IExternalLoginUserResolver
         }
 
         User? user = await _userManager.FindByEmailAsync(email);
+        bool signedUp = false;
         if (user is null)
         {
             ExternalSignUpResult signUp = await _signUp.SignUpAsync(provider, email, clientAddress);
@@ -78,6 +79,7 @@ public class ExternalLoginUserResolver : IExternalLoginUserResolver
             }
 
             user = signUp.User;
+            signedUp = signUp.SignedUp;
         }
 
         if (user is null)
@@ -104,7 +106,7 @@ public class ExternalLoginUserResolver : IExternalLoginUserResolver
             return ExternalLoginUserResolution.Failed(ExternalLoginFailure.LockedOut);
         }
 
-        return ExternalLoginUserResolution.Success(user);
+        return ExternalLoginUserResolution.Success(user, signedUp);
     }
 
     public async Task LinkLoginIfNeededAsync(User user, string provider, string providerKey)

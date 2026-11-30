@@ -90,6 +90,7 @@
             class="hamburger-trigger"
             :aria-label="menuFits ? $t('shared.layout.openTools') : $t('shared.layout.openNavigation')"
             :aria-expanded="menuFits ? drawerOpen : sidebarOpen"
+            :data-tour-part="menuFits ? undefined : 'menu'"
             @click="openPanel"
           >
             <IniaIcon name="bars" class="hamburger-icon" />
@@ -105,7 +106,7 @@
         </div>
 
         <div class="desktop-nav" :class="{ 'desktop-nav--collapsed': !menuFits }" :inert="!menuFits || undefined">
-          <div ref="headerMenu" class="desktop-nav-items">
+          <div ref="headerMenu" class="desktop-nav-items" data-tour-part="navigation">
             <template v-for="(item, idx) in mainMenuItems" :key="idx">
               <DropdownMenu v-if="item.children">
                 <DropdownMenuTrigger as-child>
@@ -193,6 +194,9 @@
                 $t('shared.layout.profile')
               }}</DropdownMenuItem>
               <component :is="item" v-for="(item, index) in extensionPoints.userMenuItems" :key="index" />
+              <DropdownMenuItem v-if="measuresAnalytics" class="cursor-pointer" @click="router.push(COOKIES_PATH)">{{
+                $t('shared.layout.cookieSettings')
+              }}</DropdownMenuItem>
               <DropdownMenuItem class="cursor-pointer" @click="onLogout">{{
                 $t('shared.layout.logout')
               }}</DropdownMenuItem>
@@ -239,6 +243,8 @@ import API from '@/api'
 import { IniaSelect } from '@/components/molecules'
 import { activeOrganizationId, hasAnyRole, hasMultipleTenants } from '@/lib/utils'
 import { signOut } from '@/lib/signOut'
+import { googleAnalyticsId } from '@/lib/analytics/googleAnalytics'
+import { COOKIES_PATH } from '@/lib/routes'
 import { extensionPoints, type DrawerLink, type MenuLink } from '@/modules/extensionPoints'
 import { useMyReviewCounts } from '@/composables/useMyReviewCounts'
 import { useCurrentUserRoles } from '@/composables/useCurrentUserRoles'
@@ -255,6 +261,7 @@ const shouldFetchTenants = ref(hasMultipleTenants())
 const { data: userTenants } = API.Users.useGetTenants(shouldFetchTenants)
 
 const router = useRouter()
+const measuresAnalytics = googleAnalyticsId() !== null
 
 const sidebarOpen = ref(false)
 const drawerOpen = ref(false)
@@ -477,7 +484,8 @@ const onDownloadLog = async () => {
    ======================================== */
 .layout-container {
   display: flex;
-  height: 100vh;
+  flex: 1 1 0;
+  min-height: 0;
   width: 100%;
   background: var(--bg-0);
 }

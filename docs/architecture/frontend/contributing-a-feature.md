@@ -290,8 +290,8 @@ Because `data`, `page`, and `orderBy` are `defineModel`/`useModel` bindings, the
 
 | Key | Effect |
 |---|---|
-| `layout: 'blank'` | Chrome-less layout (login, 2FA, callback, health) |
-| `isPublic: true` | Bypass the auth guard entirely (the sign-in pages and the health check only) |
+| `layout: 'blank'` | Chrome-less layout (login, 2FA, callback, health, cookies) |
+| `isPublic: true` | Bypass the auth guard entirely (the sign-in pages, the cookies page and the health check only) |
 | `allowedRoles: readonly string[]` | Allow-list — access only if the user holds one listed role; **no** admin bypass |
 
 Roles come from `ROLES` and the composite lists in `src/constants/roles.ts`. A route that admits an admin lists `ADMIN` and `SUPER_ADMIN` itself:

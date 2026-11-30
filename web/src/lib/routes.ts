@@ -11,3 +11,5 @@ export const reportRoute = (id: string): RouteLocationRaw => ({
   name: 'WorkflowDetails',
   params: { id, action: WorkflowOutputRouteAction.Edit },
 })
+
+export const COOKIES_PATH = '/cookies'

@@ -21,22 +21,32 @@ public interface IExternalSignUp
 /// </summary>
 public sealed record ExternalSignUpResult
 {
-    private ExternalSignUpResult(User? user, string? error, string? errorDescription)
+    private ExternalSignUpResult(User? user, string? error, string? errorDescription, bool signedUp = false)
     {
         User = user;
         Error = error;
         ErrorDescription = errorDescription;
+        SignedUp = signedUp;
     }
 
     public static readonly ExternalSignUpResult None = new(null, null, null);
 
     public User? User { get; }
 
+    /// <summary>Whether this sign-up created <see cref="User"/>, rather than finding it.</summary>
+    public bool SignedUp { get; }
+
     public string? Error { get; }
 
     public string? ErrorDescription { get; }
 
     public static ExternalSignUpResult Created(User user)
+    {
+        return new(user, null, null, signedUp: true);
+    }
+
+    /// <summary>The account of the address, which a sign-in that raced this one created first.</summary>
+    public static ExternalSignUpResult CreatedElsewhere(User user)
     {
         return new(user, null, null);
     }

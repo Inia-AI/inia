@@ -15,14 +15,14 @@ describe('router', () => {
 
   afterEach(() => clearAuthToken())
 
-  it('lets a signed-out visitor reach only the sign-in and password-reset pages and the health check', () => {
+  it('lets a signed-out visitor reach only the sign-in, password-reset and cookies pages and the health check', () => {
     const publicPaths = router
       .getRoutes()
       .filter(route => route.meta.isPublic)
       .map(route => route.path)
       .sort()
 
-    expect(publicPaths).toEqual(['/2fa-verify', '/forgot-password', '/health', '/login', '/reset-password'])
+    expect(publicPaths).toEqual(['/2fa-verify', '/cookies', '/forgot-password', '/health', '/login', '/reset-password'])
   })
 
   it('shows the not-found page at an address no page serves, so a bookmark to a removed page does not open an empty screen', () => {

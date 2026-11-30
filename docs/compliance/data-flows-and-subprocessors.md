@@ -63,6 +63,7 @@ These fire only when a workflow contains the block or the feature is in use. Tre
 | Any public host a workflow names | Web API Call block | The request the block's templates render, which can carry earlier block outputs drawn from documents. Internal addresses are refused unless `AllowedInternalHosts` lists them ([Calling an internal service](../operations/internal-service-calls.md)) |
 | The mail provider (SMTP or SendGrid) | Emailed sign-in codes and password-reset mails | The recipient address and the code or reset link |
 | Google or the OIDC identity provider | Google or OIDC sign-in | The sign-in exchange; the platform receives the user's identity claims |
+| Google Analytics (`www.googletagmanager.com`, `*.google-analytics.com`) | The web container's `GOOGLE_ANALYTICS_ID`, and only from a browser whose user pressed **Accept analytics cookies** | From the user's browser, not the platform: the pages visited, by route pattern and title with no ids, query or item names, how the user arrived, clicks, sign-up events with the sign-in method, device and browser type, and a random identifier in the `_ga` cookie. No document content, report content or account details ([Build & Deployment](../architecture/frontend/build-and-deploy.md#content-security-policy)) |
 
 
 There is no Google search, SerpAPI or external PDF generation service, and no setting for one.

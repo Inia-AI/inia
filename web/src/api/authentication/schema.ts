@@ -59,4 +59,5 @@ export interface SignInTokens {
   token_type: string
   expires_in: number
   refresh_token?: string
+  signed_up?: boolean
 }

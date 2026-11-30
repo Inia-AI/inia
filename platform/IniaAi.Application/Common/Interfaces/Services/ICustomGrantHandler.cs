@@ -23,17 +23,20 @@ public sealed record CustomGrantRequest(
     IReadOnlyDictionary<string, string?> Parameters,
     string? ClientAddress);
 
-/// <summary>The user the grant signs in, or the OAuth error that refuses it.</summary>
+/// <summary>The user the grant signs in, and whether this sign-in created the account, or the OAuth error that refuses it.</summary>
 public sealed record CustomGrantResult
 {
-    private CustomGrantResult(User? user, string? error, string? errorDescription)
+    private CustomGrantResult(User? user, string? error, string? errorDescription, bool signedUp = false)
     {
         User = user;
         Error = error;
         ErrorDescription = errorDescription;
+        SignedUp = signedUp;
     }
 
     public User? User { get; }
+
+    public bool SignedUp { get; }
 
     public string? Error { get; }
 
@@ -42,6 +45,12 @@ public sealed record CustomGrantResult
     public static CustomGrantResult SignIn(User user)
     {
         return new(user, null, null);
+    }
+
+    /// <summary>Signs in <paramref name="user"/>, whose account this sign-in created.</summary>
+    public static CustomGrantResult SignUp(User user)
+    {
+        return new(user, null, null, signedUp: true);
     }
 
     public static CustomGrantResult Refuse(string error, string errorDescription)

@@ -134,19 +134,28 @@ describe('the web image proxy', () => {
 // The scripts take the config and page paths and rewrite through a temp file so these tests can run them on a macOS host.
 const CSP_SCRIPT = path.join(ROOT, 'docker', '41-content-security-policy.sh')
 const WAF_SCRIPT = path.join(ROOT, 'docker', '42-aws-waf-integration.sh')
+const ANALYTICS_SCRIPT = path.join(ROOT, 'docker', '43-google-analytics.sh')
 const DEFAULT_CONNECT_SRC = "'self' https:"
 const NARROW_CONNECT_SRC = "'self' https://accounts.google.com"
 const WAF_URL = 'https://abc123.edge.sdk.awswaf.com/abc123/def456'
 const WAF_SOURCE = 'https://*.awswaf.com'
-const policyWith = (connectSrc: string, wafSource?: string) => {
-  const waf = wafSource ? ` ${wafSource}` : ''
-  return `default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client${waf}; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${connectSrc}${waf}; frame-src 'self' blob: https://accounts.google.com/gsi/; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+const ANALYTICS_ID = 'G-ABC123DEF4'
+const ANALYTICS = {
+  script: ' https://www.googletagmanager.com',
+  img: ' https://www.googletagmanager.com https://*.google-analytics.com',
+  connect: ' https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com',
 }
-const headerLine = (name: string, connectSrc: string, wafSource?: string) => `    add_header ${name} "${policyWith(connectSrc, wafSource)}" always;`
+const NO_ANALYTICS = { script: '', img: '', connect: '' }
+const policyWith = (connectSrc: string, wafSource?: string, analytics = NO_ANALYTICS) => {
+  const waf = wafSource ? ` ${wafSource}` : ''
+  return `default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client${waf}${analytics.script}; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:${analytics.img}; font-src 'self' data:; connect-src ${connectSrc}${waf}${analytics.connect}; frame-src 'self' blob: https://accounts.google.com/gsi/; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+}
+const headerLine = (name: string, connectSrc: string, wafSource?: string, analytics = NO_ANALYTICS) =>
+  `    add_header ${name} "${policyWith(connectSrc, wafSource, analytics)}" always;`
 const TODAYS_CSP_LINE = headerLine('Content-Security-Policy', DEFAULT_CONNECT_SRC)
 const TODAYS_PAGE = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 
-// Runs the start-up scripts in the container's order, 41 then 42, on copies of the config and the page, once per
+// Runs the start-up scripts in the container's order, 41, 42 then 43, on copies of the config and the page, once per
 // start. A script that refuses stops the rest, as it stops the container; a policy still holding a placeholder is not sent.
 const startUp = (env: Record<string, string>, starts = 1) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-start-up-test-'))
@@ -163,6 +172,9 @@ const startUp = (env: Record<string, string>, starts = 1) => {
     }
     if (result.status === 0) {
       result = spawnSync('sh', [WAF_SCRIPT, conf, page], { encoding: 'utf8', env: scriptEnv })
+    }
+    if (result.status === 0) {
+      result = spawnSync('sh', [ANALYTICS_SCRIPT, conf, page], { encoding: 'utf8', env: scriptEnv })
     }
   }
   const cspLines = fs.readFileSync(conf, 'utf8').split('\n')
@@ -233,7 +245,7 @@ describe('the content security policy the container sends', () => {
     },
   )
 
-  it.each(['CSP_CONNECT_SRC_PLACEHOLDER', 'AWS_WAF_SOURCE_PLACEHOLDER', 'PROXY_BACKEND_URL_PLACEHOLDER', 'RESOLVER_PLACEHOLDER'])(
+  it.each(['CSP_CONNECT_SRC_PLACEHOLDER', 'AWS_WAF_SOURCE_PLACEHOLDER', 'GOOGLE_ANALYTICS_CONNECT_SRC_PLACEHOLDER', 'PROXY_BACKEND_URL_PLACEHOLDER', 'RESOLVER_PLACEHOLDER'])(
     'refuses CSP_CONNECT_SRC with the placeholder %s',
     (placeholder) => {
       const { status, stderr, cspLines } = applyCsp({ CSP_CONNECT_SRC: `'self' ${placeholder}` })
@@ -294,6 +306,7 @@ describe('the AWS WAF integration the container adds', () => {
     ['a space', 'https://abc123.edge.sdk.awswaf.com/abc 123'],
     ['a pipe', 'https://abc123.edge.sdk.awswaf.com/abc|123'],
     ['a query', 'https://abc123.edge.sdk.awswaf.com/abc123?x=1'],
+    ['a line break', 'https://abc123.edge.sdk.awswaf.com/abc123\n"><script>'],
   ])('refuses an AWS_WAF_INTEGRATION_URL with %s, sends no policy and leaves the page alone', (_, url) => {
     const { status, stderr, cspLines, page } = startUp({ AWS_WAF_INTEGRATION_URL: url })
 
@@ -313,6 +326,53 @@ const cspHeaders = async (port: string) => {
     return String(error)
   }
 }
+
+describe('the Google Analytics the container allows', () => {
+  it('changes neither the policy nor the page when GOOGLE_ANALYTICS_ID is unset or empty', () => {
+    for (const env of [{}, { GOOGLE_ANALYTICS_ID: '' }]) {
+      expect(startUp(env)).toEqual({ status: 0, stderr: '', cspLines: [TODAYS_CSP_LINE], page: TODAYS_PAGE })
+    }
+  })
+
+  it('names the measurement ID in the page and lets the tag script load and report to Google Analytics', () => {
+    const { status, stderr, cspLines, page } = startUp({ GOOGLE_ANALYTICS_ID: ANALYTICS_ID })
+
+    expect({ status, stderr, cspLines }).toEqual({ status: 0, stderr: '', cspLines: [headerLine('Content-Security-Policy', DEFAULT_CONNECT_SRC, undefined, ANALYTICS)] })
+    expect(page).toBe(TODAYS_PAGE.replace('</head>', `<meta name="google-analytics-id" content="${ANALYTICS_ID}"></head>`))
+  })
+
+  it('names the measurement ID once and leaves the policy as it was when the container restarts', () => {
+    expect(startUp({ GOOGLE_ANALYTICS_ID: ANALYTICS_ID }, 2)).toEqual(startUp({ GOOGLE_ANALYTICS_ID: ANALYTICS_ID }))
+  })
+
+  it('adds Google Analytics beside AWS WAF to both policies in report-only mode', () => {
+    const { cspLines } = startUp({ GOOGLE_ANALYTICS_ID: ANALYTICS_ID, AWS_WAF_INTEGRATION_URL: WAF_URL, CSP_MODE: 'report-only', CSP_CONNECT_SRC: NARROW_CONNECT_SRC })
+
+    expect(cspLines).toEqual([
+      headerLine('Content-Security-Policy', DEFAULT_CONNECT_SRC, WAF_SOURCE, ANALYTICS),
+      headerLine('Content-Security-Policy-Report-Only', NARROW_CONNECT_SRC, WAF_SOURCE, ANALYTICS),
+    ])
+  })
+
+  it.each([
+    ['an ID of another Google product', 'UA-12345-1'],
+    ['lower case', 'g-abc123def4'],
+    ['a quote', 'G-ABC123"DEF4'],
+    ['a space', 'G-ABC123 DEF4'],
+    ['a pipe', 'G-ABC123|DEF4'],
+    ['markup', 'G-ABC123"><script>'],
+    ['a line break', 'G-ABC123DEF4\n"><script>'],
+  ])('refuses a GOOGLE_ANALYTICS_ID with %s, sends no policy and leaves the page alone', (_, id) => {
+    const { status, stderr, cspLines, page } = startUp({ GOOGLE_ANALYTICS_ID: id })
+
+    expect(status).not.toBe(0)
+    expect(stderr).toBe(
+      `GOOGLE_ANALYTICS_ID is "${id}", which is not a Google Analytics measurement ID. Copy it from the web data stream's details in Google Analytics, such as G-ABC123DEF4, or leave it unset. The web container did not start. Correct the setting and start it again.\n`,
+    )
+    expect(cspLines).toEqual([])
+    expect(page).toBe(TODAYS_PAGE)
+  })
+})
 
 describe('the web image content security policy', () => {
   it.runIf(HAS_DOCKER || process.env.CI)(

@@ -3,6 +3,7 @@ import { clearSignIn, isTokenValid, hasAnyRole, hasOrganization } from '../../li
 import { withReportsListExtensions } from '../../modules/extensionPoints'
 import { hasCapability } from '../../lib/capabilityCheck'
 import { CAPABILITIES } from '../../constants/capabilities'
+import { COOKIES_PATH } from '../../lib/routes'
 import {
   ADMIN_AND_OPERATOR_ROLES,
   EDITOR_ROLES,
@@ -33,6 +34,7 @@ const CreateWorkflow = () => import('../../views/CreateWorkflow.vue')
 const ForgotPassword = () => import('../../views/ForgotPassword.vue')
 const ResetPassword = () => import('../../views/ResetPassword.vue')
 const Health = () => import('../../views/HealthView.vue')
+const CookiesView = () => import('../../views/CookiesView.vue')
 const ProfileView = () => import('../../views/ProfileView.vue')
 const CounterpartyManagement = () => import('../../views/CounterpartyManagement.vue')
 const CounterpartyTypeManagement = () => import('../../views/CounterpartyTypeManagement.vue')
@@ -116,6 +118,12 @@ const router = createRouter({
         layout: 'blank',
         isPublic: true,
       },
+    },
+    {
+      path: COOKIES_PATH,
+      name: 'Cookies',
+      component: CookiesView,
+      meta: { title: 'page.cookies.title', layout: 'blank', isPublic: true },
     },
     {
       path: '/profile',

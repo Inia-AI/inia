@@ -1,76 +1,90 @@
 <script setup lang="ts">
-import useThemeStore from '@/store/theme'
+import { Moon, Sun } from '@lucide/vue'
 import { computed } from 'vue'
 
+import useThemeStore from '@/store/theme'
+
 const themeStore = useThemeStore()
-
 const isDark = computed(() => themeStore.theme === 'dark')
-
-const toggleTheme = () => {
-  themeStore.toggleTheme()
-}
 </script>
 
 <template>
   <button
     type="button"
-    @click="toggleTheme"
-    class="theme-toggle"
-    :aria-label="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+    role="switch"
+    class="pill-switch"
+    :class="{ 'is-dark': isDark }"
+    :aria-checked="isDark"
+    aria-label="Dark mode"
+    @click="themeStore.toggleTheme()"
   >
-    <span class="theme-icon">{{ isDark ? '☀' : '🌙' }}</span>
+    <Sun class="track-icon track-icon--sun" :size="12" aria-hidden="true" />
+    <Moon class="track-icon track-icon--moon" :size="12" aria-hidden="true" />
+    <span class="thumb" aria-hidden="true">
+      <Moon v-if="isDark" :size="12" />
+      <Sun v-else :size="12" />
+    </span>
   </button>
 </template>
 
 <style scoped>
-.theme-toggle {
+.pill-switch {
   position: relative;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-button);
-  background: var(--bg-1);
-  border: 1px solid var(--stroke);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  width: 52px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--nav-stroke);
+  border-radius: 999px;
+  background: var(--nav-active);
   cursor: pointer;
-  transition: all 0.2s ease;
 }
 
-.theme-toggle:hover {
-  background: var(--bg-2);
-  border-color: var(--stroke-hover);
-  transform: scale(1.05);
-}
-
-.dark .theme-toggle {
-  background: #ffffff;
-  border-color: var(--nav-stroke);
-}
-
-.dark .theme-toggle:hover {
-  background: var(--nav-hover);
+.pill-switch:hover {
   border-color: var(--nav-ink-muted);
 }
 
-.theme-icon {
-  font-size: 20px;
-  line-height: 1;
-  transition: transform 0.3s ease;
-  filter: none;
+.pill-switch:focus-visible {
+  outline: 2px solid var(--nav-ink);
+  outline-offset: 2px;
 }
 
-/* Blue moon in light mode, yellow sun in dark mode */
-:not(.dark) .theme-icon {
-  filter: brightness(0) saturate(100%) invert(47%) sepia(96%) saturate(2457%)
-    hue-rotate(201deg) brightness(101%) contrast(101%);
+.track-icon {
+  color: var(--nav-ink-muted);
 }
 
-.dark .theme-icon {
-  filter: none;
+.thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--nav-bg);
+  background: var(--nav-ink);
+  box-shadow: var(--shadow-brand);
 }
 
-.theme-toggle:hover .theme-icon {
-  transform: rotate(20deg) scale(1.1);
+.is-dark .thumb {
+  transform: translateX(24px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .thumb {
+    transition: transform 0.2s cubic-bezier(0.25, 0, 0.3, 1);
+  }
+}
+
+@media (pointer: coarse) {
+  .pill-switch::after {
+    content: '';
+    position: absolute;
+    inset: -9px -2px;
+  }
 }
 </style>

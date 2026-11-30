@@ -54,6 +54,9 @@ public class AuthenticationController : ApiController
 
     /// <summary>What a module's grant tells an account that never signs in.</summary>
     public const string ACCOUNT_NOT_ALLOWED_MESSAGE = "This email address can't be used to sign in. Use your own email address.";
+
+    /// <summary>The token answer's field that says this sign-in created the account. The answer carries it only then.</summary>
+    public const string SIGNED_UP_PARAMETER = "signed_up";
     private const string SESSION_ENDED = "Your session has ended. Sign in again.";
 
     private readonly ILogger<AuthenticationController> _logger;
@@ -233,7 +236,7 @@ public class AuthenticationController : ApiController
                 : Unauthorized(new { error = ACCOUNT_NOT_ALLOWED, error_description = ACCOUNT_NOT_ALLOWED_MESSAGE });
         }
 
-        return await GenerateTokenAsync(user, request.GrantType, request.GetScopes());
+        return SaysSignedUp(await GenerateTokenAsync(user, request.GrantType, request.GetScopes()), result.SignedUp);
     }
 
     /// <summary>
@@ -421,6 +424,18 @@ public class AuthenticationController : ApiController
     {
         await _signInMethods.SigningInAsync(user, method, HttpContext.RequestAborted);
         return await GenerateSessionTokenAsync(user, scopes, _timeProvider.GetUtcNow(), additionalClaims);
+    }
+
+    /// <summary>Adds <see cref="SIGNED_UP_PARAMETER"/> to the token answer of a sign-in that created the account.</summary>
+    private static IActionResult SaysSignedUp(IActionResult tokens, bool signedUp)
+    {
+        if (signedUp && tokens is Microsoft.AspNetCore.Mvc.SignInResult signIn)
+        {
+            signIn.Properties ??= new AuthenticationProperties();
+            signIn.Properties.SetParameter(SIGNED_UP_PARAMETER, true);
+        }
+
+        return tokens;
     }
 
     /// <summary>
@@ -753,7 +768,7 @@ public class AuthenticationController : ApiController
         _logger.LogInformation("User {UserId} authenticated via Google", user.Id);
 
         // Use requested scopes from the OAuth request
-        return await GenerateTokenAsync(user, ExternalLoginProviders.GOOGLE_GRANT_TYPE, request.GetScopes());
+        return SaysSignedUp(await GenerateTokenAsync(user, ExternalLoginProviders.GOOGLE_GRANT_TYPE, request.GetScopes()), resolution.SignedUp);
     }
 
     /// <summary>
@@ -800,7 +815,7 @@ public class AuthenticationController : ApiController
         _logger.LogInformation("User {UserId} authenticated via OIDC", user.Id);
 
         // Use requested scopes from the OAuth request
-        return await GenerateTokenAsync(user, ExternalLoginProviders.OIDC_GRANT_TYPE, request.GetScopes());
+        return SaysSignedUp(await GenerateTokenAsync(user, ExternalLoginProviders.OIDC_GRANT_TYPE, request.GetScopes()), resolution.SignedUp);
     }
 
     /// <summary>

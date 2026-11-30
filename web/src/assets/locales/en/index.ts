@@ -20,6 +20,7 @@ import {
   noOrganization,
   notIncluded,
   health,
+  cookies,
 } from './page'
 import {
   layout,
@@ -40,6 +41,7 @@ import {
   runFailure,
   modelRefusal,
   dailyAllowance,
+  cookieBanner,
 } from './shared'
 import terms from './terms.json'
 
@@ -81,6 +83,7 @@ export const EN = {
     noOrganization,
     notIncluded,
     health,
+    cookies,
   },
   shared: {
     layout,
@@ -101,5 +104,6 @@ export const EN = {
     runFailure,
     modelRefusal,
     dailyAllowance,
+    cookieBanner,
   },
 }

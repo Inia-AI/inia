@@ -554,7 +554,7 @@ const onReRunEdit = () =>
               <IniaIcon name="users" />
             </button>
           </div>
-          <button v-if="has(CAPABILITIES.RUN)" type="button" class="btn-create-report" @click="onCreate">
+          <button v-if="has(CAPABILITIES.RUN)" type="button" class="btn-create-report" data-tour-part="create-report" @click="onCreate">
             <IniaIcon name="plus" class="mr-2" />
             Create New Report
           </button>

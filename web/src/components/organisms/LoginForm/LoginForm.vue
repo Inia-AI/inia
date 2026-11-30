@@ -20,7 +20,7 @@ const { t: $t } = useI18n()
 const props = defineProps<{ busy?: boolean }>()
 const $emits = defineEmits<{
   submit: [data: TokenRequest]
-  'signed-in': [tokens: SignInTokens]
+  'signed-in': [tokens: SignInTokens, method: string]
 }>()
 const themeStore = useThemeStore()
 const route = useRoute()
@@ -139,7 +139,7 @@ const handleGoogleCallback = async (response: { credential: string }) => {
     // Exchange Google credential for our token
     const result = await API.Authentication.verifyGoogleToken(response.credential)
 
-    $emits('signed-in', result)
+    $emits('signed-in', result, 'google')
   } catch (error: unknown) {
     console.error('Google login failed:', error)
     googleError.value = signInRefusalText(error, $t, googleRefusalKeys.value, 'page.login.errors.googleFailed')
@@ -166,7 +166,7 @@ const handleOidcSignIn = async () => {
     // Exchange ID token for our token
     const result = await API.Authentication.verifyOidcToken(idToken)
 
-    $emits('signed-in', result)
+    $emits('signed-in', result, 'oidc')
   } catch (error: unknown) {
     console.error('SSO login failed:', error)
     // Never the error's own message: a chunk-load failure names internal URLs
@@ -213,7 +213,7 @@ onMounted(async () => {
       v-for="method in signInMethods"
       :key="method.provider"
       :busy="props.busy"
-      @signed-in="(tokens: SignInTokens) => $emits('signed-in', tokens)"
+      @signed-in="(tokens: SignInTokens) => $emits('signed-in', tokens, method.provider)"
     />
     <div v-if="signInMethods.length > 0 && (hasPasswordProvider || hasExternalProviders)" class="divider method-divider" data-testid="sign-in-divider">
       <span class="divider-text">{{ $t('page.login.form.or') }}</span>
