@@ -42,6 +42,28 @@ describe('startGoogleAnalytics', () => {
     expect(analyticsEvents('page_view')).toEqual([['event', 'page_view', page]])
   })
 
+  it('gives the tag the page and no page view of its own before the js command, when the tag configures itself', () => {
+    measurePage({ location: 'https://app.example/reset-password', title: 'Set a new password · Inia AI' })
+
+    startGoogleAnalytics(ID)
+
+    const commands = analyticsCommands()
+    const settings = commands.findIndex(
+      command =>
+        command[0] === 'set' &&
+        expect.objectContaining({
+          send_page_view: false,
+          allow_google_signals: false,
+          allow_ad_personalization_signals: false,
+          page_location: 'https://app.example/reset-password',
+          page_title: 'Set a new password · Inia AI',
+        }).asymmetricMatch(command[1]),
+    )
+    const js = commands.findIndex(command => command[0] === 'js')
+    expect(settings).toBeGreaterThanOrEqual(0)
+    expect(settings).toBeLessThan(js)
+  })
+
   it('hands the tag an arguments object, the only data layer entry gtag.js reads as a command', () => {
     startGoogleAnalytics(ID)
 

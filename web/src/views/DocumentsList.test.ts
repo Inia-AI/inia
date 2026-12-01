@@ -483,6 +483,20 @@ describe('Documents.vue', () => {
     expect(wrapper.find('[aria-label="page.documents.table.selectAll"]').exists()).toBe(true)
   })
 
+  it('names the document, not its id, when one ticked document is deleted', async () => {
+    document.body.innerHTML = ''
+    state().documents.value = ONE_ROW
+    const { wrapper } = await mountView()
+
+    await wrapper.find('[aria-label="page.documents.table.selectAll"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('.bulk-action-row button').trigger('click')
+    await flushPromises()
+
+    expect(document.body.textContent).toContain(`page.documents.delete.bodySingle:${JSON.stringify({ name: 'invoice.pdf' })}`)
+    expect(document.body.textContent).not.toContain(`page.documents.delete.bodySingle:${JSON.stringify({ name: 'd1' })}`)
+  })
+
   it('shows the selection column and per-row delete icon for admin users', async () => {
     isAdminRef.value = true
     state().documents.value = ONE_ROW

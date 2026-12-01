@@ -1,5 +1,5 @@
-"""Checks the pages a reader of this repository follows: README.md, CONTRIBUTING.md, SECURITY.md and
-every Markdown page under docs/.
+"""Checks the pages a reader of this repository follows: README.md, CONTRIBUTING.md, SECURITY.md,
+TRADEMARKS.md and every Markdown page under docs/.
 
 Usage:
   python3 scripts/docs/check_docs.py [tree]
@@ -22,13 +22,15 @@ import re
 import sys
 import urllib.parse
 
-TOP_PAGES = ["README.md", "CONTRIBUTING.md", "SECURITY.md"]
+TOP_PAGES = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "TRADEMARKS.md"]
 DOCS = "docs"
 ALLOWED_HOSTS = {
     "ai.azure.com",
+    "app.inia.ai",
     "atlassian.design",
     "bunit.dev",
     "c4model.com",
+    "creativecommons.org",
     "datatracker.ietf.org",
     "design-system.service.gov.uk",
     "design.gitlab.com",
@@ -48,6 +50,7 @@ ALLOWED_HOSTS = {
     "vue-i18n.intlify.dev",
     "wundergraph.com",
     "www.docker.com",
+    "www.inia.ai",
     "www.nngroup.com",
     "www.rfc-editor.org",
     "zod.dev",

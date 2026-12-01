@@ -24,6 +24,8 @@ let page: AnalyticsPage = { location: `${window.location.origin}/`, title: docum
 
 const pageParameters = () => ({ page_location: page.location, page_title: page.title })
 
+const tagSettings = () => ({ send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...pageParameters() })
+
 export function googleAnalyticsId(): string | null {
   return document.querySelector<HTMLMetaElement>(MEASUREMENT_ID_META)?.content || null
 }
@@ -44,8 +46,11 @@ export function startGoogleAnalytics(id: string) {
   }
   window.gtag = gtag
   gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'granted' })
+  // The tag configures itself at the js command and then ignores the config command's settings. Without them set
+  // first, it sends a page view of its own with the browser's address, query included.
+  gtag('set', tagSettings())
   gtag('js', new Date())
-  gtag('config', id, { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false, ...pageParameters() })
+  gtag('config', id, tagSettings())
   gtag('event', 'page_view', pageParameters())
 
   const script = document.createElement('script')

@@ -10,7 +10,9 @@ and the user gets a draft report to review.
   Word file or as Markdown. Figures link to the page that states them: a block asks a Claude model
   for citations when its setting **Get Citations From Model** is on.
 - **The model accounts it needs:** an Anthropic API key. A Cohere API key is optional: it gives the
-  pages the embeddings that the filter rules which pick pages by meaning need.
+  pages the embeddings that the filter rules which pick pages by meaning need. The one-command
+  stack can call Claude and Cohere through Amazon Bedrock in your AWS account instead:
+  `compose.bedrock.yaml` says how.
 
 ## Documentation
 

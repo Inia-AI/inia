@@ -1,0 +1,72 @@
+# Calls Claude and Cohere through Amazon Bedrock in your AWS account instead of the Anthropic API.
+# To use it, set the Bedrock values that .env.example lists and leave ANTHROPIC_API_KEY empty.
+# docs/getting-started/docker-stack.md says what the AWS identity needs, and how to keep the calls
+# in the US or the EU: change global to us or eu in every model line below, Global to Us or Eu, and
+# AwsEmbedV40 to UsAwsEmbedV40 or EuAwsEmbedV40.
+
+x-bedrock-region: &bedrock-region ${INIA_BEDROCK_REGION:?Set INIA_BEDROCK_REGION to the AWS region the stack calls}
+
+x-bedrock-platform: &bedrock-platform
+  volumes:
+    - type: volume
+      source: secrets
+      target: /root/.aws
+      read_only: true
+      volume:
+        subpath: aws
+  environment:
+    PlatformSettings__UsesBedrock: "true"
+    AWS_REGION: *bedrock-region
+    PlatformSettings__Anthropic__AdvancedModel: GlobalAwsSonnet5
+    PlatformSettings__Anthropic__BasicModel: GlobalAwsHaiku5_5
+    PlatformSettings__Cohere__EmbeddingsModel: AwsEmbedV40
+    PlatformSettings__AgentRuntime__AllowedModels__0: global.anthropic.claude-sonnet-5-5
+    PlatformSettings__AgentRuntime__AllowedModels__1: global.anthropic.claude-opus-5-5
+    PlatformSettings__AgentRuntime__AllowedModels__2: global.anthropic.claude-haiku-5-5
+
+services:
+  secrets:
+    configs:
+      - source: aws_access_key_id
+        target: /run/configs/aws_access_key_id
+        mode: 0400
+      - source: aws_secret_access_key
+        target: /run/configs/aws_secret_access_key
+        mode: 0400
+      - source: aws_session_token
+        target: /run/configs/aws_session_token
+        mode: 0400
+
+  webapp:
+    <<: *bedrock-platform
+
+  api:
+    <<: *bedrock-platform
+
+  agent-runtime:
+    volumes:
+      - type: volume
+        source: secrets
+        target: /app/model-credentials
+        read_only: true
+        volume:
+          subpath: model-credentials
+    environment:
+      AGENT_RUNTIME_MODEL_PROVIDER: bedrock
+      CLAUDE_CODE_USE_BEDROCK: "1"
+      AWS_REGION: *bedrock-region
+      AGENT_RUNTIME_CREDENTIALS_FILE: /app/model-credentials/credentials.json
+      ANTHROPIC_MODEL: global.anthropic.claude-sonnet-5-5
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: global.anthropic.claude-haiku-5-5
+      ANTHROPIC_ALLOWED_MODELS: global.anthropic.claude-sonnet-5-5,global.anthropic.claude-opus-5-5,global.anthropic.claude-haiku-5-5
+
+configs:
+  # Blank: the apps read an empty key as none, and the runtime refuses a key in Bedrock mode.
+  anthropic_api_key:
+    content: "\n"
+  aws_access_key_id:
+    content: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID to the access key of an AWS identity that may call Bedrock}
+  aws_secret_access_key:
+    content: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY to the secret key of that identity}
+  aws_session_token:
+    content: "${AWS_SESSION_TOKEN:-}\n"

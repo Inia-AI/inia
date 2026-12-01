@@ -1,6 +1,8 @@
 Inia AI
 Copyright 2024-2026 INIA AI LTD
 
+Inia AI is a trade mark of INIA AI LTD. TRADEMARKS.md says how you may use it.
+
 This repository holds three parts, each in its own folder: platform/, web/ and agent-runtime/.
 Each folder carries its own NOTICE and THIRD-PARTY-NOTICES.md, which name the software that other
 people and organizations wrote, where it comes from, its version and its licence.

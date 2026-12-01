@@ -4,8 +4,9 @@
 #   docker compose up --build --wait
 #
 # Set ANTHROPIC_API_KEY and INIA_ADMIN_PASSWORD first, in the shell or in a .env file beside this
-# one (.env.example lists every value). The first start makes every other secret, and later starts
-# reuse it. The stack serves plain HTTP on 127.0.0.1; README.md says how to reach it.
+# one (.env.example lists every value). To call Claude through Amazon Bedrock instead of the
+# Anthropic API, compose.bedrock.yaml says what to set. The first start makes every other secret,
+# and later starts reuse it. The stack serves plain HTTP on 127.0.0.1; README.md says how to reach it.
 name: inia
 
 x-platform: &platform
@@ -230,8 +231,10 @@ services:
 # `docker inspect` shows none of them. An optional value ends in a newline, which the apps drop:
 # Compose mounts the project folder in place of a config whose content is empty.
 configs:
+  # Compose reads this file whole before compose.bedrock.yaml blanks the key, so the key may be
+  # missing only when COMPOSE_FILE names the files the stack reads.
   anthropic_api_key:
-    content: ${ANTHROPIC_API_KEY:?Set ANTHROPIC_API_KEY to your Anthropic API key}
+    content: ${ANTHROPIC_API_KEY:-${COMPOSE_FILE:?Set ANTHROPIC_API_KEY to your Anthropic API key, or set COMPOSE_FILE and the other Amazon Bedrock values that .env.example lists}}
   admin_password:
     content: ${INIA_ADMIN_PASSWORD:?Set INIA_ADMIN_PASSWORD to the password of the first admin}
   cohere_api_key:

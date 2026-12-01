@@ -81,6 +81,7 @@ The root of application configuration. Most subsections below hang off `Platform
 | `PlatformSettings:ModelRouting:DefaultModelFamily` | `Anthropic` | Default chat model family. Only `Anthropic` is implemented. |
 | `PlatformSettings:ModelRouting:TenantModelOverrides` | `{}` | Per-organization `AdvancedModel` / `BasicModel` model ids that replace the configured models for that organization's model calls. Each value must be a catalogue id: the connector resolves it to the id this deployment calls, and a call fails when the deployment cannot call that model ([Block model choice resolves per stack](../architecture/ai-integration/providers.md#block-model-choice-resolves-per-stack)). An entry may also set `AgentAdvancedModel` / `AgentBasicModel`, which replace `AgentRuntime:AdvancedModel` / `AgentRuntime:BasicModel` for that organization's Agent blocks; those are provider-neutral ids resolved against `AgentRuntime:AllowedModels`, and the AI Query pair does not affect them. |
 | `PlatformSettings:RunIntake:ControlPort` | `5999` in a container, none outside one | The port of the run-intake control, which listens only on `127.0.0.1` beside the server's own addresses. A deploy pauses new runs through it before it replaces the process ([Background Jobs](../architecture/background-jobs/index.md#operational-troubleshooting)). `0` turns it off. Outside a container it is off unless set, because several local instances share one loopback address. The port joins the addresses the server already listens on (`ASPNETCORE_URLS`, else `ASPNETCORE_HTTP_PORTS` and `ASPNETCORE_HTTPS_PORTS`); a deployment that names Kestrel endpoints in configuration replaces those addresses, and the control port with them. |
+| `PlatformSettings:UsesBedrock` | `false` | `true` sends every Claude and Cohere call to Amazon Bedrock without AWS mode: the AWS SDK's default chain gives the credentials and the region, and no setting loads from AWS Secrets Manager or Parameter Store. Set the model tiers too, such as `PlatformSettings:Anthropic:AdvancedModel` = `GlobalAwsSonnet5`, because `appsettings.Aws.json` does not load. A model gateway still wins. The one-command stack sets it to call Bedrock: [Call Claude through Amazon Bedrock](../getting-started/docker-stack.md#call-claude-through-amazon-bedrock). |
 
 
 ### AI provider keys
@@ -380,6 +381,8 @@ FORCE_AWS_MODE=true
 > The native Bedrock path does not read an access key from `appsettings.json`. The AWS SDK resolves credentials from the instance role (in EC2) or the standard `AWS_*` environment variables / shared credentials file locally. The IAM principal needs `bedrock:InvokeModel` on the Claude (and Cohere) model IDs in the deployment region.
 
 This block is the AWS-mode parallel of the [Minimal Azure-mode `appsettings.json`](../architecture/ai-integration/azure-foundry.md#minimal-appsettingsjson-for-azure-mode). Pick exactly one of AWS mode, Azure mode, or direct-API mode per deployment.
+
+A host outside AWS can call Bedrock without AWS mode: set `PlatformSettings:UsesBedrock` to `true` in place of `FORCE_AWS_MODE`, and set both model tiers.
 
 ## Authentication and SSO
 

@@ -12,6 +12,12 @@ public class PlatformSettingsTests
     }
 
     [Fact]
+    public void DeploymentMode_UsesBedrock_IsAws()
+    {
+        Assert.Equal(DeploymentMode.Aws, new PlatformSettings { UsesBedrock = true }.DeploymentMode);
+    }
+
+    [Fact]
     public void UserDataDbProvider_ValidValue_SetValue()
     {
         // Arrange

@@ -1,13 +1,13 @@
 name: Platform
 
 # Builds and tests platform/ with nuget.org as the only package source, and checks the rules of the
-# one-command stack in compose.yaml. It needs no secret.
+# one-command stack in compose.yaml, alone and with compose.bedrock.yaml. It needs no secret.
 on:
   pull_request:
-    paths: ["platform/**", "compose.yaml", ".env.example", ".github/workflows/platform.yml"]
+    paths: ["platform/**", "compose.yaml", "compose.bedrock.yaml", ".env.example", ".github/workflows/platform.yml"]
   push:
     branches: [main]
-    paths: ["platform/**", "compose.yaml", ".env.example", ".github/workflows/platform.yml"]
+    paths: ["platform/**", "compose.yaml", "compose.bedrock.yaml", ".env.example", ".github/workflows/platform.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -42,3 +42,6 @@ jobs:
 
       - name: Check the compose file
         run: platform/docker/check-compose.sh compose.yaml
+
+      - name: Check the compose file with Amazon Bedrock
+        run: platform/docker/check-compose.sh compose.yaml compose.bedrock.yaml

@@ -48,7 +48,20 @@ public class CloudHostTests
     {
         CloudHost host = Host(forceAws, forceAzure, onEc2);
 
-        Assert.Equal(DeploymentMode.Gateway, host.ModeFor(usesModelGateway: true));
+        Assert.Equal(DeploymentMode.Gateway, host.ModeFor(usesModelGateway: true, usesBedrock: false));
+        Assert.Equal(DeploymentMode.Gateway, host.ModeFor(usesModelGateway: true, usesBedrock: true));
+        Assert.Equal(0, _ec2Lookups);
+    }
+
+    [Theory]
+    [InlineData(null, "true", true)]
+    [InlineData("false", null, true)]
+    [InlineData(null, null, false)]
+    public void BedrockMode_IsAws_WithoutAskingWhichCloud(string? forceAws, string? forceAzure, bool onEc2)
+    {
+        CloudHost host = Host(forceAws, forceAzure, onEc2);
+
+        Assert.Equal(DeploymentMode.Aws, host.ModeFor(usesModelGateway: false, usesBedrock: true));
         Assert.Equal(0, _ec2Lookups);
     }
 
@@ -62,7 +75,7 @@ public class CloudHostTests
     public void WithoutAGateway_AzureWinsThenAwsThenTheDirectApi(
         string? forceAws, string? forceAzure, bool onEc2, DeploymentMode expected)
     {
-        Assert.Equal(expected, Host(forceAws, forceAzure, onEc2).ModeFor(usesModelGateway: false));
+        Assert.Equal(expected, Host(forceAws, forceAzure, onEc2).ModeFor(usesModelGateway: false, usesBedrock: false));
     }
 
     private CloudHost Host(string? forceAws, string? forceAzure, bool onEc2)

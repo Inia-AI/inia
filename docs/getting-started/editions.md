@@ -22,7 +22,7 @@ data.
 | Blocks | AI Query, Retrieve Data From Documents, Build Topics For All Documents, Apply Template To Data, Calculate Formula, Loop Start and Loop End, Intelligent Search, Exchange Rate, Web API Call, Dynamic Chart, Switch Case, Merge JSON, String Manipulation and AI Agent. Your own block types: [Add a block type](../guides/blocks/add-a-block-type.md). | The Json2Xlsx, Peer Financials and Verification Group blocks. |
 | Documents | Uploads of PDF files, Word files (.docx), Excel workbooks (.xlsx and .xlsm), images, plain text and CSV. Reports export as Word files and as Markdown. | Uploads of email files (.eml and .msg), with their attachments, and of Excel 97-2003 workbooks (.xls), through the Aspose document implementation. |
 | Signatures | All of Signatures: signature fields, the proposals and votes that set an organization's values, their audit log, and a test of a changed value on a block of an earlier run. | Nothing more. |
-| Agents | The AI Agent block on the agent runtime, with a plain Anthropic API key. | Nothing more. |
+| Agents | The AI Agent block on the agent runtime, with a plain Anthropic API key or through Amazon Bedrock. | Nothing more. |
 | Models | Claude models through the Anthropic API, Amazon Bedrock or Azure AI Foundry, and Cohere embeddings. | Nothing more. |
 | Validation and regression | None. | Validation of reports against expected cases, on demand or on a schedule, and regression runs. |
 | Document intake screening | None. | Screening of each upload before a run reads it. |

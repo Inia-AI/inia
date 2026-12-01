@@ -116,10 +116,17 @@ public class PlatformSettings : ICloneable
     public bool UsesModelGateway { get; set; }
 
     /// <summary>
+    /// Whether this host calls Claude and Cohere through Amazon Bedrock without AWS mode: the AWS
+    /// SDK's default chain gives the credentials and the region. It picks the model connectors only,
+    /// so the configuration sources still follow FORCE_AWS_MODE and FORCE_AZURE_MODE.
+    /// </summary>
+    public bool UsesBedrock { get; set; }
+
+    /// <summary>
     /// Where this host's model calls go (<see cref="CloudHost.ModeFor"/>). Every switch that picks a
     /// model connector or provider reads this, so no two switches can disagree.
     /// </summary>
-    public DeploymentMode DeploymentMode => _cloudHost.ModeFor(UsesModelGateway);
+    public DeploymentMode DeploymentMode => _cloudHost.ModeFor(UsesModelGateway, UsesBedrock);
 
     public static bool IsRunningInAws => _cloudHost.IsAws;
 

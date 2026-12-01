@@ -27,6 +27,7 @@ Because of that, the active connector is decided by **where the process is runni
 | Deployment mode | Chat connector | Embeddings connector |
 |------------------|----------------|----------------------|
 | `Gateway` (`UsesModelGateway == true`) | `AnthropicChatConnector` through the gateway a closed module registers | the module's own embeddings connector |
+| `Aws` (`UsesBedrock == true`) | `AwsBedrockChatProvider` (native Bedrock) | `CohereAwsEmbeddingsConnector` |
 | `Azure` (`IsRunningInAzure == true`) | `AnthropicChatConnector` (Azure AI Foundry) | `AzureCohereEmbeddingsConnector` |
 | `Aws` (`IsRunningInAws == true`) | `AwsBedrockChatProvider` (native Bedrock) | `CohereAwsEmbeddingsConnector` |
 | `DirectApi` (otherwise) | `AnthropicChatConnector` (Anthropic public API) | `CohereEmbeddingsConnector` |
@@ -34,10 +35,11 @@ Because of that, the active connector is decided by **where the process is runni
 The flags come from `PlatformSettings` (`platform/IniaAi.Configuration/Platform/PlatformSettings.cs`), and the two cloud flags from `CloudHost` (`platform/IniaAi.Configuration/Platform/CloudHost.cs`):
 
 - `UsesModelGateway` — an explicit config bool, the key `PlatformSettings:UsesModelGateway`. A host that sets it without a closed module that supplies a gateway stops at startup with `PlatformSettings:UsesModelGateway is on, but this build has no model gateway. …`.
+- `UsesBedrock` — an explicit config bool, the key `PlatformSettings:UsesBedrock`. It sends model calls to Bedrock without AWS mode, so no setting loads from AWS Secrets Manager or Parameter Store, and the model tiers come from configuration rather than `appsettings.Aws.json`. The one-command stack's `compose.bedrock.yaml` sets it.
 - `IsRunningInAzure` — `true` only when the env var `FORCE_AZURE_MODE=true` (`CloudHost.IsAzure`).
 - `IsRunningInAws` — `true` if `FORCE_AWS_MODE=true`, `false` if `FORCE_AWS_MODE=false`; otherwise `true` when the process is not in Azure mode and EC2 instance metadata answers (`CloudHost.IsAws`). The metadata lookup runs at most once per process, and never when a mode is named.
 
-`CloudHost.ModeFor` checks the flags in the table's order, and for a gateway host it never asks which cloud the host runs in.
+`CloudHost.ModeFor` checks the flags in the table's order, and for a gateway or Bedrock host it never asks which cloud the host runs in.
 
 The gateway mode belongs to the paid build. A closed module registers the gateway and its embeddings connector before `AddModelConnectors` registers the chat connector. Shared code reaches the gateway only through `IModelGateway` (`platform/IniaAi.AiConnection/Abstractions/IModelGateway.cs`).
 

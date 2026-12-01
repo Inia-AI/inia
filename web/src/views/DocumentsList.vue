@@ -220,7 +220,9 @@ const askDeleteSingle = (row: DocumentRow) => {
 
 const askDeleteBulk = () => {
   pendingDeleteIds.value = Array.from(selection.value)
-  pendingDeleteName.value = ''
+  pendingDeleteName.value = pendingDeleteIds.value.length === 1
+    ? rows.value.find(row => row.id === pendingDeleteIds.value[0])?.name ?? ''
+    : ''
   confirmOpen.value = true
 }
 

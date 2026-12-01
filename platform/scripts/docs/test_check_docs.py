@@ -46,6 +46,11 @@ class CheckDocsTests(unittest.TestCase):
             ["README.md: the link to https://internal.example.com/page goes to internal.example.com, which is not on ALLOWED_HOSTS"],
             self.page("[x](https://internal.example.com/page) [y](https://github.com/x)\n"))
 
+    def test_the_trade_marks_page_is_checked_like_the_readme(self):
+        self.assertEqual(
+            ["TRADEMARKS.md: the link to web/missing.ico reaches no file"],
+            self.page("[icon](web/missing.ico)\n", "TRADEMARKS.md"))
+
     def test_a_link_inside_a_code_block_is_not_a_link(self):
         self.assertEqual([], self.page("```bash\necho [x](docs/missing.md)\n```\n"))
 

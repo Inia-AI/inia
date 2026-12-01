@@ -10,7 +10,7 @@ description: "Takes a reader from a clone of the open repository to a report who
 
 This page takes you from a clone of this repository to a report whose figures link to their pages.
 It uses the one-command Docker stack and the sample workflows in `platform/samples/`. You need
-Docker and an Anthropic API key. [What the host needs](../../platform/README.md#what-the-host-needs) lists the
+Docker, and an Anthropic API key or an AWS account with Amazon Bedrock. [What the host needs](../../platform/README.md#what-the-host-needs) lists the
 versions, the memory and the disk.
 
 ## 1. Start the platform
@@ -26,7 +26,10 @@ versions, the memory and the disk.
 
 3. In `.env`, set the two required values:
 
-   - `ANTHROPIC_API_KEY`: your Anthropic API key.
+   - `ANTHROPIC_API_KEY`: your Anthropic API key. To call Claude through Amazon Bedrock instead,
+     leave it empty and set the values that
+     [Call Claude through Amazon Bedrock](docker-stack.md#call-claude-through-amazon-bedrock)
+     lists.
    - `INIA_ADMIN_PASSWORD`: the password of the first admin, `superadmin@example.com` unless you set `INIA_ADMIN_EMAIL`. It follows the
      [password rule](security.md#sign-in).
 

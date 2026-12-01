@@ -1,21 +1,33 @@
 #!/usr/bin/env bash
 # Checks the rules the one-command stack keeps, on the configuration Docker Compose resolves:
 #
-#   docker/check-compose.sh <compose file>
+#   docker/check-compose.sh <compose file> [<override file>]
 #
 # In the one repository the compose file is compose.yaml at its root; in the platform master it is
-# distribution/compose.yaml.
+# distribution/compose.yaml. Pass compose.bedrock.yaml beside it as the override to check the stack
+# that calls Claude through Amazon Bedrock.
 # Each failure prints one line, and the script exits 1 when any rule fails. It needs Docker
 # Compose v2 and jq, and builds nothing.
 set -euo pipefail
 
 compose_file="$(realpath "${1:?Pass the compose file to check}")"
 
-config="$(
-    ANTHROPIC_API_KEY=check-compose-anthropic-key \
-    INIA_ADMIN_PASSWORD=CheckCompose1 \
-    docker compose -f "$compose_file" config --format json
-)"
+if [ -n "${2:-}" ]; then
+    config="$(
+        COMPOSE_FILE="$compose_file:$2" \
+        INIA_ADMIN_PASSWORD=CheckCompose1 \
+        INIA_BEDROCK_REGION=eu-west-2 \
+        AWS_ACCESS_KEY_ID=check-compose-access-key \
+        AWS_SECRET_ACCESS_KEY=check-compose-secret-key \
+        docker compose -f "$compose_file" -f "$(realpath "$2")" config --format json
+    )"
+else
+    config="$(
+        ANTHROPIC_API_KEY=check-compose-anthropic-key \
+        INIA_ADMIN_PASSWORD=CheckCompose1 \
+        docker compose -f "$compose_file" config --format json
+    )"
+fi
 
 env_template="$(dirname "$compose_file")/.env.example"
 template_text="$(cat "$env_template" 2>/dev/null || true)"
@@ -26,13 +38,17 @@ failures="$(jq -r --arg template "$template_text" --arg template_path "$env_temp
     or ((service_env | keys) | any(startswith("ASPNETCORE_") or startswith("PlatformSettings__")));
   def secret_name: test("api_?key|password|secret|token|connectionstrings__"; "i");
   def models: map(select(. != "")) | sort | join(",");
+  (.services["agent-runtime"].environment.AGENT_RUNTIME_MODEL_PROVIDER == "bedrock" | tostring) as $bedrock
 
-  (.services | to_entries[] | .key as $name | .value as $service | ($service | service_env) as $env
+  | (.services | to_entries[] | .key as $name | .value as $service | ($service | service_env) as $env
     | (
         (if $service | dotnet
          then {ASPNETCORE_ENVIRONMENT: "Production", FORCE_AWS_MODE: "false"} | to_entries[]
            | select(($env[.key] // "") != .value)
            | "\($name): \(.key) is \($env[.key] // "unset"), not \(.value)"
+         else empty end),
+        (if ($service | dotnet) and ($env.PlatformSettings__UsesBedrock // "false") != $bedrock
+         then "\($name): PlatformSettings__UsesBedrock is \($env.PlatformSettings__UsesBedrock // "unset"), not \($bedrock), so the platform and the runtime call different model services"
          else empty end),
         (if ($service.image // "") | test("azurecr\\.io")
          then "\($name): pulls \($service.image) from a private registry" else empty end),
@@ -68,4 +84,4 @@ if [ -n "$failures" ]; then
     echo "$failures"
     exit 1
 fi
-echo "compose check passed: $compose_file"
+echo "compose check passed: $compose_file${2:+ with $2}"

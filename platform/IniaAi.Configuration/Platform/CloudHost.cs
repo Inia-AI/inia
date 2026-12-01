@@ -33,14 +33,19 @@ public sealed class CloudHost
 
     /// <summary>
     /// The deployment mode: a model gateway first, as the gateway serves the models wherever the host
-    /// runs, then Azure, then AWS, else the direct APIs. For a gateway host it never asks which cloud
-    /// the host runs in.
+    /// runs, then Bedrock when the host asks for it outside AWS mode, then Azure, then AWS, else the
+    /// direct APIs. For a gateway or Bedrock host it never asks which cloud the host runs in.
     /// </summary>
-    public DeploymentMode ModeFor(bool usesModelGateway)
+    public DeploymentMode ModeFor(bool usesModelGateway, bool usesBedrock)
     {
         if (usesModelGateway)
         {
             return DeploymentMode.Gateway;
+        }
+
+        if (usesBedrock)
+        {
+            return DeploymentMode.Aws;
         }
 
         if (IsAzure)

@@ -1,12 +1,12 @@
 ---
 type: reference
 status: current
-description: "Describes the Docker build of the open repository and its one-command stack: the images and their recipes, the services of compose.yaml, how the secrets reach each service, the agent runtime's sandbox settings, and the compose check. Read when you change the Docker build or the stack, a service of the stack does not start, or you need to know where a secret lives."
+description: "Describes the Docker build of the open repository and its one-command stack: the images and their recipes, the services of compose.yaml, how the secrets reach each service, the agent runtime's sandbox settings, calling Claude through Amazon Bedrock, and the compose check. Read when you change the Docker build or the stack, a service of the stack does not start, you want the stack to call Bedrock, or you need to know where a secret lives."
 ---
 
 # The Docker Stack
 
-**On this page:** The images · The stack · The compose check
+**On this page:** The images · The stack · Call Claude through Amazon Bedrock · The compose check
 
 `docker compose up --build --wait` builds every service from source and starts it. [Quickstart](quickstart.md) says
 how to run it. This page says how it is built.
@@ -54,7 +54,7 @@ docker buildx build --platform linux/amd64 -f docker/Dockerfile --target webapp 
 | `api` | The API and the workflow runner | none |
 | `sample` | Loads each sample workflow of `platform/samples/` on the first start, then exits. Later starts leave a loaded sample as it is, edited or deleted. A failed load leaves the platform running without that sample, and the next start tries again | none |
 | `web` | The Vue app. Its nginx proxies `/api/` and `/hubs/` to the API. It starts after `sample` completes | `127.0.0.1:8080` |
-| `agent-runtime` | Runs the Agent block on your Anthropic key | none |
+| `agent-runtime` | Runs the Agent block on your Anthropic key, or through Amazon Bedrock | none |
 
 Every .NET service runs with `ASPNETCORE_ENVIRONMENT=Production` and `FORCE_AWS_MODE=false`. The
 stack seeds one organization, so the first start creates one account: `superadmin@example.com`, or the address in `INIA_ADMIN_EMAIL`.
@@ -102,13 +102,64 @@ The compose file sits at the root of the repository. It builds the platform from
 the Vue app from `web/` and the runtime from `agent-runtime/`, so one clone holds everything the
 build needs.
 
+## Call Claude through Amazon Bedrock
+
+`compose.bedrock.yaml`, beside `compose.yaml`, moves every model call of the stack from the
+Anthropic API to Amazon Bedrock in your AWS account. Set these values in `.env` and leave
+`ANTHROPIC_API_KEY` empty:
+
+| Value | What it is |
+|---|---|
+| `COMPOSE_FILE` | `compose.yaml:compose.bedrock.yaml`, so every `docker compose` command reads both files |
+| `COMPOSE_PATH_SEPARATOR` | `:`, on Windows only: Docker there reads `;` between the files of `COMPOSE_FILE` |
+| `INIA_BEDROCK_REGION` | The AWS region the stack calls, such as `eu-west-2` |
+| `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` | The keys of the AWS identity that calls Bedrock |
+| `AWS_SESSION_TOKEN` | Only for temporary credentials |
+
+Then start the stack as before, with `docker compose up --build --wait`. A value that is missing
+stops the command before any service starts, and the message names it.
+
+What changes:
+
+- The API and the WebApp set `PlatformSettings:UsesBedrock`. They call Claude through Bedrock,
+  and Cohere Embed v4 on Bedrock for embeddings, so they do not use `COHERE_API_KEY`. They stay out
+  of AWS mode, so they load no setting from your AWS account.
+- The agent runtime runs in its Bedrock mode. Its runs read the credentials from
+  `/app/model-credentials/credentials.json`, in a folder that the sandbox denies to the code a run
+  executes.
+- The `secrets` service writes the credentials on every start: a shared credentials file for the
+  API and the WebApp, and a file in `credential_process` form for the runtime. It removes them when
+  the stack goes back to the Anthropic API. The Anthropic key is blank.
+- The stack calls the global inference profiles: Claude Sonnet 5 and Haiku 5.5 for the platform's
+  model tiers, Claude Sonnet 5.5, Opus 5.5 and Haiku 5.5 for the Agent block, and Cohere Embed v4.
+  To keep the calls in the US or the EU, change `global` to `us` or `eu` in every model line of
+  `compose.bedrock.yaml`, `Global` to `Us` or `Eu` in the platform's tiers, and `AwsEmbedV40` to
+  `UsAwsEmbedV40` or `EuAwsEmbedV40` for the embeddings
+  ([the model names](../architecture/ai-integration/providers.md#valid-aimodel-enum-values)).
+
+The API, the WebApp and the Agent block's runs all call Bedrock as the one identity, and a run
+executes code that a model writes. So give that identity `bedrock:InvokeModel` and
+`bedrock:InvokeModelWithResponseStream` on those models and nothing else. Every run can read the
+keys, so temporary credentials limit what a leaked key can do. A global inference
+profile needs a policy of three parts, which
+[Global cross-Region inference](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html)
+gives. Each model must be available to the account in the region you set
+([Customer-Owned Bedrock Setup](../operations/customer-bedrock-setup.md) shows where to check).
+
+Temporary credentials expire. Put new ones in `.env` and run
+`docker compose up --wait --force-recreate`. This stack takes keys only. A deployment on EC2 with
+an instance role follows [Customer-Owned Bedrock Setup](../operations/customer-bedrock-setup.md)
+instead.
+
 ## The compose check
 
 `platform/docker/check-compose.sh` reads the configuration that Docker Compose resolves. From the root of the
-repository, run `platform/docker/check-compose.sh compose.yaml`. It fails when the stack breaks one
-of these rules:
+repository, run `platform/docker/check-compose.sh compose.yaml`, and
+`platform/docker/check-compose.sh compose.yaml compose.bedrock.yaml` for the stack that calls
+Bedrock. It fails when the stack breaks one of these rules:
 
 - Every .NET service runs in Production, not in AWS mode.
+- The API and the WebApp call Bedrock exactly when the runtime does.
 - No image comes from a private registry.
 - No service gets an OAuth client id or secret.
 - No secret reaches a service as an environment variable or a build argument.
@@ -121,4 +172,4 @@ of these rules:
   Without that wait, `docker compose up --wait` takes its exit as a failure.
 - `.env.example` sets no environment and no cloud mode.
 
-CI runs the check on every pull request, and builds the API and WebApp images.
+CI runs the check on both stacks on every pull request, and builds the API and WebApp images.
