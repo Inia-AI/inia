@@ -5,16 +5,15 @@ using IniaAi.Domain.Entities.Workflows.Blocks;
 namespace IniaAi.Application.Common.Workflows;
 
 /// <summary>
-/// The single source for "which base replacement tags can resolve on this workflow" — block
-/// tags, variable tags, document-class keys, reserved inputs — shared by the structural
-/// validator's placeholder warnings and the agent-template grammar so the two sets never
-/// drift. Signature fields are opt-in: their values inject only for signature-bearing blocks,
-/// so the per-block structural warnings must keep flagging them on other blocks, while the
-/// agent grammar treats a skill's field reference as legitimate (the rename refusal guards it).
+/// The base replacement tags that can resolve on this workflow for the agent-template grammar:
+/// block tags, variable tags, document-class keys, signature fields and reserved inputs. A
+/// skill's signature-field reference is legitimate (the rename refusal guards it). The template
+/// save's unresolved-reference warnings come from the dependency map instead, which resolves
+/// per block as the run does.
 /// </summary>
 public static class WorkflowKnownBaseTags
 {
-    public static HashSet<string> Collect(Workflow workflow, bool includeSignatureFields)
+    public static HashSet<string> Collect(Workflow workflow)
     {
         var known = new HashSet<string>(StringComparer.FromComparison(ReplacementTags.Comparison));
 
@@ -48,7 +47,7 @@ public static class WorkflowKnownBaseTags
             }
         }
 
-        if (includeSignatureFields && workflow.SignatureFields is not null)
+        if (workflow.SignatureFields is not null)
         {
             foreach (WorkflowSignatureField field in workflow.SignatureFields)
             {

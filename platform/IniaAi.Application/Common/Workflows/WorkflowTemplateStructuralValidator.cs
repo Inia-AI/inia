@@ -1,6 +1,7 @@
 using ErrorOr;
 using IniaAi.Common;
 using IniaAi.Common.Constants;
+using IniaAi.Core.Workflows.Dependencies;
 using IniaAi.Domain.Entities.SharedComponents.Enums;
 using IniaAi.Domain.Entities.Workflows;
 using IniaAi.Domain.Entities.Workflows.Blocks;
@@ -26,6 +27,7 @@ public class WorkflowTemplateStructuralValidator : IWorkflowTemplateStructuralVa
     private const string SIGNATURE_FIELDS_PROPERTY = "SignatureFields";
     private const string DOCUMENT_CLASSES_PROPERTY = "DocumentClasses";
     private const string VARIABLES_PROPERTY = "Variables";
+    private const string UNRESOLVED_TAG_REASON = "which does not match any block, variable, document class, or reserved input.";
 
     private static readonly string[] _rootCollectionProperties = ["Sections", VARIABLES_PROPERTY, DOCUMENT_CLASSES_PROPERTY];
     private static readonly string[] _blockCollectionProperties = ["RagSettings", "TextInputs", "SupportedDocumentClasses"];
@@ -681,32 +683,57 @@ public class WorkflowTemplateStructuralValidator : IWorkflowTemplateStructuralVa
     }
 
     /// <summary>
-    /// Conservative unresolved-reference detection: only plain identifier tags are checked,
-    /// because the full tag grammar (nested parameterized tags, loop list titles) cannot be
-    /// resolved statically. Always warnings, never errors.
+    /// A reference warns when the run would leave it unresolved. The dependency map resolves every
+    /// placeholder as the run does: a block's own text inputs, a parameterized section's variant
+    /// tags (<c>tag_KEY</c>) and parameter values, a signature field on a block that takes one,
+    /// entities, block tags, variables, reserved and loop inputs. A section stop gate's tag warns
+    /// once on the section, not on each block the gate holds back. Only tags whose base is a plain
+    /// identifier are reported. The map keys blocks by id, so a payload that gives two blocks one
+    /// id is not checked. Always warnings, never errors.
     /// </summary>
     private static void CollectPlaceholderWarnings(Workflow workflow, List<WorkflowStructuralValidationWarning> warnings)
     {
-        // Signature fields stay excluded: their values inject only for signature-bearing blocks,
-        // so a {SignatureField} reference on any other block is a legitimate unmatched-reference warning.
-        HashSet<string> knownTags = WorkflowKnownBaseTags.Collect(workflow, includeSignatureFields: false);
+        IGrouping<string, Block>? shared = workflow.GetAllBlocks()
+            .GroupBy(static block => block.Id, StringComparer.Ordinal)
+            .FirstOrDefault(static group => group.Count() > 1);
+        if (shared is not null)
+        {
+            warnings.Add(new WorkflowStructuralValidationWarning(
+                SECTIONS_PROPERTY,
+                $"Blocks share the id '{shared.Key}', so references were not checked. Leave block ids out of the workflow to have new ones assigned."));
+            return;
+        }
+
+        WorkflowDependencyMap map = WorkflowDependencyMap.ForTemplate(workflow);
+        List<(DependencyEdgeKind Kind, string BlockId, string Tag)> unresolvedReads = [.. map.Inputs
+            .Where(static input => input.Kind == DependencyInputKind.Unresolved && IsPlainIdentifier(input.Tag.GetBaseReplacementTag()))
+            .SelectMany(input => map.OutgoingEdges(input.Id).Select(edge => (edge.Kind, edge.TargetId, input.Tag)))];
+
+        ILookup<string, string> blockReads = unresolvedReads
+            .Where(static read => read.Kind == DependencyEdgeKind.Data)
+            .ToLookup(static read => read.BlockId, static read => read.Tag, StringComparer.Ordinal);
+        ILookup<string, string> gateReads = unresolvedReads
+            .Where(static read => read.Kind == DependencyEdgeKind.Gate)
+            .ToLookup(static read => read.BlockId, static read => read.Tag, StringComparer.Ordinal);
 
         List<Section> sections = [.. workflow.Sections];
         for (int sectionIndex = 0; sectionIndex < sections.Count; sectionIndex++)
         {
             List<Block> blocks = [.. sections[sectionIndex].Blocks];
+            foreach (string tag in blocks.SelectMany(block => gateReads[block.Id]).Distinct(StringComparer.Ordinal))
+            {
+                warnings.Add(new WorkflowStructuralValidationWarning(
+                    $"{SECTIONS_PROPERTY}[{sectionIndex}]",
+                    $"Section '{sections[sectionIndex].Title}' stop gate references '{{{tag}}}', {UNRESOLVED_TAG_REASON}"));
+            }
+
             for (int blockIndex = 0; blockIndex < blocks.Count; blockIndex++)
             {
-                IEnumerable<string> unknownTags = blocks[blockIndex].GetDependencyReplacementTags()
-                    .Select(tag => tag.GetBaseReplacementTag())
-                    .Where(IsPlainIdentifier)
-                    .Where(tag => !knownTags.Contains(tag));
-
-                foreach (string tag in unknownTags)
+                foreach (string tag in blockReads[blocks[blockIndex].Id])
                 {
                     warnings.Add(new WorkflowStructuralValidationWarning(
                         $"{SECTIONS_PROPERTY}[{sectionIndex}].{BLOCKS_PROPERTY}[{blockIndex}]",
-                        $"Block '{blocks[blockIndex].ReplacementTag}' references '{{{tag}}}', which does not match any block, variable, document class, or reserved input."));
+                        $"Block '{blocks[blockIndex].ReplacementTag}' references '{{{tag}}}', {UNRESOLVED_TAG_REASON}"));
                 }
             }
         }

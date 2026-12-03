@@ -110,7 +110,7 @@ public static class AgentTemplateGrammar
         {
             if (known is null)
             {
-                known = WorkflowKnownBaseTags.Collect(workflow, includeSignatureFields: true);
+                known = WorkflowKnownBaseTags.Collect(workflow);
                 scopes = ExpansionScopesByBlockId(workflow);
                 known.UnionWith(scopes.Values.SelectMany(static scope => scope.VariantTags));
             }

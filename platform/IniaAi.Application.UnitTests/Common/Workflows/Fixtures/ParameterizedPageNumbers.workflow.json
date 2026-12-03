@@ -1,0 +1,279 @@
+{
+  "Name": "Version 3.0",
+  "Title": "Part 1 - Corporates",
+  "Variables": [
+    {
+      "Description": "",
+      "DisplayName": "3. Financial Statement Scope",
+      "IsConfidential": false,
+      "IsHidden": false,
+      "IsRequired": true,
+      "Options": {
+        "Consolidated": "Consolidated",
+        "Standalone": "Standalone"
+      },
+      "ReplacementTag": "FinancialStatementScope",
+      "Type": "Dropdown"
+    },
+    {
+      "DefaultValue": "NA",
+      "Description": "",
+      "DisplayName": "2. Interim Period",
+      "InputRules": [
+        {
+          "Conditions": [
+            {
+              "DocumentClassKeys": [
+                "Quarterly Financials",
+                "Past Quarterly Financials"
+              ],
+              "Operator": "AnyAttached"
+            }
+          ],
+          "Requirement": {
+            "Operator": "NotEqualTo",
+            "Value": "NA"
+          }
+        },
+        {
+          "Conditions": [
+            {
+              "DocumentClassKeys": [
+                "Quarterly Financials",
+                "Past Quarterly Financials"
+              ],
+              "Operator": "NoneAttached"
+            }
+          ],
+          "Requirement": {
+            "Operator": "EqualTo",
+            "Value": "NA"
+          }
+        }
+      ],
+      "IsConfidential": false,
+      "IsHidden": false,
+      "IsRequired": false,
+      "Options": {
+        "1": "1 Month",
+        "10": "10 Months",
+        "11": "11 Months",
+        "12": "12 Months",
+        "2": "2 Months",
+        "3": "3 Months",
+        "4": "4 Months",
+        "5": "5 Months",
+        "6": "6 Months",
+        "7": "7 Months",
+        "8": "8 Months",
+        "9": "9 Months",
+        "NA": "NA"
+      },
+      "ReplacementTag": "InterimPeriod",
+      "Type": "Dropdown"
+    }
+  ],
+  "DocumentClasses": [
+    {
+      "Description": "",
+      "DisplayName": "Annual Report",
+      "DocumentCategoryId": "company-report",
+      "Key": "Annual Report",
+      "LlmDescription": "The company's annual report or full-year financial statements for the fiscal year that ends in the calendar year given in Assessment Year: a full-year income statement, balance sheet and cash flow statement with notes, usually with an auditor's report. Includes a Form 10-K, a Form 20-F, an integrated report and a standalone set of annual accounts. Compare the year-end date on the document with Assessment Year. A report for an earlier fiscal year is Past Annual Report. A report covering less than a full year is not this class. Not an investor presentation, a results press release or a sustainability report.",
+      "Requirement": "Required",
+      "ShouldBeSingular": true
+    },
+    {
+      "Description": "",
+      "DisplayName": "Past Annual Report",
+      "DocumentCategoryId": "company-report",
+      "Key": "Past Annual Report",
+      "LlmDescription": "The same kind of document as Annual Report, for a fiscal year that ends one or two calendar years before the year given in Assessment Year. Compare the year-end date on the document with Assessment Year. The report for the year immediately before matches at high confidence; the report for two years before matches at medium confidence. The report for the Assessment Year itself is Annual Report. A report from more than two years before, or one covering less than a full year, is not this class.",
+      "Requirement": "Optional",
+      "ShouldBeSingular": true
+    }
+  ],
+  "Sections": [
+    {
+      "GroupColor": 4,
+      "Name": "",
+      "Order": 0,
+      "StableSectionId": "e6fb40cf58e643b4b04cf46b84af04e0",
+      "Title": "Agent Input Narrative",
+      "Blocks": [
+        {
+          "Name": "## Output",
+          "Order": 0,
+          "Properties": {
+            "TextTemplate": "## Output\n\nReturn exactly one JSON object conforming to the schema supplied by the harness (the schema is authoritative for field names and types). The harness collects this object through a structured-output tool call: pass the JSON as the tool input object itself, never serialized into a string, never nested under a wrapper key, never as plain text in your reply.",
+            "Type": "Merge"
+          },
+          "ReplacementTag": "skill_Output",
+          "StableBlockId": "57baf484c45743bfbcf629c027feccde",
+          "Type": "Merge"
+        }
+      ]
+    },
+    {
+      "GroupColor": 4,
+      "Name": "",
+      "Order": 1,
+      "StableSectionId": "b3afa96f36f54f4f8e5e3854f15b8471",
+      "Title": "Document Load Verification",
+      "Blocks": [
+        {
+          "Name": "Load PAR",
+          "Order": 0,
+          "Properties": {
+            "ShouldUseOverviews": false,
+            "Type": "SimpleRag"
+          },
+          "RagSettings": [
+            {
+              "ExactIndexesInput": "1,2",
+              "Type": 7
+            }
+          ],
+          "ReplacementTag": "load_PAR",
+          "StableBlockId": "1819f2d3d3574cdca91411366551e2a6",
+          "SupportedDocumentClasses": [
+            "Past Annual Report"
+          ],
+          "Type": "SimpleRag"
+        },
+        {
+          "Name": "Verify PAR",
+          "Order": 1,
+          "Properties": {
+            "MaxTokens": 32000,
+            "ShouldUseAdvancedModel": false,
+            "ShouldUsePageImages": false,
+            "SystemPromptTemplate": "You are a financial analyst. Your task is to verify if valid document content was loaded from previous step.",
+            "Type": "AiQuery",
+            "UserPromptTemplate": "{load_PAR}",
+            "UserPromptTemplatePreview": "Placeholders: {load_PAR}"
+          },
+          "ReplacementTag": "verify_past_annual_report",
+          "StableBlockId": "daaa799b895b4abdaff0ac1e2d53292b",
+          "SupportedDocumentClasses": [
+            "None"
+          ],
+          "Type": "AiQuery"
+        }
+      ]
+    },
+    {
+      "GroupColor": 5,
+      "Name": " - Copy - Copy - Copy - Copy",
+      "Order": 2,
+      "ParameterizedConfig": "{\"Variants\": [{\"Key\": \"AR\", \"Label\": \"Annual Report\", \"Params\": {\"PERIOD_ID\": \"AR\", \"V1\": \"the full, {FinancialStatementScope}\", \"V2\": \"annual report\", \"V3\": \"the years provided\", \"V5\": \"annual_report\"}, \"SectionStopGate\": null, \"SectionSupportedDocumentClasses\": [\"Annual Report\"], \"ClassMap\": {}}, {\"Key\": \"PAR\", \"Label\": \"Past Annual Report\", \"Params\": {\"PERIOD_ID\": \"PAR\", \"V1\": \"the full, {FinancialStatementScope}\", \"V2\": \"annual report\", \"V3\": \"the years provided\", \"V5\": \"past_annual_report\"}, \"SectionStopGate\": \"{verify_past_annual_report.stop}\", \"SectionSupportedDocumentClasses\": [\"Past Annual Report\"], \"ClassMap\": {\"Annual Report\": [\"Past Annual Report\"]}}]}",
+      "StableSectionId": "869c66dde4454cc58c65f52e693f451d",
+      "TextInputTemplate": "",
+      "Title": "FS Page Numbers",
+      "Blocks": [
+        {
+          "Name": "Extract Document Text",
+          "Order": 0,
+          "Properties": {
+            "ShouldUseOverviews": false,
+            "Type": "SimpleRag"
+          },
+          "RagSettings": [
+            {
+              "Type": 0
+            }
+          ],
+          "ReplacementTag": "document_txt",
+          "StableBlockId": "2c74e6d6029f49d68bdb215db73efb49",
+          "SupportedDocumentClasses": [
+            "Annual Report"
+          ],
+          "Type": "SimpleRag"
+        },
+        {
+          "Name": "Extract F/S Page Numbers (AGNT)",
+          "Order": 1,
+          "Properties": {
+            "Model": "claude-sonnet-5-5",
+            "OutputSchema": "{\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"income_statement_pages\", \"balance_sheet_pages\"], \"properties\": {\"income_statement_pages\": {\"type\": \"string\"}, \"balance_sheet_pages\": {\"type\": \"string\"}}}",
+            "PromptTemplate": "scope: COMPLETE {{FinancialStatementScope}} financial statements for {{V3}}\nDocuments: {{V3}} is provided in the report.txt",
+            "ShouldUseAdvancedModel": true,
+            "SystemPromptTemplate": "You are a financial analyst. Your task is to identify the page numbers for the three primary financial statements and their notes within the provided pages of an {{V2}}.",
+            "Type": "Agent",
+            "WorkerSkills": [
+              {
+                "Assets": [
+                  {
+                    "Content": "{{document_txt}}",
+                    "FillTags": true,
+                    "Name": "report.txt"
+                  }
+                ],
+                "Content": "2. Locate the pages containing each of the following COMPLETE {{FinancialStatementScope}} financial statements for {{V3}}:\n   - Select the {{FinancialStatementScope}} statement if both the Standalone and Consolidated are available. \n   - Select the {{FinancialStatementScope}} statement if both the Standalone and Consolidated are available. \n   - Select the {{FinancialStatementScope}} statement if both the Standalone and Consolidated are available. \n   - Make sure you find the notes to the COMPLETE {{FinancialStatementScope}} as the report might include other financial statements and notes.\n{{skill_Output}}",
+                "Description": "Use this skill for guidance on how to identify and report the relevant financial statement page numbers",
+                "Name": "fs-page-numbers"
+              }
+            ]
+          },
+          "ReplacementTag": "Extract_FS_Pages",
+          "StableBlockId": "02b5bb79df054abda64baee40efc503b",
+          "SupportedDocumentClasses": [
+            "None"
+          ],
+          "Type": "Agent"
+        },
+        {
+          "Name": "IS Page Numbers",
+          "Order": 2,
+          "Properties": {
+            "TextTemplate": "<answer>\n{Extract_FS_Pages_{PERIOD_ID}.income_statement_pages}\n</answer>",
+            "Type": "Merge"
+          },
+          "ReplacementTag": "IS_Pages",
+          "StableBlockId": "e7b9ecf2c5514e2a92128169e860c5a4",
+          "Type": "Merge"
+        },
+        {
+          "Name": "BS Page Numbers",
+          "Order": 3,
+          "Properties": {
+            "TextTemplate": "<answer>\n{Extract_FS_Pages_{PERIOD_ID}.balance_sheet_pages}\n</answer>",
+            "Type": "Merge"
+          },
+          "ReplacementTag": "BS_Pages",
+          "StableBlockId": "46d7d1a5998c4462b57184b85fed0ea5",
+          "Type": "Merge"
+        }
+      ]
+    },
+    {
+      "Name": "",
+      "Order": 3,
+      "StableSectionId": "e6b04600a0a640b6b94f0270261f4e2e",
+      "Title": "Handle FX",
+      "Blocks": [
+        {
+          "Name": "Statement pages (AR)",
+          "Order": 0,
+          "Properties": {
+            "ShouldUseOverviews": false,
+            "Type": "SimpleRag"
+          },
+          "RagSettings": [
+            {
+              "ExactIndexesInput": "{IS_Pages_AR.answer},{BS_Pages_AR.answer}",
+              "PageAdjustmentInput": "0",
+              "Type": 7
+            }
+          ],
+          "ReplacementTag": "FS_Text_AR",
+          "StableBlockId": "bd4809bf684948a8a90f6b52b4e0d9b5",
+          "SupportedDocumentClasses": [
+            "Annual Report"
+          ],
+          "Type": "SimpleRag"
+        }
+      ]
+    }
+  ]
+}

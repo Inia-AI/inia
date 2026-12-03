@@ -1,0 +1,169 @@
+{
+  "Name": "Version 1.0",
+  "Title": "INIA Corporate Analysis - Spread and Report",
+  "Variables": [
+    {
+      "Description": "Where the company is incorporated, for example United Kingdom.",
+      "DisplayName": "Country Name",
+      "IsConfidential": false,
+      "IsHidden": false,
+      "IsRequired": false,
+      "ReplacementTag": "Country",
+      "Type": "String"
+    },
+    {
+      "DefaultValue": "NA",
+      "Description": "Any other name the company trades under or was known by. Separate several with commas. Leave as NA if none.",
+      "DisplayName": "Company Brand Name",
+      "IsConfidential": false,
+      "IsHidden": false,
+      "IsRequired": false,
+      "ReplacementTag": "company_brand_name",
+      "Type": "String"
+    }
+  ],
+  "DocumentClasses": [
+    {
+      "Description": "The latest full-year report with audited financial statements.",
+      "DisplayName": "Annual report",
+      "DocumentCategoryId": "company-report",
+      "Key": "Annual Report",
+      "LlmDescription": "The company's annual report or full-year financial statements for the fiscal year that ends in the calendar year given in Assessment Year: a full-year income statement, balance sheet and cash flow statement with notes, usually with an auditor's report. Includes a Form 10-K, a Form 20-F, an integrated report and a standalone set of annual accounts. Compare the year-end date on the document with Assessment Year. A report for an earlier fiscal year is Past Annual Report. A report covering less than a full year is not this class. Not an investor presentation, a results press release or a sustainability report.",
+      "Requirement": "Required",
+      "ShouldBeSingular": true
+    }
+  ],
+  "Sections": [
+    {
+      "GroupColor": 4,
+      "Name": "",
+      "Order": 0,
+      "StableSectionId": "b216dd6f969445989e4fc5bf4c147b79",
+      "Title": "Agent Input Narrative",
+      "Blocks": [
+        {
+          "Name": "## Output",
+          "Order": 0,
+          "Properties": {
+            "TextTemplate": "## Output\n\nReturn exactly one JSON object conforming to the schema supplied by the harness (the schema is authoritative for field names and types). The harness collects this object through a structured-output tool call: pass the JSON as the tool input object itself, never serialized into a string, never nested under a wrapper key, never as plain text in your reply.",
+            "Type": "Merge"
+          },
+          "ReplacementTag": "skill_Output",
+          "StableBlockId": "3685964034714cb18ec767e159d7a01f",
+          "Type": "Merge"
+        }
+      ]
+    },
+    {
+      "GroupColor": 1,
+      "Name": " - Copy - Copy",
+      "Order": 1,
+      "StableSectionId": "4e631eb37de34572a110e7bb23110133",
+      "Title": "Start Deep Research",
+      "Blocks": [
+        {
+          "Name": "Define Search Name",
+          "Order": 0,
+          "Properties": {
+            "Cases": {
+              "NA": "{Counterparty.Name}"
+            },
+            "DefaultValue": "{Counterparty.Name} or {company_brand_name}",
+            "InputTemplate": "{company_brand_name}",
+            "Type": "SwitchCase"
+          },
+          "ReplacementTag": "search_name",
+          "StableBlockId": "aa185d06c36d4320a1b2f00561f610f9",
+          "Type": "SwitchCase"
+        },
+        {
+          "Name": "Web Profile Gate",
+          "Order": 1,
+          "Properties": {
+            "Cases": {
+              "a": "AF11",
+              "b": "OK"
+            },
+            "DefaultValue": "OK",
+            "InputTemplate": "{company_brand_name}",
+            "Type": "SwitchCase"
+          },
+          "ReplacementTag": "Web_Profile_Gate",
+          "StableBlockId": "482bc86a7019463f96549bed4424819d",
+          "Type": "SwitchCase"
+        },
+        {
+          "Name": "Web Profile - iSearch",
+          "Order": 2,
+          "Properties": {
+            "AcceptHeader": "application/json",
+            "AdditionalHeaders": {
+              "authorization": "Bearer {Organization.PerplexityApiKey}"
+            },
+            "ContentType": "application/json",
+            "HttpMethod": "POST",
+            "RequestPayloadTemplate": "{\n  \"model\": \"sonar-pro\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"{perp_system}\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"{perp_user}\"\n    }\n  ],\n  \"max_tokens\": 8000,\n  \"temperature\": 0.2,\n  \"search_domain_filter\": [\n    \"-wikipedia.org\",\n    \"-reddit.com\"\n  ],\n  \"web_search_options\": {\n    \"search_context_size\": \"high\"\n  }\n}",
+            "Type": "WebApiCall",
+            "UrlTemplate": "https://api.perplexity.ai/chat/completions"
+          },
+          "ReplacementTag": "Web_Profile_isearch",
+          "ShouldDisplayInLogs": false,
+          "StableBlockId": "198aaee9c4174007af94af17c4b4758a",
+          "TextInputs": [
+            {
+              "ReplacementTag": "input_3",
+              "Value": "{Web_Profile_Gate}"
+            },
+            {
+              "ReplacementTag": "perp_system",
+              "Value": "You are a credit research assistant. Be precise, factual, and concise. Source from the company's most recent investor disclosures, official website, and reputable financial reporting sources. Always cite your sources."
+            },
+            {
+              "ReplacementTag": "perp_user",
+              "Value": "Provide a structured business profile for {search_name} based in {Country}. The company may also be known through its parent or affiliated group: parent company {nameParent}. Where the subject is a subsidiary or captive service entity with limited standalone public footprint, you may draw on disclosures published at the level of its parent or affiliated group, provided the source clearly links them to the subject's business; state at which level each finding was sourced.\\n\\nCover the following three areas, in this order:\\n\\n1. BUSINESS DESCRIPTION\\nTwo to three sentences describing what the company primarily does and how it generates revenue. Use concrete activity nouns (e.g., \\\"manufactures and distributes specialty chemicals to industrial customers\\\"). Avoid generic phrases like \\\"operates in multiple sectors\\\" or \\\"diversified business activities\\\".\\n\\n2. SEGMENTS\\nList the company's operating or reportable segments (or principal product/service lines if formal segments are not disclosed). For each segment, provide:\\n- Name (as the company refers to it)\\n- Activities — concrete description of what the segment does, in 1–2 sentences\\n- Geography — country or region tied to the segment, only if specifically disclosed\\n- End-markets — customer types or industries served, only if specifically disclosed\\n\\nCap at the top 5 segments by revenue if more exist. If the company is single-segment or segments are not separately disclosed, state this explicitly.\\n\\n3. GEOGRAPHIC CONTEXT\\n- Scope: classify as one of \\\"domestic\\\", \\\"regional\\\", \\\"multinational\\\", or \\\"global\\\" based on operating footprint\\n- Primary regions: comma-separated list of countries where the company has operations, headquarters, or industrial facilities (e.g., \\\"Brazil, Argentina, United States\\\"). Do not include countries that are only sales markets or export destinations. Names only — no plant counts, hectare figures, or operational detail.\\n\\nDo not provide GICS classification. Do not include financial figures, revenue amounts, employee counts, or capital structure information unless they are integral to a segment description. If information for a section is unavailable from your sources, state \\\"Not available\\\" for that section rather than inferring."
+            }
+          ],
+          "Type": "WebApiCall"
+        }
+      ]
+    },
+    {
+      "GroupColor": 5,
+      "Name": " - Copy - Copy",
+      "Order": 2,
+      "StableSectionId": "78f383b853cd46029a34da277ac10d77",
+      "TextInputTemplate": "{verify_annual_report.stop}",
+      "Title": "Extract - Annual Report",
+      "Blocks": [
+        {
+          "Name": "Doc Extract (AGNT) - Basic Info",
+          "Order": 0,
+          "Properties": {
+            "Model": "claude-sonnet-5-5",
+            "OutputSchema": "{\"type\": \"object\", \"additionalProperties\": false, \"required\": [\"company_name\"], \"properties\": {\"company_name\": {\"type\": \"string\"}}}",
+            "PromptTemplate": "1. company_name: {{Counterparty.Name}} — the target entity you are extracting information on\n2. today_date: {{ReportDate}} — today's date for the run",
+            "ShouldUseAdvancedModel": true,
+            "SystemPromptTemplate": "You are credit analyst. Your task is to extract information about {{Counterparty.Name}} from the provided documents. The provided content may be the annual reports, audited financial statements, investor presentation or other similar material. ",
+            "Type": "Agent",
+            "WorkerSkills": [
+              {
+                "Content": "This skill provides guidance on how to extract corporate governance, ownership, history and offices and locations information on {{Counterparty.Name}} from the provided documents. \n   - Calculate years in business, from founding to {{ReportDate}}\n{{skill_Output}}",
+                "Description": "Use this skill for guidance on what to extract and how to identify the relevant information",
+                "Name": "corp-docs-extraction-a"
+              }
+            ]
+          },
+          "ReplacementTag": "Doc_Extraction_Basic",
+          "StableBlockId": "aa2f97d3d3794a069be6276a0e5af32d",
+          "SupportedDocumentClasses": [
+            "Annual Report",
+            "DDQ",
+            "InvestorPresentation",
+            "OrgChart"
+          ],
+          "Type": "Agent"
+        }
+      ]
+    }
+  ]
+}

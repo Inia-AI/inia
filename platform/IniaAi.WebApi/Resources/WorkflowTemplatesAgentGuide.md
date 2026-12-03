@@ -195,7 +195,11 @@ old vs new payloads, treat an absent boolean as false rather than as a removed f
 Data flow: blocks reference other blocks' outputs via placeholders like
 `{some_tag.answer}` inside prompts. The base tag before the first `.` must match a block
 `ReplacementTag`, a variable `ReplacementTag`, a document class `Key`, or a reserved input
-(`Counterparty`, `Organization`, `ReportDate`, ...). Unknown references come back as warnings.
+(`Counterparty`, `Organization`, `ReportDate`, ...). A block may also read its own `TextInputs`
+by tag. In a parameterized section, a block's tag becomes `tag_KEY` for each variant `KEY`, so
+another section reads `{IS_Pages_AR.answer}`, and blocks inside the section read their siblings and
+the variant's `Params` (`{PERIOD_ID}`) as written. A reference warns when the run would leave it
+unresolved; a section stop gate's reference warns once, on the section.
 
 ### Variable input rules
 
