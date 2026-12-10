@@ -19,6 +19,7 @@ internal sealed class PdfiumWorker : IDisposable
     private const string WORKER_ASSEMBLY = "IniaAi.FileFormats.PdfiumWorker.dll";
     private const string DIAGNOSTICS_VARIABLE = "DOTNET_EnableDiagnostics";
     private const int STANDARD_ERROR_KEPT = 2_000;
+    private const int STANDARD_ERROR_READER_STACK_BYTES = 256 * 1024;
 
     /// <summary>Long enough for PDFium to draw or save a large page on a busy server.</summary>
     public static readonly TimeSpan DefaultAnswerTimeLimit = TimeSpan.FromMinutes(2);
@@ -31,7 +32,7 @@ internal sealed class PdfiumWorker : IDisposable
     private readonly string _documentName;
     private readonly TimeSpan _answerTimeLimit;
     private readonly StringBuilder _standardError = new();
-    private readonly ManualResetEventSlim _standardErrorEnded = new();
+    private readonly Thread _standardErrorReader;
     private readonly Lock _gate = new();
     private volatile bool _timedOut;
     private volatile object? _pendingRequest;
@@ -43,8 +44,13 @@ internal sealed class PdfiumWorker : IDisposable
         _workers = workers;
         _documentName = documentName;
         _answerTimeLimit = answerTimeLimit;
-        _process.ErrorDataReceived += (_, line) => KeepStandardError(line.Data);
-        _process.BeginErrorReadLine();
+        StreamReader standardError = _process.StandardError;
+        _standardErrorReader = new Thread(() => ReadStandardError(standardError), STANDARD_ERROR_READER_STACK_BYTES)
+        {
+            IsBackground = true,
+            Name = "PDF reader error output",
+        };
+        _standardErrorReader.Start();
     }
 
     internal int ProcessId => _process.Id;
@@ -150,7 +156,6 @@ internal sealed class PdfiumWorker : IDisposable
         {
             _workers.Return();
             _process.Dispose();
-            _standardErrorEnded.Dispose();
         }
     }
 
@@ -245,7 +250,7 @@ internal sealed class PdfiumWorker : IDisposable
         // for good, so the wait for its end is short.
         if (_process.WaitForExit(_exitWait))
         {
-            _ = _standardErrorEnded.Wait(_errorOutputEndWait);
+            _ = _standardErrorReader.Join(_errorOutputEndWait);
         }
 
         string exitCode = _process.HasExited ? $" (exit code {_process.ExitCode})" : string.Empty;
@@ -258,14 +263,27 @@ internal sealed class PdfiumWorker : IDisposable
         return new PdfiumWorkerException($"The PDF reader stopped while reading {_documentName}{exitCode}{detail}", cause);
     }
 
-    private void KeepStandardError(string? line)
+    /// <summary>
+    /// Reads the worker's error output on a thread of its own rather than the thread pool, so a busy pool cannot hold
+    /// back the lines that explain why the worker stopped.
+    /// </summary>
+    private void ReadStandardError(StreamReader standardError)
     {
-        if (line is null)
+        try
         {
-            _standardErrorEnded.Set();
-            return;
+            while (standardError.ReadLine() is { } line)
+            {
+                KeepStandardError(line);
+            }
         }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // The worker was disposed while a child it started still held its error output.
+        }
+    }
 
+    private void KeepStandardError(string line)
+    {
         lock (_standardError)
         {
             if (_standardError.Length < STANDARD_ERROR_KEPT)

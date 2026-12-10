@@ -177,7 +177,8 @@ Most contracts are plain TypeScript interfaces — they exist only at compile ti
 |---|---|
 | `dynamicChart/schema.ts` | Parses chart configuration produced by a workflow block. A schema beside the option builder, not an API module. |
 | `documentCategories` | Category contracts. |
-| `graphRag` | Graph-RAG query/response shapes. |
+| `graphRag` | The Graph-RAG `graph/query` request and response shapes, the only call the module makes. |
+| `iniaSpend` | The Inia spend read and the monthly cap answer, parsed so a missing figure fails at the boundary instead of showing $NaN. |
 
 Everywhere else, trust the TypeScript types; do not assume a runtime guard exists.
 
@@ -223,6 +224,12 @@ A service passes `ODataQueryParams` straight through axios `{ params }` and runs
 
 Every timestamp the API writes is UTC, and the wire format says so on every deployment: the API registers `UtcDateTimeJsonConverter` (in `AddControllerConfiguration`, `ControllerConfiguration.cs`), which writes an Unspecified-kind `DateTime` with a `Z` marker, so a SQL Server deployment (whose `datetime2` carries no offset) serializes `createdAt` the same way a Postgres deployment does. The frontend still guards its own side: `parseServerDate` in `src/lib/utils.ts` appends the `Z` when a marker is missing, and every formatter and every elapsed-time computation (`useLiveDuration`, the desk's started clock, the table date columns) goes through it. Parse a server timestamp with `parseServerDate(value)`, never with `new Date(value)`: a zone-less string read as local time lands hours away from the instant the server meant, and the size of the error is the viewer's offset from UTC. A calendar bucket the server pins at UTC midnight (a summary month, a summary day, a reporting month, a test date) is a different thing from an instant: render it with `asCalendarDay(value)`, which reads the UTC fields, so a viewer west of UTC does not see the evening before. `formatMonth` already does this. Date-only values (`2026-09-17`) are not timestamps and keep their own handling.
 
+### Ages
+
+An age, such as "3 hours ago", follows one rule in the Vue app: `ageOf(moment, now)` in `src/lib/utils.ts` rounds the time since the moment down to its largest whole unit. Under a minute is "just now", then whole minutes, hours and days ("1 day ago", never "yesterday") up to 7 days; a moment 7 days or more ago shows as its date. `formatAge(value)` parses a server timestamp with `parseServerDate` and words that age, with the date as "3 Nov 2026" in the viewer's local time. `formatRelativeToNow` is for a time still to come ("in 3 hours"), not for an age. The admin app's `AgeWords` follows the same rule, so the two apps give one age for one moment; past a week it prints the date in UTC with " UTC" after it ([Workflow Template Versioning](../../features/workflow-template-versioning.md#blazor-ui)).
+
+
+
 ## File upload and download
 
 Binary transfer departs from the JSON default in two ways, both shown in `src/api/files/service.ts`.
@@ -259,7 +266,7 @@ See [Documents API](../../reference/api/documents.md) for the backend contract b
 
 ## Module inventory
 
-The shared `API` object (`src/api/index.ts`) registers **28 service modules**, one per folder under `src/api/` except `base/`, which holds the abstraction itself, and `dynamicChart/`, which is the chart option builder and calls no endpoint ([Charts](charts.md)). The path column is the relative path passed to `getApiPath(...)`, i.e. the call resolves to `api/v1/<path>`. There is no `aiProofreading` module: proofreading was removed with the WebScraper feature family.
+The shared `API` object (`src/api/index.ts`) registers **29 service modules**, one per folder under `src/api/` except `base/`, which holds the abstraction itself, and `dynamicChart/`, which is the chart option builder and calls no endpoint ([Charts](charts.md)). The path column is the relative path passed to `getApiPath(...)`, i.e. the call resolves to `api/v1/<path>`. There is no `aiProofreading` module: proofreading was removed with the WebScraper feature family.
 
 
 ### Shared modules (`src/api/`)
@@ -276,8 +283,9 @@ The shared `API` object (`src/api/index.ts`) registers **28 service modules**, o
 | `documents` | `documents` | Documents + pages, OData list, patch (the static mark), one page's full text, the text download, process, bulk delete. |
 | `executedWorkflows` | `executed-workflows/download` | Downloading executed-workflow artifacts. |
 | `files` | `files` | Multipart upload + blob download, and `uploadEndpoint`, the absolute upload URL the uploader prints in its diagnostics. |
-| `graphRag` | `workflow-executions/{runId}/graph/query` + `workflow-executions/{runId}/graph/validate/{targetTag}` | Graph-RAG provenance queries (`queryProvenance`) and target-tag validation (`validateTarget`) over an execution (Zod). |
+| `graphRag` | `workflow-executions/{runId}/graph/query` | Graph-RAG provenance queries over an execution (`queryProvenance`, Zod), which the AI panel's Explore tab sends. The app has no client for `graph/validate/{targetTag}`. |
 | `health` | `health` (no prefix — see note) | Backend health probe. |
+| `iniaSpend` | `token-usage/inia-spend`, `token-usage/inia-spend/monthly-cap` | The organization's Inia spend this month, its monthly cap with who set it and the daily cap, validated with `IniaSpendSchema`; `useSetMonthlyCap` sets or clears the cap and puts the answer in the read's cache. The token usage page's **Inia spending** section, for `ADMIN_ROLES` where the organization has `inia`. |
 | `jobs` | `jobs` | Background job listing/status (OData). |
 | `meta` | `meta/version` | Build/version metadata. |
 | `modelPricing` | `model-pricing` | Model pricing table (OData). |
@@ -286,6 +294,7 @@ The shared `API` object (`src/api/index.ts`) registers **28 service modules**, o
 | `peerCandidates` | `counterparties/peer-candidates` | The counterparties a run can name as peers, searched by name and filtered by workflow type. |
 | `profile` | `profiles/change-password`, `profiles/sign-out-everywhere` | Current-user password change, and ending every session of the user. |
 | `refinementPresets` | `ai/content-refinement/presets` | Content-refinement presets. |
+| `reportConversation` | `workflow-reports/{id}/conversation`, `…/conversation/messages`, `…/conversation/messages/{messageId}/cancel` | The report's conversation with Inia: `useGetConversation` reads it and polls while a message waits or runs ([Real-time Updates & Polling](realtime-and-polling.md#the-inia-conversation)), `useSendMessage` sends a message with its place, and `useCancelMessage` stops one. |
 | `signaturePlayground` | `workflow-executions/{id}/blocks`, `workflow-executions/{id}/test-signature-prompt` | The blocks of a past run and a test of a signature prompt against one of them. |
 | `signatures` | `workflow-types/{id}/signatures` | Signature field overrides per workflow type, their pending proposals and votes, and their history. |
 | `tokenUsage` | `token-usage`, `token-usage/me`, `token-usage/dashboard`, `token-usage/workflow-type/{id}` | Token-usage accounting (OData list, the caller's summary, the organization dashboard, one workflow type's summary), and one report's run cost (`workflow-reports/{id}/cost`, read by `RunCostDialog` on the report page for super admins). |

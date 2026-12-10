@@ -15,6 +15,8 @@ using IniaAi.Application.Common.UploadLimits;
 using IniaAi.Application.Common.Workflows;
 using IniaAi.Application.DocumentAnalysis;
 using IniaAi.Application.Queries.Counterparties.ListPeerCandidates;
+using IniaAi.Application.ReportAgent;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Interfaces.Persistence;
 using IniaAi.Common.Interfaces.Services;
@@ -55,7 +57,13 @@ public static class DependencyInjection
         _ = services.AddScoped<EditorAgentProposalGate>();
         _ = services.AddScoped<EditorAgentReports>();
         _ = services.AddScoped<EditorAgentReportDocuments>();
+        _ = services.AddScoped<RunDocumentStager>();
+        _ = services.AddScoped<ReportTurnFiles>();
+        _ = services.AddTransient<IAgentConversationConsumer, ReportAgentConversationConsumer>();
+        _ = services.AddScoped<ReportAgentCitations>();
+        _ = services.AddScoped<ReportAgentTurnViews>();
         _ = services.AddScoped<EditorAgentFeedback>();
+        _ = services.AddScoped<ReportParagraphWriter>();
         _ = services.AddScoped<WorkflowSavePipeline>();
         _ = services.AddSingleton<ICorePromptsSeed, DocumentAnalysisPromptsSeed>();
         _ = services.AddScoped<IStartupDataMigration, PageOverviewPromptsMigration>();
@@ -89,6 +97,7 @@ public static class DependencyInjection
         services.TryAddSingleton<RoleGrants>();
         services.TryAddSingleton<BuiltInCounterpartyTypes>();
         services.TryAddSingleton<ModuleWorkflowTypes>();
+        services.TryAddSingleton<IniaCapability>();
         services.TryAddSingleton<IOrganizationCapabilities, EveryCapability>();
         services.TryAddSingleton<IReportContentRule, EveryReportContent>();
         services.TryAddSingleton<IOrganizationsClosedToStaff, NoOrganizationsClosedToStaff>();
@@ -111,6 +120,8 @@ public static class DependencyInjection
         services.TryAddTransient<IExternalSignUp, NoExternalSignUp>();
         services.TryAddSingleton<ISessionLifetimePolicy, NoSessionLimit>();
         services.TryAddSingleton<ISignInMethods, NoSignInMethods>();
+        services.TryAddScoped<ReportAgentSpendCaps>();
+        services.TryAddScoped<IReportAgentSpend>(static provider => provider.GetRequiredService<ReportAgentSpendCaps>());
 
         return services;
     }

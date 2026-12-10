@@ -31,21 +31,32 @@ public static class AgentCitationFacts
             return [];
         }
 
+        ILookup<string, Page> pagesByDocument = allPages.ToLookup(static page => page.DocumentId, StringComparer.Ordinal);
+        Dictionary<string, CitableDocument> documents = stagedDocuments.ToDictionary(
+            static pair => pair.Key,
+            pair => new CitableDocument(
+                pair.Value.Id,
+                pair.Value.FileName,
+                [.. pagesByDocument[pair.Value.Id].Select(static page => new CitablePage(page.Id, page.PageNumber, page.FilePageNumber, PageText.ReadableOf(page)))]),
+            StringComparer.Ordinal);
+
         var pairs = new List<(string Claim, IReadOnlyList<BaseSource> Sources)>(claims.Count);
         foreach (AgentCitationClaim claim in claims)
         {
-            pairs.Add((claim.AsPrinted, [ResolveClaim(claim, stagedDocuments, allPages)]));
+            pairs.Add((claim.AsPrinted, [ResolveClaim(claim, documents)]));
         }
 
         return CitationFactBuilder.BuildFacts(pairs);
     }
 
-    private static DocumentSource ResolveClaim(
-        AgentCitationClaim claim,
-        IReadOnlyDictionary<string, Document> stagedDocuments,
-        IReadOnlyList<Page> allPages)
+    /// <summary>
+    /// One claim resolved search-first against the staged documents' pages: a source with the
+    /// page's id when the quoted line is found, preferring the claimed file page, or one flagged
+    /// <see cref="DocumentSource.Unverified"/>.
+    /// </summary>
+    public static DocumentSource ResolveClaim(AgentCitationClaim claim, IReadOnlyDictionary<string, CitableDocument> stagedDocuments)
     {
-        Document? document = FindStagedDocument(claim.Document, stagedDocuments);
+        CitableDocument? document = FindStagedDocument(claim.Document, stagedDocuments);
         if (document is null)
         {
             return new DocumentSource
@@ -57,16 +68,11 @@ public static class AgentCitationFacts
             };
         }
 
-        List<Page> documentPages = [.. allPages
-            .Where(page => page.DocumentId == document.Id)
-            .OrderBy(static page => page.PageNumber)];
-
-        Page? resolved = claim.FilePage is int filePage
-            ? documentPages.FirstOrDefault(page =>
-                page.FilePageNumber == filePage && QuotedLineSearch.Matches(PageText.ReadableOf(page), claim.AsPrinted))
+        List<CitablePage> pages = [.. document.Pages.OrderBy(static page => page.PageNumber)];
+        CitablePage? resolved = claim.FilePage is int filePage
+            ? pages.FirstOrDefault(page => page.FilePageNumber == filePage && QuotedLineSearch.Matches(page.Text, claim.AsPrinted))
             : null;
-        resolved ??= documentPages.FirstOrDefault(page =>
-            QuotedLineSearch.Matches(PageText.ReadableOf(page), claim.AsPrinted));
+        resolved ??= pages.FirstOrDefault(page => QuotedLineSearch.Matches(page.Text, claim.AsPrinted));
 
         if (resolved is null)
         {
@@ -74,7 +80,7 @@ public static class AgentCitationFacts
             {
                 CitedText = claim.AsPrinted,
                 DocumentId = document.Id,
-                DocumentName = document.FileName,
+                DocumentName = document.Name,
                 FilePageNumber = claim.FilePage ?? 0,
                 Unverified = true,
             };
@@ -87,32 +93,28 @@ public static class AgentCitationFacts
             PageId = resolved.Id,
             PageNumber = resolved.PageNumber,
             FilePageNumber = resolved.FilePageNumber,
-            DocumentName = document.FileName,
+            DocumentName = document.Name,
         };
     }
 
-    private static Document? FindStagedDocument(
-        string? claimedName,
-        IReadOnlyDictionary<string, Document> stagedDocuments)
+    private static CitableDocument? FindStagedDocument(string? claimedName, IReadOnlyDictionary<string, CitableDocument> stagedDocuments)
     {
         if (claimedName is null)
         {
             return stagedDocuments.Count == 1 ? stagedDocuments.Values.First() : null;
         }
 
-        if (stagedDocuments.TryGetValue(claimedName, out Document? exact))
+        if (stagedDocuments.TryGetValue(claimedName, out CitableDocument? exact))
         {
             return exact;
         }
 
-        foreach ((string stagedName, Document document) in stagedDocuments)
-        {
-            if (string.Equals(stagedName, claimedName, StringComparison.OrdinalIgnoreCase))
-            {
-                return document;
-            }
-        }
-
-        return null;
+        return stagedDocuments.FirstOrDefault(pair => string.Equals(pair.Key, claimedName, StringComparison.OrdinalIgnoreCase)).Value;
     }
 }
+
+/// <summary>A staged document as a citation resolves against it: its id, its name and its pages' text.</summary>
+public sealed record CitableDocument(string Id, string Name, IReadOnlyList<CitablePage> Pages);
+
+/// <param name="Text">What the page reads as: its text, or its overview when the page is image-only.</param>
+public sealed record CitablePage(string Id, int PageNumber, int FilePageNumber, string? Text);

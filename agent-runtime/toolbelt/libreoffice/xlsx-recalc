@@ -1,0 +1,3 @@
+#!/bin/sh
+# Recalculates a workbook with LibreOfficeKit, which needs no unix socket, and reports what moved.
+exec /opt/venv/bin/python3 -I /usr/local/lib/lok/lok.py recalc "$@"

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Writes values and formulas into a workbook's cells in place; every other part keeps its bytes.
+exec /opt/venv/bin/python3 -I /usr/local/lib/lok/lok.py edit "$@"

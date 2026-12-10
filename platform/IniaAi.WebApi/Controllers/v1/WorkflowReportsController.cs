@@ -18,6 +18,7 @@ using IniaAi.Application.Queries.ReportFeedback.ListReportFeedback;
 using IniaAi.Application.Queries.TokenUsage.GetExecutionCost;
 using IniaAi.Application.Queries.WorkflowReports.ListReportDataOutputs;
 using IniaAi.Application.Queries.WorkflowReports.ListReportSections;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Common.Text;
 using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.WebApi.Attributes;
@@ -308,6 +309,7 @@ public sealed class WorkflowReportsController : ApiController
     /// <response code="401">User is unauthorized.</response>
     /// <response code="403">User does not have permission to update.</response>
     /// <response code="404">Report paragraph not found.</response>
+    /// <response code="409">The paragraph's content changed since the base the request names; nothing was written.</response>
     /// <response code="500">Unexpected server error.</response>
     [HttpPut("{id}/paragraphs/{paragraphId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -315,6 +317,7 @@ public sealed class WorkflowReportsController : ApiController
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound, Type = typeof(List<Error>))]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError, Type = typeof(List<Error>))]
     public async Task<IActionResult> UpdateReportParagraph(string id, string paragraphId, [FromBody] UpdateReportParagraphRequest request)
     {
@@ -380,12 +383,14 @@ public sealed class WorkflowReportsController : ApiController
     /// </summary>
     /// <param name="id">The ID of the workflow execution.</param>
     /// <param name="paragraphId">The ID of the report paragraph to delete.</param>
+    /// <param name="baseSha256">The paragraph's base from the report read; when set, the delete is refused if the content changed since.</param>
     /// <returns>No content if deletion is successful.</returns>
     /// <response code="204">Deleted successfully.</response>
     /// <response code="400">Invalid request.</response>
     /// <response code="401">User is unauthorized.</response>
     /// <response code="403">User does not have permission to delete.</response>
     /// <response code="404">Report paragraph not found.</response>
+    /// <response code="409">The paragraph's content changed since the base the request names; nothing was deleted.</response>
     /// <response code="500">Unexpected server error occurred.</response>
     [HttpDelete("{id}/paragraphs/{paragraphId}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -393,12 +398,13 @@ public sealed class WorkflowReportsController : ApiController
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound, Type = typeof(List<Error>))]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError, Type = typeof(List<Error>))]
     [SwaggerResponseExample(StatusCodes.Status400BadRequest, typeof(BadRequestErrorExample))]
     [SwaggerResponseExample(StatusCodes.Status404NotFound, typeof(NotFoundErrorExample))]
-    public async Task<IActionResult> DeleteReportParagraph(string id, string paragraphId)
+    public async Task<IActionResult> DeleteReportParagraph(string id, string paragraphId, [FromQuery] string? baseSha256 = null)
     {
-        var command = new DeleteReportParagraphCommand(OrganizationId, UserId, id, paragraphId);
+        var command = new DeleteReportParagraphCommand(OrganizationId, UserId, id, paragraphId, baseSha256);
 
         ErrorOr<Success> result = await _sender.Send(command);
 
@@ -642,5 +648,120 @@ public sealed class WorkflowReportsController : ApiController
                 exportResult.ContentType,
                 exportResult.FileName),
             Problem);
+    }
+
+    /// <summary>
+    /// Asks Inia about a completed report.
+    /// </summary>
+    /// <remarks>
+    /// The message becomes the next turn of the report's one conversation, which everyone who may
+    /// read the report shares. Inia reads the report and the run's documents, read only, with no
+    /// internet, and answers with page citations. The answer arrives on the conversation route.
+    /// A message may point at a paragraph of the report or a page of one of the run's documents,
+    /// with the words the analyst selected there. A message sent while the deployment's running
+    /// messages are at their cap is recorded and waits for a slot. A message is refused, with the
+    /// cap and when it resets, while the organization's spend today or this month, counting each
+    /// waiting or running message at its per-message ceiling, leaves no room for one more.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="request">The message and the place it points at.</param>
+    /// <returns>The recorded message.</returns>
+    /// <response code="202">The message is recorded and runs, or waits for a slot.</response>
+    /// <response code="400">The message is empty or too long, or the place is not in this report.</response>
+    /// <response code="403">Inia is off on this deployment, or the report's content is hidden.</response>
+    /// <response code="404">The report does not exist in the caller's organization.</response>
+    /// <response code="409">The run has not completed, another message of this report waits or runs, or the organization's Inia spend is at its daily or monthly cap.</response>
+    [HttpPost("{id}/conversation/messages")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status202Accepted, Type = typeof(ReportAgentTurnDto))]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SendReportAgentMessage(string id, [FromBody] SendReportAgentMessageRequest request)
+    {
+        ErrorOr<ReportAgentTurnDto> result = await _sender.Send(new SendReportAgentMessageCommand(OrganizationId, UserId, id, request));
+
+        _logger.LogInformation(
+            "Inia message request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(turn => StatusCode(StatusCodes.Status202Accepted, turn), Problem);
+    }
+
+    /// <summary>
+    /// Retrieves the report's conversation with Inia.
+    /// </summary>
+    /// <remarks>
+    /// Every message in order, with its sender, how it stands or how it ended (completed, failed,
+    /// cancelled or stopped at its spending or time limit) with a plain reason, Inia's answer with
+    /// no link, image or HTML, its page citations, and the step Inia is on or took last. Empty
+    /// before the first message. Readable while Inia is off.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <returns>The conversation.</returns>
+    /// <response code="200">The conversation.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The report does not exist in the caller's organization.</response>
+    [HttpGet("{id}/conversation")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ReportAgentConversationDto))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReportAgentConversation(string id)
+    {
+        ErrorOr<ReportAgentConversationDto> result = await _sender.Send(new GetReportAgentConversationQuery(OrganizationId, UserId, id));
+
+        _logger.LogInformation(
+            "Inia conversation request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
+    /// Stops a message to Inia that waits or runs.
+    /// </summary>
+    /// <remarks>
+    /// The sender stops their own message, and an Admin or SuperAdmin any message of the report.
+    /// What the message spent so far is recorded. A message that already ended is left as it is.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="messageId">The message.</param>
+    /// <response code="204">The message is stopped, or had already ended.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The message is not one of this report's, or was sent by another user and the caller is not an admin.</response>
+    /// <response code="409">The message is still starting on another server.</response>
+    [HttpPost("{id}/conversation/messages/{messageId}/cancel")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> CancelReportAgentMessage(string id, string messageId)
+    {
+        ErrorOr<Success> result = await _sender.Send(new CancelReportAgentMessageCommand(OrganizationId, UserId, id, messageId)
+        {
+            CallerIsAdmin = User.IsInRole(Roles.ADMIN) || User.IsInRole(Roles.SUPER_ADMIN),
+        });
+
+        _logger.LogInformation(
+            "Inia cancel request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, MessageId: {MessageId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(messageId),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(_ => NoContent(), Problem);
     }
 }

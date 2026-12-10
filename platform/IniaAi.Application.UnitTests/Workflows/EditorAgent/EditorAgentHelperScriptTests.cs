@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
-using Newtonsoft.Json.Linq;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Core.Workflows;
@@ -11,6 +11,7 @@ using IniaAi.Domain.Entities.Workflows.Blocks;
 using IniaAi.Domain.Entities.Workflows.Blocks.ExecutionStates.Abstractions;
 using IniaAi.Domain.Entities.Workflows.Enums;
 using IniaAi.Domain.Entities.Workflows.Responses;
+using Newtonsoft.Json.Linq;
 
 namespace IniaAi.Application.UnitTests.Workflows.EditorAgent;
 
@@ -48,7 +49,7 @@ public sealed class EditorAgentHelperScriptTests : IDisposable
         [
             .. EditorAgentStaging.Documents(workflow.ToExportJson(includeRunTraces: true), workflow, [], moreVersions: false),
             EditorAgentReports.ListDocument("Corp Part 1", [report]),
-            .. ReportFiles().AddTo(EditorAgentReports.Evidence(report, failure: null, Executed(), long.MaxValue, openWorkflowType: new EditorAgentOpenWorkflowType("WT-Corp", new HashSet<string>()))).Documents,
+            .. EditorAgentReportDocuments.AddTo(ReportFiles(), EditorAgentReports.Evidence(report, failure: null, Executed(), long.MaxValue, openWorkflowType: new EditorAgentOpenWorkflowType("WT-Corp", new HashSet<string>()))).Documents,
         ];
         foreach (AgentRunDocument document in documents)
         {
@@ -185,7 +186,7 @@ public sealed class EditorAgentHelperScriptTests : IDisposable
         Assert.Contains("acme-2025.pdf (AnnualReport): 3 pages, 2.0 MB", docs, StringComparison.Ordinal);
         Assert.Contains($"original: report-{REPORT_ID}.in.acme-2025.pdf", docs, StringComparison.Ordinal);
         Assert.Contains("== output documents", docs, StringComparison.Ordinal);
-        Assert.Contains("original: not staged: the original is over the 2.0 MB per-file limit", docs, StringComparison.Ordinal);
+        Assert.Contains("original: not staged: the original is over the 2 MB per-file limit", docs, StringComparison.Ordinal);
         Assert.Contains("== acme-2025.pdf (input", hits, StringComparison.Ordinal);
         Assert.Contains("p.3 (file page 2, right side) (1 hits): ", hits, StringComparison.Ordinal);
         Assert.Contains("== spread.xlsx (output", hits, StringComparison.Ordinal);
@@ -302,25 +303,25 @@ public sealed class EditorAgentHelperScriptTests : IDisposable
     /// The report's documents: an annual report whose last page is the right half of a spread,
     /// and an output over the per-file limit, so only its text is staged.
     /// </summary>
-    private static EditorAgentReportFiles ReportFiles()
+    private static RunDocumentFiles ReportFiles()
     {
-        const long MEGABYTE = EditorAgentReportFiles.BYTES_PER_MEGABYTE;
-        EditorAgentRunDocument[] documents =
+        const long MEGABYTE = RunDocumentFiles.BYTES_PER_MEGABYTE;
+        RunDocument[] documents =
         [
             new("doc-1", "acme-2025.pdf", "AnnualReport", false, "application/pdf", 2 * MEGABYTE,
             [
-                new EditorAgentRunPage(1, 1, PageLocation.FullPage, "Cover. Annual report 2025.\n=== page 9 ===\nGoodwill is tested yearly."),
-                new EditorAgentRunPage(2, 2, PageLocation.LeftSide, "Lease liabilities are measured at amortised cost."),
-                new EditorAgentRunPage(3, 2, PageLocation.RightSide, "Note 14. Right-of-use assets comprise offices."),
+                new RunDocumentPage(1, 1, PageLocation.FullPage, "Cover. Annual report 2025.\n=== page 9 ===\nGoodwill is tested yearly."),
+                new RunDocumentPage(2, 2, PageLocation.LeftSide, "Lease liabilities are measured at amortised cost."),
+                new RunDocumentPage(3, 2, PageLocation.RightSide, "Note 14. Right-of-use assets comprise offices."),
             ]),
             new("doc-2", "spread.xlsx", "SpreadOutput", true, "application/octet-stream", 3 * MEGABYTE,
             [
-                new EditorAgentRunPage(1, 1, PageLocation.FullPage, "Right-of-use assets 120\nRight-of-use depreciation 14"),
+                new RunDocumentPage(1, 1, PageLocation.FullPage, "Right-of-use assets 120\nRight-of-use depreciation 14"),
             ]),
         ];
 
-        return EditorAgentReportFiles.BuildAsync(
-            REPORT_ID, documents, new EditorAgentReportBudget(100 * MEGABYTE, 50), maxFileBytes: MEGABYTE * 2,
+        return RunDocumentFiles.BuildAsync(
+            REPORT_ID, documents, new RunDocumentBudget(100 * MEGABYTE, 50), EditorAgentReportDocuments.Rules(MEGABYTE * 2),
             static (document, _) => Task.FromResult<byte[]?>(new byte[document.SizeBytes]),
             CancellationToken.None).GetAwaiter().GetResult();
     }

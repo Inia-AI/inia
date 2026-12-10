@@ -127,6 +127,7 @@ public sealed partial class WorkflowEditorAgentServiceTests : IAsyncDisposable
             activityFeed: provider.GetRequiredService<IAgentRunActivityFeed>(),
             narrationTidier: null,
             bundleCustodian: provider.GetRequiredService<IAgentRunSessionBundleCustodian>()));
+        _ = services.AddSingleton(new AgentConversationHostPurposes([WorkflowEditorAgentService.PURPOSE]));
         _ = services.AddAgentConversations();
         _ = services.AddTransient<IAgentConversationRunner, AgentConversationRunner>();
         _ = services.AddTransient<IJobExecutor>(provider => new JobExecutor(

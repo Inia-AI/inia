@@ -53,6 +53,20 @@ public class ClientBuilder
         }));
     }
 
+    /// <summary>A host started with <paramref name="settings"/> whose services <paramref name="configureTestServices"/> then changes.</summary>
+    public static ClientBuilder WithSettings(IReadOnlyDictionary<string, string> settings, Action<IServiceCollection> configureTestServices)
+    {
+        return new ClientBuilder(new CustomWebApplicationFactory().WithWebHostBuilder(host =>
+        {
+            foreach ((string key, string value) in settings)
+            {
+                _ = host.UseSetting(key, value);
+            }
+
+            _ = host.ConfigureTestServices(configureTestServices);
+        }));
+    }
+
     private ClientBuilder(WebApplicationFactory<Program> factory)
     {
         _factory = factory;

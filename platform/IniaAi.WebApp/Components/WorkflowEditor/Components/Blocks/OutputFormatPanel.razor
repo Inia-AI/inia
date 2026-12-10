@@ -6,7 +6,8 @@
 <MudExpansionPanels Elevation="0" Class="mt-4">
     <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
         <TitleContent>
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            @* A plain row: MudStack renders role="group", which hides the title from the header's accessible name. *@
+            <div class="d-flex align-center gap-2">
                 <span class="editor-card-title">Output format validation</span>
 
                 @if (_props.OutputFormatType != OutputFormatType.None)
@@ -18,7 +19,7 @@
                         @_props.OutputFormatType.ToString()
                     </MudChip>
                 }
-            </MudStack>
+            </div>
         </TitleContent>
         <ChildContent>
         <MudStack Class="mt-3">

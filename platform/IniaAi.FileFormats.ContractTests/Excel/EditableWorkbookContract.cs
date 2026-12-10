@@ -136,6 +136,24 @@ public abstract class EditableWorkbookContract
     }
 
     [Fact]
+    public void ReadValue_OfAWorkbookEditedInPlace_GivesTheInlineAndSharedText_TheNumber_AndTheStoredFormulaResults_BeforeAndAfterSave()
+    {
+        using IEditableWorkbook workbook = Format.Open(ContractFixture.Bytes(ContractFixture.EDITED_IN_PLACE_WORKBOOK));
+
+        using IEditableWorkbook reopened = Format.Open(workbook.Save());
+
+        foreach (IEditableSheet sheet in new[] { workbook.Sheets[0], reopened.Sheets[0] })
+        {
+            Assert.Equal(new CellValue.Text(ContractFixture.EDITED_IN_PLACE_TEXT), sheet.ReadValue(0, 0));
+            Assert.Equal(new CellValue.Number(ContractFixture.EDITED_IN_PLACE_NUMBER), sheet.ReadValue(0, 1));
+            Assert.Equal(new CellValue.Number(ContractFixture.EDITED_IN_PLACE_FORMULA_RESULT), sheet.ReadValue(0, 2));
+            Assert.Equal(new CellValue.Number(ContractFixture.EDITED_IN_PLACE_STORED_ONLY_RESULT), sheet.ReadValue(0, 3));
+            Assert.Equal(new CellValue.Text(ContractFixture.EDITED_IN_PLACE_SHARED_TEXT), sheet.ReadValue(1, 0));
+            Assert.Contains(new TextCell(0, 0, ContractFixture.EDITED_IN_PLACE_TEXT, IsFormula: false), sheet.TextCells());
+        }
+    }
+
+    [Fact]
     public void WriteDate_KeepsTheCellsNumberFormat()
     {
         using IEditableWorkbook workbook = OpenFixture();

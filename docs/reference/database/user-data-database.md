@@ -97,6 +97,9 @@ erDiagram
         string FmpApiKey
         int SignatureReviewThreshold
         decimal EditorAgentDailySpendBatchUsd
+        decimal ReportAgentMonthlySpendCapUsd
+        string ReportAgentMonthlySpendCapSetByUserId
+        DateTime ReportAgentMonthlySpendCapSetAt
         DateTime CreatedAt
         bool IsDeleted
     }
@@ -371,6 +374,9 @@ erDiagram
 | `FmpApiKey` | string | Replaced the same way (nullable) |
 | `SignatureReviewThreshold` | integer | Signature review threshold (default 2) |
 | `EditorAgentDailySpendBatchUsd` | decimal(18,2) (nullable) | The organization's daily batch of workflow agent spend in USD; null uses `PlatformSettings:EditorAgent:DailySpendBatchUsd` |
+| `ReportAgentMonthlySpendCapUsd` | decimal(18,2) (nullable) | The most the organization's Inia messages may spend in a UTC month, in USD, set by an admin; null sets no monthly cap ([spending caps](../../features/report-agent.md#spending-caps)) |
+| `ReportAgentMonthlySpendCapSetByUserId` | string(450) (nullable) | The user who last set or cleared the monthly cap |
+| `ReportAgentMonthlySpendCapSetAt` | datetime (nullable) | When the monthly cap was last set or cleared |
 | `IsSelfServe` | boolean | The organization signed itself up and pays by prepaid top-ups ([Self-serve](#self-serve)); false for every enterprise organization (default false) |
 | `CreatedAt` | datetime | Creation timestamp (from `Entity<T>` base) |
 | `IsDeleted` | boolean | Soft-delete flag (from `Entity<T>` base) |
@@ -489,7 +495,7 @@ There is no `TemplateId`, `InstanceType`, or `ExecutionCount` column.
 
 `Duration` is a `[NotMapped]` computed `TimeSpan`. There is no `Status`, `Progress`, `ErrorMessage`, or `Results` column.
 
-Both failure columns are written only by a `Failed` transition through `TryMarkTerminalIfActiveAsync`; a `Cancelled` or `Draft` transition leaves them null. The vocabulary is `CriticalBlockFailure` (a critical block's failure aborted the run), `ResultsLost` (block results could not be trusted), `LifetimeExceeded` (the janitor failed an execution stranded past its maximum lifetime), `HostLost` (the host-loss sweep failed a run whose process stopped heartbeating), `InputDocumentDeleted` (a document the run was sent was deleted before the run started, so the job stopped it before anything was read), `NoReadableDocuments` and `DocumentsNotRead` (the run content check, `IRunContentCheck`, stopped the run before its blocks because no document gave text to read, or because the model failed to read them; the open build's check passes every run; a run stopped by the self-serve token limit before its removal on 10 November 2026 holds `InputTooLarge`) — see [critical blocks abort the run](../../architecture/workflow-engine/parallel-execution.md#critical-blocks-abort-the-run) for how they are produced. Both columns are on the execution-list and report API contracts as `failureKind` and `failureDetail` ([Reports API](../api/reports.md)). A block failure also writes its reason as a `WorkflowExecutionLog` row, which is what the execution's Logs tab renders.
+Both failure columns are written only by a `Failed` transition through `TryMarkTerminalIfActiveAsync`; a `Cancelled` or `Draft` transition leaves them null. The vocabulary is `CriticalBlockFailure` (a critical block's failure aborted the run), `ResultsLost` (block results could not be trusted), `LifetimeExceeded` (the janitor failed an execution stranded past its maximum lifetime), `HostLost` (the host-loss sweep failed a run whose process stopped heartbeating), `InputDocumentDeleted` (a document the run was sent was deleted before the run started, so the job stopped it before anything was read), `DocumentsNotProcessed` (processing one of the run's documents failed, so the job stopped the run before its blocks; the detail names the document, says what happened in the reader's terms, such as a password the file needs or another report still reading it, and what to do next, and the error itself goes to the logs), `NoReadableDocuments` and `DocumentsNotRead` (the run content check, `IRunContentCheck`, stopped the run before its blocks because no document gave text to read, or because the model failed to read them; the open build's check passes every run; a run stopped by the self-serve token limit before its removal on 10 November 2026 holds `InputTooLarge`) — see [critical blocks abort the run](../../architecture/workflow-engine/parallel-execution.md#critical-blocks-abort-the-run) for how they are produced. Both columns are on the execution-list and report API contracts as `failureKind` and `failureDetail` ([Reports API](../api/reports.md)). A block failure also writes its reason as a `WorkflowExecutionLog` row, which is what the execution's Logs tab renders.
 
 
 
@@ -976,15 +982,15 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `CreatedAt` | datetime (indexed) | When the platform took custody. The anchor the retention sweep measures from |
 
 ### AgentConversations
-**Purpose**: A conversation one user holds with an agent on the agent runtime, owned by the shared agent-integration layer so any consumer can hold one ([Agent conversations](../../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations)). `Purpose` names the consumer (the workflow editor's agent is `edchat`) and prefixes every run id the conversation buys, so its runs' `AgentRunTraceFiles` rows are found by prefix. A conversation ends when its user starts a new one or when it has been idle past its purpose's retention window, and the next retention sweep hard-deletes it; its turns, drafts and session bundle rows go by cascade. Not soft-deletable.
+**Purpose**: A conversation with an agent on the agent runtime, owned by the shared agent-integration layer so any consumer can hold one ([Agent conversations](../../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations)). `Purpose` names the consumer (the workflow editor's agent is `edchat`, Inia on a report is `report`) and prefixes every run id the conversation buys, so its runs' `AgentRunTraceFiles` rows are found by prefix. An editor conversation belongs to one user and ends when its user starts a new one or when it has been idle past its purpose's retention window. A report conversation is shared by the report's organization, one per run, never ends for being idle, and ends when the soft-delete sweep purges its run. The next retention sweep hard-deletes an ended conversation; its turns, drafts and session bundle rows go by cascade. Not soft-deletable. Indexed on `OrganizationId` + `Purpose` + `SubjectId`, the lookup of a shared conversation.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `Id` | string (PK) | Conversation identifier |
 | `OrganizationId` | string | Direct tenant anchor |
-| `UserId` | string | The user the conversation belongs to; another user's conversation reads as not found. Indexed with `Purpose` and `SubjectId` |
+| `UserId` | string | The user the conversation belongs to, and another user's conversation reads as not found; in a conversation shared by subject, the user who opened it. Indexed with `Purpose` and `SubjectId` |
 | `Purpose` | string (≤16) | The consumer's slug, in the run id alphabet |
-| `SubjectId` | string (nullable) | What the conversation is about; for the editor agent, the workflow type id |
+| `SubjectId` | string (nullable) | What the conversation is about; for the editor agent, the workflow type id; for a report, its `WorkflowExecutions` id. No foreign key |
 | `ModelId` | string (≤256) | The model the latest message ran on |
 | `Effort` | string (≤32, nullable) | The reasoning effort the turns run at |
 | `CreatedAt` | datetime | When the conversation started |
@@ -998,7 +1004,7 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 |--------|------|-------------|
 | `Id` | string (PK) | Turn identifier |
 | `ConversationId` | string (FK) | Cascade-deletes with the conversation |
-| `UserId` | string | Copied from the conversation so the per-user running cap reads one table. Indexed with `Status` |
+| `UserId` | string | The user who sent the message: the turn's spend is recorded under them, and the per-user running cap counts their turns. Indexed with `Status` |
 | `Number` | integer | Position in the conversation, from one |
 | `UserMessage` | text | The message as the user wrote it |
 | `AnswerMarkdown` | text (nullable) | The agent's answer, set when the turn completes |
@@ -1009,6 +1015,8 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `ResumedSession` | boolean | Whether the turn continued the previous turn's session |
 | `CostUsd` | decimal(18,6) | The turn's billed spend |
 | `Error` | string (≤2000, nullable) | Plain-language reason a turn did not complete |
+| `LimitReached` | integer (nullable) | The limit the run stopped at before it answered: `Spending` (0) or `Time` (1); null when it hit none, also when the reaper abandoned it |
+| `StoppedByUserId` | string (≤450, nullable) | The user who last asked to stop the turn while it was in flight, the sender or an admin; put back as it was when the stop is refused because the turn is still starting on another host. Null when nobody asked |
 | `ActivityJson` | text (nullable) | The settled activity digest, for the panel to replay |
 | `JobId` | string (≤64, nullable) | The in-memory job running the turn on its host |
 | `HostInstanceId` | string (≤128, nullable) | The host the turn was dispatched to; startup recovery abandons only its own host's turns |
@@ -1017,6 +1025,7 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `DispatchedAt` | datetime (nullable) | When the turn was handed to a host's job queue; null while it waits. The overdue sweep measures from here |
 | `StartedAt` | datetime (nullable) | When its run started |
 | `CompletedAt` | datetime (nullable) | When it settled |
+| `PrunedAt` | datetime (nullable) | When the retention sweep removed what the turn's agent read (its run evidence, session bundles, activity digest and the consumer's rows), past its purpose's retention window in a conversation still in use; null while the turn keeps it. Each sweep prunes only turns where it is null |
 
 ### EditorAgentDrafts
 **Purpose**: One distinct state of the workflow as the editor held it when its user sent a message to the editor agent: the export JSON with test-run outputs, compressed. A message over an unchanged workflow reuses the previous row; each turn points at the row it read through `AgentConversationTurns.ContextRef`. Private to the conversation's user, capped in size by `EditorAgent:MaxDraftMegabytes`, and deleted with the conversation. Unique on `ConversationId` + `Revision`.
@@ -1086,6 +1095,52 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `CreatedAt` | datetime | When the row was written |
 
 The reports a **Use feedback** message stages for its feedback count as opened in the turn and are listed in `FetchedExecutionIds`.
+
+### ReportAgentTurns
+**Purpose**: What one message to [Inia](../../features/report-agent.md) carries beside its turn: the place in the report or in a run document the message points at, and the answer's citations resolved to the run's pages. Written before the turn row exists, so it hangs off the conversation, keyed by the turn's id, and is deleted with the conversation.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `TurnId` | string (PK) | The turn's id. No foreign key, since the row is written first |
+| `ConversationId` | string (FK, indexed) | Cascade-deletes with the conversation |
+| `PlaceJson` | text (nullable) | The place as JSON: a paragraph id with its section title and subheading, or a document id and page with the document's name, and the selected words |
+| `ProposalSetId` | string (450, nullable) | The open `ReportProposalSets` row of an earlier request that this message's proposals join (**Update it too**); null when they form their own set. No foreign key |
+| `CitationsJson` | text (nullable) | The answer's citations as JSON, written when the turn completes: each with its text, quote, document, page, and the document id, page id and page number it resolved to |
+| `CreatedAt` | datetime | When the row was written |
+
+### ReportProposalSets
+**Purpose**: The paragraph changes [Inia](../../features/report-agent.md#proposed-changes) proposed for one request, which the analyst accepts or discards whole. One per turn; a later message joins an open set through `ReportAgentTurns.ProposalSetId`. Cascade-deletes with its turn, so it goes with the report's conversation.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `Id` | string (PK) | The set's id |
+| `OrganizationId`, `WorkflowExecutionId` | string (indexed together) | The report's organization and run |
+| `ConversationId` | string | Copied from the turn |
+| `TurnId` | string (FK, unique) | The turn whose request opened the set. Cascade |
+| `State` | integer | `ReportProposalSetState` enum (Open=0, Accepted=1, Discarded=2, Stale=3, Restored=4) |
+| `StaleReason` | integer (nullable) | `ReportProposalStaleReason` enum (HandEdit=0, Restore=1, OtherSet=2); set when the set went stale |
+| `HeadlineWarning` | text (nullable) | A warning Accept must confirm |
+| `Version` | string (32) | Concurrency token, renewed on every write of the set (a change added or replaced, Accept, Discard, going stale); Accept names the version the analyst saw |
+| `AcceptedVersion` | string (32, nullable) | The version the analyst accepted, so the same Accept again succeeds |
+| `DecidedByUserId`, `DecidedAt` | string, datetime (nullable) | Who accepted or discarded the set, and when |
+| `CreatedAt`, `UpdatedAt` | datetime | When the row was written and last changed |
+
+### ReportProposalItems
+**Purpose**: One change of a `ReportProposalSets` row. A later proposal for the same target in the same set replaces the row. Cascade-deletes with its set.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `Id` | string (PK) | The change's id |
+| `SetId` | string (FK) | The set. Cascade; unique with `Kind` and `TargetId` |
+| `Kind` | integer | `ReportProposalItemKind` enum (Paragraph=0, Workbook=1) |
+| `TargetId` | string | The paragraph id, or the workbook's document id |
+| `BaseSha256` | string (64) | SHA-256 of the target's content the change was checked against |
+| `OldContent` | text (nullable) | The target's content then, shown as the text the change replaces |
+| `NewContent` | text | The proposed content |
+| `Explanation` | text | Inia's explanation for the analyst |
+| `SourcesJson` | text (nullable) | Each new figure's source as JSON: a document and page, or the analyst |
+| `ArgumentsSha256` | string (64) | SHA-256 of the checked arguments, so the same call twice writes nothing |
+| `CreatedAt` | datetime | When the row was written |
 
 ### EditorAgentTurnFeedback
 **Purpose**: The [report feedback](../../features/report-feedback.md) one editor agent turn works on: the open items the user chose with **Use feedback**, and the items the agent then suggested dismissing. A save marks addressed the items the conversation was sent and the agent named for a saved change. The item ids are loose: an item purged since is skipped. Written before the turn row exists, so it hangs off the conversation, keyed by the turn's id, and is deleted with the conversation.
@@ -1187,6 +1242,29 @@ There is no `Justification` or `Rating` column.
 | `ChartPayload` | jsonb | Serialized `ChartOutput` (populated when `Kind = DynamicChart`) |
 | `TablePayload` | jsonb | Serialized `TableOutput` (populated when `Kind = Table`) |
 | `CreatedAt` | datetime | Output creation timestamp |
+| `IsDeleted`, `DeletedAt`, `DeletedByUserId` | audit | A paragraph an analyst removes is deleted softly, with who removed it; the soft-delete cleanup removes the row after the retention window, and its revisions stay |
+
+### ReportParagraphRevisions
+**Purpose**: One row for every write to a report paragraph: a hand edit (**Edit paragraph** or **Edit heading**), a delete, and Inia's Accept and Restore. `ReportParagraphWriter` appends it in the same transaction as the write ([Update Report Paragraph](../api/reports.md#update-report-paragraph)). Each row stands alone: it copies in the text before and after, and the request and explanation of Inia's set, and depends on no conversation row. `ReportParagraphId` is a loose id with no foreign key, so a paragraph's history outlives the paragraph. Indexed on `(OrganizationId, WorkflowExecutionId)` and on `ReportParagraphId`. A plain row, not an `Entity<T>`: never edited and never soft-deleted. The rows go only with their report: within the organization, the soft-delete cleanup deletes them when it purges their run, their report or the section that held the paragraph, never when it purges a paragraph removed on its own. The regression run cleanup reaches them through the same purge, and the account purge deletes an organization's rows.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `Id` | string (PK) | Unique revision identifier |
+| `OrganizationId` | string (≤450) | Owning organization |
+| `WorkflowExecutionId` | string (≤450) | The run whose report holds the paragraph (loose id, no FK) |
+| `ReportParagraphId` | string (≤450) | The paragraph written (loose id, no FK) |
+| `Origin` | integer | `ReportParagraphRevisionOrigin` enum (Hand=0, Accept=1, Restore=2, Delete=3) |
+| `UserId` | string (≤450) | Who wrote |
+| `OldTitle`, `NewTitle` | text | The title before and after (nullable) |
+| `OldSubtitle`, `NewSubtitle` | text | The subtitle before and after (nullable) |
+| `OldContent`, `NewContent` | text | The content before and after; `NewContent` is null on a delete |
+| `ProposalSetId` | string (≤450) | The set of Inia's proposals that Accept or Restore wrote; null for a hand edit or a delete |
+| `TurnId` | string (≤450) | The conversation turn that proposed the set (nullable) |
+| `Request` | text | The analyst's request, copied in (nullable) |
+| `Explanation` | text | Inia's explanation of the set, copied in (nullable) |
+| `SeenSha256` | string (64) | SHA-256 of the set as the analyst saw it when accepting (nullable) |
+| `FigureSources` | text | JSON: the source of each figure the set added, a citation, a lookup, or the analyst's own figure with its turn id (nullable) |
+| `CreatedAt` | datetime | When the write happened |
 
 ### ReportDataOutputs
 **Purpose**: One block's JSON that a run returns beside its report ([Get Report Data Outputs](../api/reports.md#get-report-data-outputs)), written by the per-block writer when the block finishes. Never edited. Indexed on `(WorkflowReportId, Name)`.
@@ -1228,7 +1306,7 @@ Tables of the full edition's validation system: `ValidationCases`, `ValidationRu
 
 ## Fund Monitoring (paid build)
 
-Tables of the full edition's fund-monitoring module: `HedgeFundsMonitoringObservations`, `HedgeFundsControlResults`, `HedgeFundsMonitoringObservationAudits`, `PrivateEquityMonitoringObservations`, `PrivateEquityMonitoringObservationAudits` and `PrivateEquityMonitoringAllocations`. The open build keeps them in the schema with their migrations, but nothing writes them.
+Tables of the full edition's fund-monitoring module: `HedgeFundsMonitoringObservations`, `HedgeFundsControlResults`, `HedgeFundsMonitoringObservationAudits`, `PrivateEquityMonitoringObservations`, `PrivateEquityMonitoringObservationJobs`, `PrivateEquityMonitoringObservationAudits` and `PrivateEquityMonitoringAllocations`. The open build keeps them in the schema with their migrations, but nothing writes them.
 
 
 ## Regression (dormant, paid build)
@@ -1304,7 +1382,7 @@ Audit columns: `CreatedAt`, `DeletedAt`, `DeletedByUserId`, `IsDeleted`, `Update
 | `WorkflowTypeId`, `WorkflowExecutionId`, `SectionId`, `BlockId` | string | Where in a run the spend happened (nullable). `WorkflowTypeId` holds up to 100 characters, as a workflow type id does (`WorkflowType.ID_MAX_LENGTH`) |
 | `DocumentId`, `PageId` | string | The document or page the call read (nullable) |
 | `UsageType` | integer | What triggered the spend, from `UsageType` below |
-| `ExecutionContext` | integer | Where the call ran: `WorkflowExecution` (0), `SectionTest` (1), `BlockTest` (2), `DocumentUpload` (3), `ApiCall` (4), `SystemMonitoring` (5), `Validation` (6), `ScreeningBacktest` (7), `WorkflowEditorAgent` (8) |
+| `ExecutionContext` | integer | Where the call ran: `WorkflowExecution` (0), `SectionTest` (1), `BlockTest` (2), `DocumentUpload` (3), `ApiCall` (4), `SystemMonitoring` (5), `Validation` (6), `ScreeningBacktest` (7), `WorkflowEditorAgent` (8), `ReportAgent` (9) |
 | `BlockType` | integer | The block type, for block spend (nullable) |
 | `Provider`, `Family`, `ModelId` | string | The model the call resolved to |
 | `Duration` | interval | How long the call took (nullable) |
@@ -1335,6 +1413,7 @@ Audit columns: `CreatedAt`, `DeletedAt`, `DeletedByUserId`, `IsDeleted`, `Update
 | `LlmEditorAgentChat` | 19 | One message to the [editor agent](../../features/editor-agent.md): the spend of a conversation turn on the agent runtime, every round and retry included, under the execution context `WorkflowEditorAgent` and the open workflow's type, with no execution. Shown on the usage dashboard as "Workflow Editor Agent" |
 | `EmbeddingPage`, `EmbeddingChunk`, `EmbeddingQuery` | 20, 21, 22 | Page, chunk and query embeddings |
 | `Reranking` | 30 | RAG result reranking |
+| `LlmReportAgentChat` | 40 | One message to [Inia](../../features/report-agent.md) on a report: the spend of a conversation turn on the agent runtime, under the execution context `ReportAgent`, the sender, and the report's run id, with no workflow type. The LLM band (0 to 19) is full, so it takes this value and the usage dashboard names it as model work. The run's cost, its usage totals (`TokenUsageExecutionTotals`) and the per-run usage reads leave it out. Shown on the usage dashboard as "Inia" |
 
 A new type takes the next free value in its band; a value is never reused or moved, because rows store the number.
 

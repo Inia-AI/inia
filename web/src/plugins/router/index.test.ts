@@ -3,8 +3,10 @@ import router, { NO_ORGANIZATION, NOT_INCLUDED, UNKNOWN_ADDRESS } from './index'
 import { queryClient } from '../queryClient'
 import API from '@/api'
 import { CAPABILITIES } from '@/constants/capabilities'
-import { answerService } from '@/test/helpers/answerService'
-import { ACTIVE_ORGANIZATION, answerCapabilities, resetCapabilities, without } from '@/test/helpers/capabilities'
+import { signOut } from '@/lib/signOut'
+import { extensionPoints } from '@/modules/extensionPoints'
+import { answerService, type Sent } from '@/test/helpers/answerService'
+import { ACTIVE_ORGANIZATION, answerCapabilities, EVERY_CAPABILITY, resetCapabilities, without } from '@/test/helpers/capabilities'
 import { clearAuthToken, setAuthToken } from '@/test/helpers/jwt'
 import { ADMIN_AND_OPERATOR_ROLES, EDITOR_ROLES, OPERATOR_ROLES } from '@/constants/roles'
 
@@ -122,5 +124,50 @@ describe('an address the organization does not include', () => {
     for (const [path, capability] of gated) {
       expect(router.resolve(path).meta.capability).toBe(capability)
     }
+  })
+})
+
+describe('a sign-out and a sign-in as another account in the same tab', () => {
+  const ACCOUNTS = {
+    funded: { sub: 'funded-user', organization_id: 'org-funded', capabilities: EVERY_CAPABILITY },
+    empty: { sub: 'empty-user', organization_id: 'org-empty', capabilities: without(CAPABILITIES.RUN, CAPABILITIES.UPLOAD) },
+  }
+  let signedIn: keyof typeof ACCOUNTS = 'funded'
+  let tenantReads: Sent[] = []
+
+  const signInAs = (account: keyof typeof ACCOUNTS) => {
+    signedIn = account
+    const { sub, organization_id } = ACCOUNTS[account]
+    setAuthToken({ role: 'User', sub, organization_id })
+  }
+
+  beforeEach(async () => {
+    await router.push('/login')
+    extensionPoints.capabilitiesVary.push(() => true)
+    answerService(API.Authentication.service.instance, () => ({ status: 200 }))
+    tenantReads = answerService(API.Users.service.instance, () => {
+      const { organization_id, capabilities } = ACCOUNTS[signedIn]
+      return { status: 200, data: { value: [{ id: organization_id, name: signedIn, capabilities }] } }
+    })
+  })
+
+  afterEach(() => {
+    clearAuthToken()
+    resetCapabilities()
+    queryClient.clear()
+  })
+
+  it('reads the capabilities of the account signed in now, so an account that cannot start reports is not offered the create page', async () => {
+    signInAs('funded')
+    await router.push('/workflows/create')
+    expect(router.currentRoute.value.name).toBe('CreateWorkflow')
+
+    signOut()
+    await router.push({ name: 'Login' })
+    signInAs('empty')
+    await router.push('/workflows/create')
+
+    expect(router.currentRoute.value.name).toBe(NOT_INCLUDED)
+    expect(tenantReads, 'the second account’s list is read, not the first account’s kept').toHaveLength(2)
   })
 })

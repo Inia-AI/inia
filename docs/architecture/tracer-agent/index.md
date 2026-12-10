@@ -1,7 +1,7 @@
 ---
 type: explanation
 status: current
-description: "The Tracer Agent: provenance questions about a run's output answered from a graph of the run's blocks, inputs and documents, how the graph is built and cached, the BFS traversal and its limits, the node kinds, the API, and the fact that no screen calls it today. Read when you work on run provenance, the graph endpoints, or the Graph RAG prompts."
+description: "The Tracer Agent: provenance questions about a run's output answered from a graph of the run's blocks, inputs and documents, how the graph is built and cached, the BFS traversal and its limits, the node kinds, the API, and the AI panel's Explore tab that calls it. Read when you work on run provenance, the graph endpoints, or the Graph RAG prompts."
 ---
 
 # Tracer Agent
@@ -11,9 +11,9 @@ description: "The Tracer Agent: provenance questions about a run's output answer
 The Tracer Agent answers questions about a workflow execution's results. Given a run and the output block a question is about, it explores the analysis, reasoning and intermediate steps that contributed to that output.
 
 > [!NOTE]
-> **No screen calls it today**
+> **How the app reaches it**
 >
-> The Tracer is reachable only through the API: `GET /api/v1/workflow-executions/{runId}/graph/validate/{targetTag}` checks that the run and the block can be queried, and `POST /api/v1/workflow-executions/{runId}/graph/query` asks the question (`WorkflowExecutionsGraphController`, [API reference](../../reference/api/index.md)). A question over 5,000 characters is refused with 400 before any model call (`GraphQueryRequest.MAX_QUESTION_LENGTH`), and one question makes at most 6 model calls, one per depth. The Vue app has a client for it (`src/api/graphRag/service.ts`) and a `TracerDialog` component, but no view renders the dialog ([Source Chain, Citations & Tracer (UI)](../frontend/source-chain-and-citations.md#tracerdialog--provenance-qa)).
+> The Tracer is reachable through the API: `GET /api/v1/workflow-executions/{runId}/graph/validate/{targetTag}` checks that the run and the block can be queried, and `POST /api/v1/workflow-executions/{runId}/graph/query` asks the question (`WorkflowExecutionsGraphController`, [API reference](../../reference/api/index.md)). A question over 5,000 characters is refused with 400 before any model call (`GraphQueryRequest.MAX_QUESTION_LENGTH`), and one question makes at most 6 model calls, one per depth. In the Vue app, the Explore tab of a report's AI panel posts to `graph/query` through `API.GraphRag.useQueryProvenance` (`src/api/graphRag/service.ts`); no screen calls the validate endpoint, and the app has no client for it ([Source Chain, Citations & Tracer (UI)](../frontend/source-chain-and-citations.md#explore-provenance-questions-in-the-ai-panel)).
 
 ## Purpose
 

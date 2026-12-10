@@ -202,11 +202,11 @@ public class ChartImageRenderService : IChartImageRenderService, IChartImageSess
             {
                 if (log.Level == OpenQA.Selenium.LogLevel.Severe)
                 {
-                    _logger.LogError("Browser console [{Level}]: {Message}", log.Level, log.Message);
+                    _logger.LogError("Browser console [{Level}]: a line of {Length} characters", log.Level, log.Message.Length);
                 }
                 else
                 {
-                    _logger.LogDebug("Browser console [{Level}]: {Message}", log.Level, log.Message);
+                    _logger.LogDebug("Browser console [{Level}]: a line of {Length} characters", log.Level, log.Message.Length);
                 }
             }
         }

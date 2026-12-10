@@ -19,6 +19,7 @@ Each link below names the page that owns the subject. How a subsystem works insi
 - [Signature field overrides](signature-overrides.md) — per-organization signature fields and their review queue
 - [Documents from Blocks](docs-from-blocks.md) — documents that blocks create during a run
 - [Report Feedback](report-feedback.md) — comments on a finished report
+- [Inia on a Report](report-agent.md) — asking Inia about a completed report, and what Inia reads and never sees
 
 ## Documents
 

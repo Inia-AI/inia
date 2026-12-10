@@ -32,8 +32,6 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
     private const string USER_SLOT = "{user}";
     private const string ANSWER_SLOT = "{answer}";
     private const string NO_ANSWER_TEXT = "(no answer)";
-    private const string BUDGET_ERROR = "The message reached its spending limit before the agent finished.";
-    private const string DEADLINE_ERROR = "The message ran out of time before the agent finished.";
     private const string GENERIC_FAILURE_ERROR = "The agent could not finish this message ({0}).";
     private const string NO_ANSWER_ERROR = "The agent finished without an answer.";
     private const string MACHINERY_ERROR = "The agent could not be reached ({0}).";
@@ -54,6 +52,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly AgentRuntimeSettings _settings;
     private readonly ILogger<AgentConversationRunner> _logger;
+    private readonly IAgentRunLimitsProvider? _limits;
 
     public AgentConversationRunner(
         IAgentRunExecutor executor,
@@ -63,7 +62,8 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         IAgentConversationEvents events,
         IServiceScopeFactory scopeFactory,
         IOptions<AgentRuntimeSettings> settings,
-        ILogger<AgentConversationRunner> logger)
+        ILogger<AgentConversationRunner> logger,
+        IAgentRunLimitsProvider? limits = null)
     {
         _executor = executor;
         _custodian = custodian;
@@ -73,6 +73,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         _scopeFactory = scopeFactory;
         _settings = settings.Value;
         _logger = logger;
+        _limits = limits;
     }
 
     public async Task<AgentConversationTurnOutcome> RunTurnAsync(
@@ -93,7 +94,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                     turn.Status, turn.AnswerMarkdown, turn.CostUsd, turn.Error, turn.ResumedSession);
             }
 
-            return await RunAsync(request, turn, conversation, earlier, attempts, cancellationToken);
+            return await RunAsync(request with { Limits = Clamped(request.Limits) }, turn, conversation, earlier, attempts, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -162,7 +163,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
 
             if (outcome.Status != AgentConversationTurnStatus.Completed)
             {
-                if (outcome.Status == AgentConversationTurnStatus.Failed && settledRound is { Status: AgentConversationTurnStatus.Completed })
+                if (outcome.Status.IsUnanswered() && settledRound is { Status: AgentConversationTurnStatus.Completed })
                 {
                     _logger.LogWarning(
                         "Conversation {ConversationId} turn {Turn} round {Round} failed ({Error}); the turn keeps the previous round's answer",
@@ -205,6 +206,11 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
 
         decimal cost = bought.TotalCostUsd();
         (AgentConversationTurnStatus status, string? answer, string? error) = (settledRound!.Status, settledRound.Answer, settledRound.Error);
+        if (status == AgentConversationTurnStatus.Completed && answer is not null && request.SettleAnswer is not null)
+        {
+            answer = await request.SettleAnswer(answer, cancellationToken);
+        }
+
         IReadOnlyList<AgentRunTraceFile>? allTraceFiles = collected ? traceFiles : null;
 
         AgentConversationSettlement settled = await _ledger.SettleAsync(
@@ -214,12 +220,12 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                 ActivityJson = ActivityJsonOf(allTraceFiles, request.LiveActivity?.Projection),
                 RunCount = bought.Count,
                 Resumed = resumed,
+                LimitReached = settledRound.LimitReached,
             });
         await _ledger.RecordSpendAsync(
             conversation,
-            turn.Number,
-            turn.ModelId,
-            request.Billing,
+            turn,
+            _ledger.BillingOf(conversation),
             settled.UnbilledUsd,
             bought.Count,
             settled.Written ? allTraceFiles : null,
@@ -257,11 +263,11 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
             Documents = [.. request.Documents, .. plan.ExtraDocuments],
             SkillFiles = request.SkillFiles,
             Model = turn.ModelId,
-            Effort = conversation.Effort,
+            Effort = request.Limits?.Effort ?? conversation.Effort,
             SystemPrompt = request.SystemPrompt,
             DeadlineMs = budget.DeadlineMs,
             MaxBudgetUsd = budget.MaxBudgetUsd,
-            MaxTurns = request.MaxTurns,
+            MaxTurns = request.Limits?.MaxTurns,
             Continuation = plan.Continuation,
             AdmissionClass = _settings.SendAdmissionClass ? AgentRunAdmissionClass.Chat : null,
         };
@@ -271,7 +277,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
             AgentRunActivityRegistration.ForConversation(
                 startRequest.ExecutionId, conversation.OrganizationId, conversation.Purpose, conversation.Id, turn.Number))
         {
-            AdmissionPatience = request.AdmissionPatience,
+            AdmissionPatience = request.Limits?.AdmissionPatience ?? TimeSpan.Zero,
             MaxPasses = _settings.MaxRunPasses,
             PollErrorTolerance = _settings.PollErrorTolerance,
             ExecutionIdForPass = pass => AgentRunIds.ForConversationTurn(
@@ -303,7 +309,10 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
             ? (AgentConversationTurnStatus.Failed, null, MachineryErrorOf(concluded.FirstError))
             : Read(concluded.Value.Monitor);
 
-        return new RoundOutcome(status, answer, error, ledger, traceFiles);
+        return new RoundOutcome(status, answer, error, ledger, traceFiles)
+        {
+            LimitReached = concluded.IsError ? null : LimitReached(concluded.Value.Monitor),
+        };
     }
 
     private static string MachineryErrorOf(Error error)
@@ -313,13 +322,32 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
             : string.Format(CultureInfo.InvariantCulture, MACHINERY_ERROR, error.Code);
     }
 
+    /// <summary>
+    /// The message's limits held under the runtime's published ceilings, so a deployment with a
+    /// lower ceiling never sees a refused start.
+    /// </summary>
+    private AgentMessageLimits? Clamped(AgentMessageLimits? limits)
+    {
+        if (limits is null || _limits?.Enforceable is not AgentRunLimits ceilings)
+        {
+            return limits;
+        }
+
+        return limits with
+        {
+            MaxBudgetUsd = Math.Min(limits.MaxBudgetUsd, ceilings.MaxBudgetUsd.Ceiling),
+            Deadline = TimeSpan.FromMilliseconds(Math.Min(limits.Deadline.TotalMilliseconds, (double)ceilings.DeadlineMs.Ceiling)),
+            MaxTurns = limits.MaxTurns is int turns ? Math.Min(turns, (int)ceilings.MaxTurns.Ceiling) : null,
+        };
+    }
+
     /// <summary>What is left of the turn's budget and deadline once the runs so far are paid for.</summary>
     /// <remarks>The clock starts with the first round, so the first round gets the whole declared deadline.</remarks>
     private static RunBudget Remaining(AgentConversationTurnRequest request, List<AgentRunAttempt> bought, DateTime? startedAt)
     {
-        decimal? budget = request.MaxBudgetUsd is decimal cap ? cap - bought.TotalCostUsd() : null;
+        decimal? budget = request.Limits is { } limits ? limits.MaxBudgetUsd - bought.TotalCostUsd() : null;
         long elapsedMs = startedAt is DateTime started ? (long)(DateTime.UtcNow - started).TotalMilliseconds : 0;
-        long? deadline = request.DeadlineMs is long declared ? declared - elapsedMs : null;
+        long? deadline = request.Limits is { } declared ? (long)declared.Deadline.TotalMilliseconds - elapsedMs : null;
 
         return new RunBudget(budget, deadline);
     }
@@ -382,7 +410,10 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         string? Answer,
         string? Error,
         IReadOnlyList<AgentRunAttempt> Attempts,
-        IReadOnlyList<AgentRunTraceFile>? TraceFiles);
+        IReadOnlyList<AgentRunTraceFile>? TraceFiles)
+    {
+        public AgentConversationTurnLimit? LimitReached { get; init; }
+    }
 
     /// <summary>
     /// The settle of a turn the runner could not finish normally: the spend its attempts reported
@@ -409,7 +440,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
             if (owner is not null && row is not null)
             {
                 await _ledger.RecordSpendAsync(
-                    owner, row.Number, row.ModelId, request.Billing, settled.UnbilledUsd, attempts.Count, traceFiles: null);
+                    owner, row, _ledger.BillingOf(owner), settled.UnbilledUsd, attempts.Count, traceFiles: null);
             }
         }
         catch (Exception exception)
@@ -594,17 +625,39 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
             return (AgentConversationTurnStatus.Cancelled, null, AgentConversationTurnErrors.CANCELLED);
         }
 
-        string subtype = monitor.TryGetError(out AgentRunError? error) && error.Subtype is string reported
-            ? reported
-            : monitor.Status.ToString();
-        string message = subtype switch
+        string subtype = SubtypeOf(monitor);
+        (AgentConversationTurnStatus status, string error) = subtype switch
         {
-            AgentRunSubtypes.BUDGET_EXHAUSTED => BUDGET_ERROR,
-            AgentRunSubtypes.DEADLINE_EXCEEDED => DEADLINE_ERROR,
-            _ => string.Format(CultureInfo.InvariantCulture, GENERIC_FAILURE_ERROR, subtype),
+            AgentRunSubtypes.MODEL_REFUSAL => (AgentConversationTurnStatus.Refused, AgentConversationTurnErrors.REFUSED),
+            AgentRunSubtypes.BUDGET_EXHAUSTED => (AgentConversationTurnStatus.Failed, AgentConversationTurnErrors.BUDGET_REACHED),
+            AgentRunSubtypes.DEADLINE_EXCEEDED => (AgentConversationTurnStatus.Failed, AgentConversationTurnErrors.DEADLINE_REACHED),
+            _ => (AgentConversationTurnStatus.Failed, string.Format(CultureInfo.InvariantCulture, GENERIC_FAILURE_ERROR, subtype)),
         };
 
-        return (AgentConversationTurnStatus.Failed, null, message);
+        return (status, null, error);
+    }
+
+    /// <summary>The limit the run stopped at: the turn's spending limit or its deadline; null when it hit neither.</summary>
+    private static AgentConversationTurnLimit? LimitReached(AgentRunMonitor monitor)
+    {
+        if (monitor.TryGetResult(out _) || monitor.Status == AgentRunStatus.Cancelled)
+        {
+            return null;
+        }
+
+        return SubtypeOf(monitor) switch
+        {
+            AgentRunSubtypes.BUDGET_EXHAUSTED => AgentConversationTurnLimit.Spending,
+            AgentRunSubtypes.DEADLINE_EXCEEDED => AgentConversationTurnLimit.Time,
+            _ => null,
+        };
+    }
+
+    private static string SubtypeOf(AgentRunMonitor monitor)
+    {
+        return monitor.TryGetError(out AgentRunError? error) && error.Subtype is string reported
+            ? reported
+            : monitor.Status.ToString();
     }
 
     private static string WithTranscript(IReadOnlyList<Exchange> earlier, string prompt)

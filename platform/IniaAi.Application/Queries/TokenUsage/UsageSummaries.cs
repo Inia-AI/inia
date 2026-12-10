@@ -103,10 +103,8 @@ public sealed class UsageDayTypeSums : UsageSums
 
     public UsageType UsageType { get; init; }
 
-    /// <summary>
-    /// A model call of any kind: every usage type in the band below the embeddings.
-    /// </summary>
-    public bool IsLlm => UsageType < UsageType.EmbeddingPage;
+    /// <summary>A model call of any kind (<see cref="UsageTypes.Llm"/>).</summary>
+    public bool IsLlm => UsageTypes.Llm.Contains(UsageType);
 
     /// <summary>
     /// A page, chunk or query embedding: the usage types from the embeddings' band up to reranking.

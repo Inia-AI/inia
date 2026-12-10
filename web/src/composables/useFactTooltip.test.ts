@@ -462,6 +462,50 @@ describe('useFactTooltip keyboard access', () => {
       expect(detail).toMatchObject({ pageId: 'page-81', opener: link, fallback: fact })
     })
 
+    it('names the document and the page of the file, not the page of the run, as the place to ask Inia about', () => {
+      const fact = mountParagraph([{
+        id: 'c0',
+        sources: [{ type: 'Document', documentId: 'doc-1', pageId: 'page-81', pageNumber: 83, filePageNumber: 81, documentName: 'Annual Report.pdf', citedText: 'excerpt' }],
+      }])
+      openPopup(fact)
+      let detail: PagePreviewEventDetail | null = null
+      const listener = (event: Event) => { detail = (event as CustomEvent<PagePreviewEventDetail>).detail }
+      window.addEventListener(PAGE_PREVIEW_EVENT, listener)
+
+      ;(popup().querySelector('.fact-document-link') as HTMLButtonElement).click()
+
+      window.removeEventListener(PAGE_PREVIEW_EVENT, listener)
+      expect(detail!.inia).toEqual({ fact, page: { documentId: 'doc-1', documentName: 'Annual Report.pdf', page: 81 } })
+    })
+
+    it('names no place for a page whose document the citation does not name', () => {
+      openPopup(mountParagraph([documentCitation()]))
+      let detail: PagePreviewEventDetail | null = null
+      const listener = (event: Event) => { detail = (event as CustomEvent<PagePreviewEventDetail>).detail }
+      window.addEventListener(PAGE_PREVIEW_EVENT, listener)
+
+      ;(popup().querySelector('.fact-document-link') as HTMLButtonElement).click()
+
+      window.removeEventListener(PAGE_PREVIEW_EVENT, listener)
+      expect(detail!.inia).toBeUndefined()
+    })
+
+    it('names the run\'s page when the citation knows no page of the file', () => {
+      const fact = mountParagraph([{
+        id: 'c0',
+        sources: [{ type: 'Document', documentId: 'doc-1', pageId: 'page-3', pageNumber: 3, filePageNumber: 0, documentName: 'Annual Report.pdf', citedText: 'excerpt' }],
+      }])
+      openPopup(fact)
+      let detail: PagePreviewEventDetail | null = null
+      const listener = (event: Event) => { detail = (event as CustomEvent<PagePreviewEventDetail>).detail }
+      window.addEventListener(PAGE_PREVIEW_EVENT, listener)
+
+      ;(popup().querySelector('.fact-document-link') as HTMLButtonElement).click()
+
+      window.removeEventListener(PAGE_PREVIEW_EVENT, listener)
+      expect(detail!.inia?.page).toEqual({ documentId: 'doc-1', documentName: 'Annual Report.pdf', page: 3 })
+    })
+
     it('keeps Tab and Shift+Tab inside the preview', async () => {
       await openPreviewByKeyboard()
       closeButton().focus()

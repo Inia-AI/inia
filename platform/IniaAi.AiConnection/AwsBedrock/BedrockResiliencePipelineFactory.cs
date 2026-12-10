@@ -191,7 +191,7 @@ internal static class BedrockResiliencePipelineFactory
         logger.LogWarning(
             "AWS Bedrock retry attempt {AttemptNumber} of {MaxAttempts}. " +
             "Waiting {DelaySeconds:F1}s before retry. " +
-            "Exception: {ExceptionType}, StatusCode: {StatusCode}, Message: {Message}",
+            "Exception: {ExceptionType}, StatusCode: {StatusCode}, Message: {ErrorMessage}",
             args.AttemptNumber + 1,
             maxRetryAttempts,
             args.RetryDelay.TotalSeconds,

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { PropType, ref, computed, inject, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { PropType, ref, computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import WorkflowElementWrapper from '../WorkflowElementWrapper/WorkflowElementWrapper.vue'
 import AiPanel from '@/components/organisms/AiPanel/AiPanel.vue'
 import { Button } from '@/components/ui/button'
@@ -21,11 +21,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import type { BlockCitedSources, Citation } from '@/api/workflows/schema'
+import type { SaveReportParagraph } from '@/api/workflowReports/schema'
 
 import TiptapEditor from '@/components/organisms/TiptapEditor/TiptapEditor.vue'
 import { OPEN_REPORT_FEEDBACK_KEY } from '@/components/organisms/ReportFeedback/injectionKeys'
+import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
+import { OPEN_INIA_KEY } from '@/lib/iniaWorkspace'
+import { textWithoutSources } from '@/lib/factText'
 
-import { renderContent, sanitizeHtml } from '@/lib/renderContent'
+import { renderContent, sanitizeHtml, sanitizeModelHtml } from '@/lib/renderContent'
 import { vSafeHtml } from '@/lib/safeHtml'
 import { useFactTooltip } from '@/composables/useFactTooltip'
 
@@ -48,6 +52,8 @@ const {
   replacementTag,
   citations,
   citedSourcesByBlock,
+  baseSha256,
+  onSave,
 } = defineProps({
   elementId: {
     type: String,
@@ -95,24 +101,28 @@ const {
     type: Array as PropType<BlockCitedSources[]>,
     default: () => [],
   },
+  baseSha256: {
+    type: String,
+  },
+  onSave: {
+    type: Function as PropType<SaveReportParagraph>,
+  },
 })
 
-const $emits = defineEmits(['save', 'terminal', 'remove'])
+const $emits = defineEmits(['terminal', 'remove', 'editing'])
 
 const openReportFeedback = inject(OPEN_REPORT_FEEDBACK_KEY, null)
+const inia = inject(OPEN_INIA_KEY, null)
+const offersInia = computed(() => !!inia?.canOpen.value)
 
 const { toast } = useToast()
 
 const confidenceText = computed(() => $t('shared.components.workflowElement.confidence', { value: (confidence || 0) * 100 }))
 const sourcesLabel = computed(() => $t('shared.components.workflowElement.sources', sources?.length ?? 0))
 
-const plainTextOf = (html: string) => {
-  const body = new DOMParser().parseFromString(html, 'text/html').body
-  body.querySelectorAll('fact_source').forEach(source => source.remove())
-  return body.textContent?.trim() ?? ''
-}
+const plainTextOf = (html: string) => textWithoutSources(new DOMParser().parseFromString(html, 'text/html').body).trim()
 
-const contentOrigin = renderContent(content)
+const contentOrigin = computed(() => renderContent(content))
 
 const openedBy = ref<'edit' | 'editHeading'>(actions?.includes('editHeading') ? 'editHeading' : 'edit')
 const editorLabel = computed(() =>
@@ -122,6 +132,14 @@ const elementWrapper = useTemplateRef<InstanceType<typeof WorkflowElementWrapper
 const plainEditor = useTemplateRef<InstanceType<typeof Input>>('plainEditor')
 
 const isEditing = ref(false)
+const isSaving = ref(false)
+const saveRefusal = ref('')
+const editedBase = ref(baseSha256)
+
+const openEditor = () => {
+  if (!isEditing.value) editedBase.value = baseSha256
+  isEditing.value = true
+}
 const isTerminalDialogOpen = ref(false)
 const canAskAi = useCanAskAi()
 const isAiPanelOpen = ref(false)
@@ -133,7 +151,10 @@ const scrollToAiPanel = async () => {
   aiPanelAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 const targetTag = ref('')
-const text = ref(contentOrigin)
+const text = ref(contentOrigin.value)
+watch(contentOrigin, current => {
+  if (!isEditing.value) text.value = current
+})
 const terminalForm = ref({
   systemMessage: '',
   humanMessage: '',
@@ -157,7 +178,7 @@ const handleTextSelection = () => {
   const selection = window.getSelection()
   const selectedTextValue = selectionInContent(selection)
 
-  if (selectedTextValue && ((replacementTag && canAskAi.value) || openReportFeedback)) {
+  if (selectedTextValue && (offersInia.value || (replacementTag && canAskAi.value) || openReportFeedback)) {
     selectedText.value = selectedTextValue
 
     // Get selection position for floating button
@@ -192,6 +213,21 @@ const onTraceSelection = () => {
   scrollToAiPanel()
 }
 
+const onIniaSelection = () => {
+  inia?.open({ quote: selectedText.value, paragraphId: elementId ?? null })
+  showSelectionButton.value = false
+  window.getSelection()?.removeAllRanges()
+}
+
+watch(
+  () => inia?.isOpen.value,
+  open => {
+    if (open) {
+      showSelectionButton.value = false
+    }
+  },
+)
+
 const onFeedbackSelection = () => {
   openReportFeedback?.(selectedText.value)
   showSelectionButton.value = false
@@ -216,6 +252,10 @@ onMounted(() => {
   document.addEventListener('mousedown', hideSelectionButton)
 })
 
+onBeforeUnmount(() => {
+  if (isEditing.value) $emits('editing', false)
+})
+
 onUnmounted(() => {
   document.removeEventListener('mouseup', handleTextSelection)
   document.removeEventListener('mousedown', hideSelectionButton)
@@ -225,7 +265,7 @@ onUnmounted(() => {
 const onEdit = (action: 'edit' | 'editHeading') => {
   openedBy.value = action
   if (!useEditor) text.value = plainTextOf(text.value)
-  isEditing.value = true
+  openEditor()
 }
 
 const onCopy = async () => {
@@ -279,12 +319,12 @@ const onTerminal = () => {
 }
 
 const onRefinementAccept = (refinedContent: string) => {
-  text.value = refinedContent
-  isEditing.value = true
+  text.value = useEditor ? sanitizeModelHtml(refinedContent) : refinedContent
+  openEditor()
 }
 
 const onRemove = () => {
-  $emits('remove', elementId)
+  $emits('remove')
 }
 
 const onTrace = async () => {
@@ -307,6 +347,7 @@ const onTrace = async () => {
 /* Action handlers */
 
 watch(isEditing, async editing => {
+  $emits('editing', editing)
   await nextTick()
   if (editing) {
     ;(plainEditor.value?.$el as HTMLInputElement | undefined)?.focus()
@@ -316,16 +357,24 @@ watch(isEditing, async editing => {
 })
 
 const onEditCancel = () => {
-  text.value = contentOrigin
+  text.value = contentOrigin.value
+  saveRefusal.value = ''
   isEditing.value = false
 }
 
-const onEditSave = () => {
-  $emits('save', {
-    id: elementId,
-    [propKey]: text.value,
-  })
-  isEditing.value = false
+const onEditSave = async () => {
+  isSaving.value = true
+  try {
+    const refusal = await onSave?.({ id: elementId ?? '', [propKey]: text.value, baseSha256: editedBase.value })
+    saveRefusal.value = refusal?.message ?? ''
+    if (!refusal) {
+      isEditing.value = false
+      return
+    }
+    if (refusal.currentBase) editedBase.value = refusal.currentBase
+  } finally {
+    isSaving.value = false
+  }
 }
 
 const onTerminalClose = () => {
@@ -357,11 +406,12 @@ const onTerminalSubmit = () => {
       <!-- eslint-disable-next-line vuejs-accessibility/no-autofocus -- the editor replaces the paragraph whose Edit the user pressed, so focus moves into it -->
       <TiptapEditor v-if="useEditor" v-model="text" :label="editorLabel" autofocus />
       <Input v-else ref="plainEditor" v-model="text" :aria-label="editorLabel" />
+      <p class="save-refusal" role="alert" data-testid="save-refusal">{{ saveRefusal }}</p>
       <div class="flex justify-end">
         <Button class="mt-4" variant="link" @click="onEditCancel">{{
           $t('shared.components.workflowElement.actions.cancel')
         }}</Button>
-        <Button class="mt-4" variant="soft" @click="onEditSave">{{
+        <Button class="mt-4" variant="soft" :disabled="isSaving" @click="onEditSave">{{
           $t('shared.components.workflowElement.actions.save')
         }}</Button>
       </div>
@@ -447,7 +497,18 @@ const onTerminalSubmit = () => {
         }"
       >
         <Button
-          v-if="replacementTag && canAskAi"
+          v-if="offersInia"
+          variant="outline"
+          size="sm"
+          class="explore-button"
+          data-testid="selection-inia-button"
+          @click="onIniaSelection"
+        >
+          <IniaMark size="sm" />
+          {{ $t('shared.inia.button') }}
+        </Button>
+        <Button
+          v-else-if="replacementTag && canAskAi"
           variant="outline"
           size="sm"
           class="explore-button"
@@ -471,6 +532,7 @@ const onTerminalSubmit = () => {
     <!-- Combined AI Panel (Explore + Refine) -->
     <div ref="aiPanelAnchor" />
     <AiPanel
+      v-if="canAskAi"
       :is-open="isAiPanelOpen"
       :initial-tab="aiPanelInitialTab"
       :run-id="workflowId || ''"
@@ -498,6 +560,17 @@ const onTerminalSubmit = () => {
   font-size: 16px;
   color: var(--text-primary);
   min-height: 40px;
+}
+
+.save-refusal:empty {
+  margin: 0;
+}
+
+.save-refusal {
+  margin: var(--spacing-sm) 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--accent-error);
 }
 
 /* Element Subtitle Styling */

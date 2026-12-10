@@ -41,6 +41,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
     private const string STEP_LABELS = "{\"steps\":[{\"label\":\"Read the Acme Holdings report\"}]}";
     private const string ORG_ID = "org-conversation";
     private const string USER_ID = "user-conversation";
+    private const string SENDER_ID = "user-who-sent";
     private const string PURPOSE = "edchat";
     private const string MODEL = "claude-opus-5";
     private const string OTHER_MODEL = "claude-haiku-5";
@@ -98,6 +99,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
             activityFeed: provider.GetRequiredService<IAgentRunActivityFeed>(),
             narrationTidier: null,
             bundleCustodian: provider.GetRequiredService<IAgentRunSessionBundleCustodian>()));
+        _ = services.AddSingleton(new AgentConversationHostPurposes([PURPOSE]));
         _ = services.AddAgentConversations();
         _ = services.AddTransient<IAgentConversationRunner, AgentConversationRunner>();
         _ = services.AddTransient<IAgentConversationConsumer>(static _ => new ConversationTestConsumer());
@@ -166,6 +168,26 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.Equal(ORG_ID, usage.OrganizationId);
         Assert.Equal(USER_ID, usage.UserId);
         Assert.Equal(COST_PER_RUN, usage.Components.Single().Cost);
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_SpendIsRecordedUnderTheTurnsSender_NotTheConversationsOpener()
+    {
+        using (IServiceScope seed = _provider.CreateScope())
+        {
+            UserDataDbContext users = seed.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            _ = users.Users.Add(new User { Id = SENDER_ID, OrganizationId = ORG_ID, UserName = SENDER_ID, FirstName = "Second", LastName = "User" });
+            _ = await users.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL, SENDER_ID);
+
+        _ = await RunAsync(turn);
+
+        using IServiceScope scope = _provider.CreateScope();
+        TokenUsage usage = await SpendRecordAsync(scope.ServiceProvider.GetRequiredService<UserDataDbContext>());
+        Assert.Equal(SENDER_ID, usage.UserId);
     }
 
     [Fact]
@@ -356,7 +378,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
     public async Task RunTurnAsync_TurnRowMissing_ReturnsFailedInsteadOfThrowing()
     {
         AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>()
-            .RunTurnAsync(new AgentConversationTurnRequest("no-such-turn", "hello") { Billing = Billing() }, TestContext.Current.CancellationToken);
+            .RunTurnAsync(new AgentConversationTurnRequest("no-such-turn", "hello"), TestContext.Current.CancellationToken);
 
         Assert.Equal(AgentConversationTurnStatus.Failed, outcome.Status);
         Assert.Empty(_client.StartRequests);
@@ -540,34 +562,28 @@ public sealed class AgentConversationRunnerTests : IDisposable
     }
 
     /// <summary>
-    /// A bundle whose bytes cannot be deleted keeps its row and its conversation; the next sweep,
-    /// with storage back, deletes both.
+    /// A bundle whose bytes cannot be deleted does not hold back its conversation: the rows go,
+    /// and the byte delete is left to the storage's own retry.
     /// </summary>
     [Fact]
-    public async Task SweepAsync_BundleBytesDeleteFails_KeepsTheConversationAndRetriesNextSweep()
+    public async Task SweepAsync_BundleBytesDeleteFails_StillDeletesTheConversation()
     {
         AgentConversation conversation = await SeedConversationAsync(MODEL);
         _ = await RunAsync(await AddTurnAsync(conversation, 1, MODEL));
         string bundleKey = await AgeAsync(conversation.Id);
         _storage.RefuseDeletes = true;
 
-        int firstPass = await Reaper.SweepAsync(TestContext.Current.CancellationToken);
+        int deleted = await Reaper.SweepAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(0, firstPass);
+        Assert.Equal(1, deleted);
         using (IServiceScope scope = _provider.CreateScope())
         {
             UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
-            Assert.NotNull((await context.AgentConversations.SingleAsync(TestContext.Current.CancellationToken)).EndedAt);
-            _ = await context.AgentRunSessionBundles.SingleAsync(TestContext.Current.CancellationToken);
+            Assert.False(await context.AgentConversations.AnyAsync(TestContext.Current.CancellationToken));
+            Assert.False(await context.AgentRunSessionBundles.AnyAsync(TestContext.Current.CancellationToken));
         }
 
         Assert.NotNull(_storage.GetTestFile(ORG_ID, StorageCategories.AgentSessionBundles, bundleKey));
-
-        _storage.RefuseDeletes = false;
-        int secondPass = await Reaper.SweepAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(1, secondPass);
-        Assert.Null(_storage.GetTestFile(ORG_ID, StorageCategories.AgentSessionBundles, bundleKey));
     }
 
     /// <summary>
@@ -630,6 +646,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
         AgentConversationTurn failed = await ReadTurnAsync(overdue.Id);
         Assert.Equal(AgentConversationTurnStatus.Failed, failed.Status);
         Assert.Equal(AgentConversationTurnErrors.OVERDUE, failed.Error);
+        Assert.Null(failed.LimitReached);
         Assert.Equal(TEARDOWN_COST, failed.CostUsd);
         Assert.Contains($"{PURPOSE}-{stale.Id}-t1", _client.CancelledExecutionIds);
         Assert.Equal(AgentConversationTurnStatus.Running, (await ReadTurnAsync(current.Id)).Status);
@@ -756,7 +773,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
         _ = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
             Request(turn) with
             {
-                MaxBudgetUsd = COST_PER_RUN + 0.02m,
+                Limits = new AgentMessageLimits(COST_PER_RUN + 0.02m, TimeSpan.FromMinutes(15), TimeSpan.Zero, Effort: null),
                 MaxRounds = 3,
                 ReviewRound = (round, _) =>
                 {
@@ -770,15 +787,23 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.True(reviewed!.IsLastRound);
     }
 
-    [Fact]
-    public async Task RunTurnAsync_LaterRoundFails_TheTurnKeepsThePreviousRoundsAnswer()
+    [Theory]
+    [InlineData(AgentRunSubtypes.ERRORED_RESULT)]
+    [InlineData(AgentRunSubtypes.MODEL_REFUSAL)]
+    public async Task RunTurnAsync_LaterRoundFails_TheTurnKeepsThePreviousRoundsAnswer(string subtype)
     {
         AgentConversation conversation = await SeedConversationAsync(MODEL);
         AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
         string secondRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
         Func<string, ErrorOr<AgentRunMonitor>> succeed = _client.OnGetRun!;
         _client.OnGetRun = id => id == secondRun
-            ? new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Failed, EstimatedCostUsd = COST_PER_RUN }
+            ? new AgentRunMonitor
+            {
+                ExecutionId = id,
+                Status = AgentRunStatus.Failed,
+                EstimatedCostUsd = COST_PER_RUN,
+                Error = new AgentRunError(subtype),
+            }
             : succeed(id);
 
         AgentConversationTurnOutcome outcome = await RunAsync(turn, resume: true, (round, _) =>
@@ -884,12 +909,16 @@ public sealed class AgentConversationRunnerTests : IDisposable
         return conversation;
     }
 
-    private async Task<AgentConversationTurn> AddTurnAsync(AgentConversation conversation, int number, string model)
+    private async Task<AgentConversationTurn> AddTurnAsync(
+        AgentConversation conversation,
+        int number,
+        string model,
+        string userId = USER_ID)
     {
         var turn = new AgentConversationTurn
         {
             ConversationId = conversation.Id,
-            UserId = USER_ID,
+            UserId = userId,
             Number = number,
             UserMessage = number == 1 ? "message one" : "message two",
             ModelId = model,
@@ -957,7 +986,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
 
     private static AgentConversationTurnRequest Request(AgentConversationTurn turn)
     {
-        return new AgentConversationTurnRequest(turn.Id, turn.UserMessage) { Billing = Billing() };
+        return new AgentConversationTurnRequest(turn.Id, turn.UserMessage);
     }
 
     private static AgentConversationBilling Billing()

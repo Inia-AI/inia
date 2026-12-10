@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios'
 import API from '@/api'
-import { isTokenValid, storeRefreshToken } from '@/lib/utils'
+import { isTokenValid, storeTokens } from '@/lib/utils'
 import { signInAgain } from '@/lib/sessionEnded'
 
 const INVALID_GRANT = 'invalid_grant'
@@ -50,24 +50,27 @@ export const useRefreshToken = () => {
     const expiryTime = diffInMs - 60 * 1000
 
     TIMEOUT_ID = setTimeout(async () => {
+      if (!isTokenValid()) {
+        return
+      }
+      const refreshToken = localStorage.getItem('refreshToken')
+      if (!refreshToken) {
+        return
+      }
+      // A sign-out or another sign-in while the request is out ends this sign-in; its answer belongs to no one now.
+      const stillSignedIn = () => localStorage.getItem('refreshToken') === refreshToken
+
       try {
-        if (!isTokenValid()) {
-          return
-        }
-
-        const refreshToken = localStorage.getItem('refreshToken')
-        if (!refreshToken) {
-          return
-        }
         const response = await refreshTokenAsync(refreshToken)
-
-        localStorage.setItem('accessToken', response?.access_token)
-        storeRefreshToken(response?.refresh_token)
-        const expiry = response?.expires_in * 1000
-        localStorage.setItem('expiration', (Date.now() + expiry).toString())
-
+        if (!stillSignedIn()) {
+          return
+        }
+        storeTokens(response)
         setRefreshTokenTimer()
       } catch (error) {
+        if (!stillSignedIn()) {
+          return
+        }
         // The error carries the request, refresh token included, so it is never logged.
         if (TIMEOUT_ID) clearTimeout(TIMEOUT_ID)
         if (sessionEnded(error)) {

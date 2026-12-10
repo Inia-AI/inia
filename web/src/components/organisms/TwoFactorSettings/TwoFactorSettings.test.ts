@@ -25,7 +25,10 @@ vi.mock('@/api', () => {
     },
   }
 })
-vi.mock('@tanstack/vue-query', () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn() }) }))
+vi.mock('@tanstack/vue-query', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tanstack/vue-query')>()),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}))
 vi.mock('@/components/ui/toast/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/components/ui/dialog', async () => (await import('@/test/helpers/uploaderMocks')).dialogModule)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { renderContent, sanitizeHtml, sanitizeModelHtml } from './renderContent'
+import { renderAnswer, renderContent, sanitizeHtml, sanitizeModelHtml } from './renderContent'
 
 describe('renderContent', () => {
   it('returns empty string for null, undefined, or empty input', () => {
@@ -287,5 +287,31 @@ describe('sanitizeModelHtml', () => {
     const html = '<p><strong>Bold</strong> <span class="field-difference" title="t">x</span></p><fact id="c0">7%</fact>'
 
     expect(sanitizeModelHtml(html)).toBe(html)
+  })
+})
+
+describe('renderAnswer', () => {
+  it('keeps no class, data- or aria- attribute', () => {
+    expect(renderAnswer('<p data-page-id="pg-1" data-doc-name="FOCUS" aria-hidden="true" aria-live="assertive" class="fact-document-link">x</p>')).toBe('<p>x</p>')
+  })
+
+  it('keeps the number an ordered list starts at', () => {
+    expect(renderAnswer('1. First\n\nA note under the first.\n\n2. Second')).toContain('<ol start="2">')
+  })
+
+  it("keeps a table column's alignment", () => {
+    expect(renderAnswer('| Holder | % |\n| --- | ---: |\n| Orwell Holdings | 17.1 |')).toContain('<td align="right">17.1</td>')
+  })
+
+  it('keeps words a model wrote between angle brackets', () => {
+    expect(renderAnswer('Line 3750 is <Net capital> of $412,618,000.')).toContain('Net capital')
+  })
+
+  it('lets no interactive tag or attribute through', () => {
+    const html = renderAnswer('<details open><summary>s</summary>d</details><a href="https://x">l</a><button onclick="x()">b</button><input type="checkbox"><label for="x">l</label><p tabindex="0" onclick="x()" style="position:fixed" id="inia-box" name="n">p</p>')
+    const body = new DOMParser().parseFromString(html, 'text/html').body
+    const elements = Array.from(body.querySelectorAll('*'))
+    expect(new Set(elements.map(element => element.tagName))).toEqual(new Set(['P']))
+    expect(elements.flatMap(element => element.getAttributeNames())).toEqual([])
   })
 })

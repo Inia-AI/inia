@@ -25,6 +25,7 @@ public static class OpenEndpoints
     private const string RUN_EVIDENCE = "The handler admits staff roles and the service user that started the run; the run-evidence capability governs it.";
     private const string REPORT_READ = "Analysts read and export their organization's reports.";
     private const string REPORT_EDIT = "Analysts edit their organization's reports before they confirm them.";
+    private const string INIA = "Anyone who may read a report may ask Inia about it and read its conversation, and stop their own message (an Admin or SuperAdmin any); the handler limits each to the report's organization.";
     private const string FEEDBACK = "Any reader of a report leaves, reads and deletes feedback on it, within the organization.";
     private const string EXPLORE = "Explains where a report's figure came from; the explore capability governs it.";
     private const string META = "Deployment metadata for monitoring and support; it names no customer data.";
@@ -111,6 +112,9 @@ public static class OpenEndpoints
         new("WorkflowReports.ListFeedback", false, FEEDBACK),
         new("WorkflowReports.CreateFeedback", false, FEEDBACK),
         new("WorkflowReports.DeleteFeedback", false, FEEDBACK),
+        new("WorkflowReports.SendReportAgentMessage", false, INIA),
+        new("WorkflowReports.GetReportAgentConversation", false, INIA),
+        new("WorkflowReports.CancelReportAgentMessage", false, INIA),
         new("WorkflowTemplates.GetSummary", false, "The run form reads a workflow's variables and document classes."),
     ];
 }

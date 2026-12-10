@@ -97,6 +97,48 @@ public sealed class TokenUsageTotalsSweepTests : IDisposable
         Assert.Equal(2, total.OperationCount);
     }
 
+    [Fact]
+    public async Task An_Inia_message_about_a_run_stays_out_of_the_runs_totals_before_and_after_a_sweep()
+    {
+        DateTime today = DateTime.UtcNow.Date;
+        TokenUsage inia = Usage(today.AddHours(2), 3);
+        inia.UsageType = UsageType.LlmReportAgentChat;
+        inia.ExecutionContext = TokenExecutionContext.ReportAgent;
+        await SeedAsync(Usage(today.AddHours(1), 2), inia);
+        string before = await RunSpendAsync();
+
+        _ = await SweepAsync();
+
+        Assert.Equal(before, await RunSpendAsync());
+        await using SqliteUserDataDbContext context = new(_options);
+        Assert.Equal(1, (await context.TokenUsageExecutionTotals.SingleAsync(TestContext.Current.CancellationToken)).OperationCount);
+    }
+
+    [Fact]
+    public async Task An_Inia_message_not_yet_swept_adds_nothing_to_the_runs_spend()
+    {
+        DateTime today = DateTime.UtcNow.Date;
+        await SeedAsync(Usage(today.AddHours(1), 2));
+        string runOnly = await RunSpendAsync();
+        TokenUsage inia = Usage(today.AddHours(2), 3);
+        inia.UsageType = UsageType.LlmReportAgentChat;
+        inia.ExecutionContext = TokenExecutionContext.ReportAgent;
+
+        await SeedAsync(inia);
+
+        Assert.Equal(runOnly, await RunSpendAsync());
+    }
+
+    private async Task<string> RunSpendAsync()
+    {
+        await using SqliteUserDataDbContext context = new(_options);
+        UsageExecutionSlice spend = await TokenUsageSlices.ByExecution(context, ORGANIZATION_ID)
+            .Where(e => e.WorkflowExecutionId == EXECUTION_ID)
+            .PerExecution()
+            .SingleAsync(TestContext.Current.CancellationToken);
+        return $"{spend.InputTokens}/{spend.OutputTokens}/{spend.Cost}";
+    }
+
     private async Task<int> SweepAsync()
     {
         await using SqliteUserDataDbContext context = new(_options);

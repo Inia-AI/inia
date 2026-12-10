@@ -49,6 +49,14 @@ public interface IDocumentRepository : IRepository<Document>
     void RemoveEmbeddingVectorsRange(IEnumerable<EmbeddingVector> vectors);
 
     /// <summary>
+    /// Holds the document for one processing pass, which ends when the claim is disposed, after the
+    /// pass is saved. Another pass on the document, in this process or another, waits until then. A
+    /// pass that another unit of work saved since this one read the document is read in, so the
+    /// tracked document goes on from its pages, overviews and vectors.
+    /// </summary>
+    Task<IAsyncDisposable> ClaimForProcessingAsync(Document document, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Retrieves documents by their IDs within a specific organization and attaches DocumentInfo metadata.
     /// </summary>
     /// <param name="fileIds">The list of file/document IDs to retrieve.</param>

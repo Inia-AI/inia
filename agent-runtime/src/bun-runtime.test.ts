@@ -14,6 +14,9 @@ const REQUEST_WITH_DEL_IN_HEADER_VALUE = "GET / HTTP/1.1\r\nhost: localhost\r\nx
 const RESPONSE_LARGER_THAN_SEND_WINDOW_BYTES = 16 * 1024 * 1024;
 const UNREACHABLE_PROXY = "http://127.0.0.1:1";
 const SUBPROCESS_TIMEOUT_MS = 15_000;
+// bun test's own 5 s default would stop the test before its subprocess times out; an emulated
+// arm64 gate takes longer than 5 s to start three bun processes.
+const SUBPROCESS_TEST_TIMEOUT_MS = SUBPROCESS_TIMEOUT_MS + 5_000;
 
 const FETCH_THROUGH_DELETED_PROXY_SCRIPT = `
 const { createServer } = require("node:http");
@@ -230,32 +233,40 @@ describe("Bun runtime facts", () => {
     }
   });
 
-  it("keeps a child running through an unhandled stdout error, out of uncaughtException, to the end of its final write (frame_channel_errored stays for Node)", async () => {
-    const { stdout } = await promisify(execFile)(process.execPath, ["-e", DEAD_STDOUT_SCRIPT], {
-      encoding: "utf8",
-      timeout: SUBPROCESS_TIMEOUT_MS,
-    });
-    // The final write's callback usually reports the EPIPE (exit 3), but Bun can report success
-    // after the pipe died (exit 0).
-    const ranToItsFinalWrite = { workDone: true, endedThroughItsFinalWrite: true, handlerCalled: false };
-    expect(JSON.parse(stdout)).toEqual({
-      unhandled: ranToItsFinalWrite,
-      listened: ranToItsFinalWrite,
-      handled: ranToItsFinalWrite,
-    });
-  });
-
-  // In a subprocess: the proxy variables are never set on the runner (docs/operations/bun-vs-node.md).
-  it("routes fetch through HTTP_PROXY while it is set and drops it once deleted (loopback probes stay on raw sockets)", async () => {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      ["-e", FETCH_THROUGH_DELETED_PROXY_SCRIPT],
-      {
-        env: { ...process.env, HTTP_PROXY: UNREACHABLE_PROXY, http_proxy: UNREACHABLE_PROXY },
+  it(
+    "keeps a child running through an unhandled stdout error, out of uncaughtException, to the end of its final write (frame_channel_errored stays for Node)",
+    async () => {
+      const { stdout } = await promisify(execFile)(process.execPath, ["-e", DEAD_STDOUT_SCRIPT], {
         encoding: "utf8",
         timeout: SUBPROCESS_TIMEOUT_MS,
-      },
-    );
-    expect(JSON.parse(stdout)).toEqual({ whileSet: "failed", afterDelete: "reached:200" });
-  });
+      });
+      // The final write's callback usually reports the EPIPE (exit 3), but Bun can report success
+      // after the pipe died (exit 0).
+      const ranToItsFinalWrite = { workDone: true, endedThroughItsFinalWrite: true, handlerCalled: false };
+      expect(JSON.parse(stdout)).toEqual({
+        unhandled: ranToItsFinalWrite,
+        listened: ranToItsFinalWrite,
+        handled: ranToItsFinalWrite,
+      });
+    },
+    SUBPROCESS_TEST_TIMEOUT_MS,
+  );
+
+  // In a subprocess: the proxy variables are never set on the runner (docs/operations/bun-vs-node.md).
+  it(
+    "routes fetch through HTTP_PROXY while it is set and drops it once deleted (loopback probes stay on raw sockets)",
+    async () => {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        ["-e", FETCH_THROUGH_DELETED_PROXY_SCRIPT],
+        {
+          env: { ...process.env, HTTP_PROXY: UNREACHABLE_PROXY, http_proxy: UNREACHABLE_PROXY },
+          encoding: "utf8",
+          timeout: SUBPROCESS_TIMEOUT_MS,
+        },
+      );
+      expect(JSON.parse(stdout)).toEqual({ whileSet: "failed", afterDelete: "reached:200" });
+    },
+    SUBPROCESS_TEST_TIMEOUT_MS,
+  );
 });

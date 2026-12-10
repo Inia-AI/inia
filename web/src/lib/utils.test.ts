@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { format } from 'date-fns'
 import {
   clearSignIn,
   cn,
+  formatAge,
   formatDate,
   formatDateTime,
   formatLongDateTime,
@@ -15,8 +17,12 @@ import {
   hasObservationMessages,
   hasRole,
   isTokenValid,
+  storeSignIn,
   stripXmlTags,
+  whenSignInEnds,
 } from './utils'
+import { queryClient } from '@/plugins/queryClient'
+import { SIGN_IN_TOKENS } from '@/test/helpers/answerService'
 import { makeJwt } from '@/test/helpers/jwt'
 
 afterEach(() => {
@@ -80,6 +86,51 @@ describe('formatRelativeToNow', () => {
     const justNow = new Date(Date.now() - 90_000).toISOString().replace('Z', '')
 
     expect(formatRelativeToNow(justNow)).toMatch(/^\d+ minutes? ago$/)
+  })
+})
+
+// The admin app's AgeWordsTests in the platform repository runs the same cases, so the two apps
+// give one age for one moment.
+describe('formatAge', () => {
+  const NOW = new Date('2026-11-02T12:00:00Z')
+  const secondsBefore = (seconds: number) => new Date(NOW.getTime() - seconds * 1000).toISOString()
+
+  it.each([
+    [-30, 'just now'],
+    [0, 'just now'],
+    [59, 'just now'],
+    [60, '1 minute ago'],
+    [119, '1 minute ago'],
+    [59 * 60 + 59, '59 minutes ago'],
+    [60 * 60, '1 hour ago'],
+    [95 * 60, '1 hour ago'],
+    [119 * 60, '1 hour ago'],
+    [120 * 60, '2 hours ago'],
+    [24 * 3600 - 60, '23 hours ago'],
+    [24 * 3600, '1 day ago'],
+    [36 * 3600, '1 day ago'],
+    [48 * 3600 - 60, '1 day ago'],
+    [48 * 3600, '2 days ago'],
+    [7 * 24 * 3600 - 60, '6 days ago'],
+  ])('reads %i seconds ago as "%s", the time since rounded down to its largest whole unit', (seconds, words) => {
+    expect(formatAge(secondsBefore(seconds), NOW)).toBe(words)
+  })
+
+  it('reads a moment a week or more ago as its date in the viewer\'s local time', () => {
+    const weekAgo = secondsBefore(7 * 24 * 3600)
+
+    expect(formatAge(weekAgo, NOW)).toBe(format(new Date(weekAgo), 'd MMM yyyy'))
+  })
+
+  it('returns null for nullish or unreadable input', () => {
+    expect(formatAge(null)).toBeNull()
+    expect(formatAge('not-a-date')).toBeNull()
+  })
+
+  it('places a zone-less server timestamp minutes in the past, not hours in the future', () => {
+    const zoneless = secondsBefore(95 * 60).replace('Z', '')
+
+    expect(formatAge(zoneless, NOW)).toBe('1 hour ago')
   })
 })
 
@@ -329,6 +380,60 @@ describe('clearSignIn', () => {
 
     expect(Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).sort()).toEqual(['capabilitiesVary', 'theme'])
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('forgets every read the account made, so the next account in this tab sees none of it', () => {
+    queryClient.setQueryData(['workflow-reports'], { value: [{ id: 'report-of-the-last-user' }] })
+    queryClient.setQueryData(['users/me/tenants'], [{ id: 'org-of-the-last-user', capabilities: ['run'] }])
+
+    clearSignIn()
+
+    expect(queryClient.getQueryCache().getAll()).toEqual([])
+  })
+
+  it('forgets the new report form kept in this tab, so the next account does not start from it', () => {
+    sessionStorage.setItem('inia.createWorkflowDraft', JSON.stringify({ workflowId: 'w1', workflowTypeId: 't1', variables: {}, documents: [{ fileId: 'file-of-the-last-user', name: 'a', extension: 'pdf' }] }))
+
+    clearSignIn()
+
+    expect(sessionStorage.getItem('inia.createWorkflowDraft')).toBeNull()
+  })
+
+  it('tells those who keep something of the account that its sign-in ended, until they stop listening', () => {
+    const forget = vi.fn()
+    const stopListening = whenSignInEnds(forget)
+
+    clearSignIn()
+    storeSignIn(SIGN_IN_TOKENS)
+    stopListening()
+    clearSignIn()
+
+    expect(forget).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('storeSignIn', () => {
+  afterEach(() => {
+    queryClient.clear()
+  })
+
+  it('keeps the tokens of the sign-in and when the access token expires', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    onTestFinished(() => vi.restoreAllMocks())
+
+    storeSignIn(SIGN_IN_TOKENS)
+
+    expect(['accessToken', 'refreshToken', 'expiration'].map((key) => localStorage.getItem(key))).toEqual(['access', 'refresh', '901000'])
+  })
+
+  it('forgets every read of an account signed in before, even one that never signed out, and the organization chosen in it', () => {
+    queryClient.setQueryData(['workflow-reports'], { value: [{ id: 'report-of-the-last-user' }] })
+    localStorage.setItem('selectedOrgId', 'org-of-the-last-user')
+
+    storeSignIn(SIGN_IN_TOKENS)
+
+    expect(queryClient.getQueryCache().getAll()).toEqual([])
+    expect(localStorage.getItem('selectedOrgId'), 'the new account sends its own tenant header').toBeNull()
   })
 })
 

@@ -1457,13 +1457,7 @@
             return true;
         }
 
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
-            title,
-            message,
-            yesText: "Discard",
-            cancelText: "Keep editing");
-
-        return confirmed is true;
+        return await DialogService.ConfirmsDiscardAsync(title, message, keepText: "Keep editing", discardText: "Discard");
     }
 
     private async Task CloseEditAsync()

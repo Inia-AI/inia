@@ -4,7 +4,16 @@
 // sdk-scripted-run.test.ts through a caps-clearing setpriv hop; writes a JSON report to the
 // path in argv[2]. With --update-fixture it also rewrites bwrap-argv.fixture.json. With
 // --provider=foundry the CLI runs in its Microsoft Foundry mode against the same stub.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "../hash.js";
@@ -36,6 +45,8 @@ import {
   FOUNDRY_MODEL_PIN,
   PLUGIN_INVISIBLE_PROBE,
   PROXY_EGRESS_REFUSED_PROBE,
+  RECALC_WORKBOOK_FIXTURE_PATH,
+  RECALC_WORKBOOK_NAME,
   SCRATCH_INVISIBLE_PROBE,
   SCRIPTED_ASSET_NAME,
   SCRIPTED_FINAL_TEXT,
@@ -45,6 +56,8 @@ import {
   type ScriptedRunReport,
   SKILL_ASSETS_SCRATCH_DIR,
   TMP_WRITABLE_PROBE,
+  UNIX_SOCKETS_REFUSED_PROBE,
+  XLSX_RECALC_PROBE,
 } from "./scripted-run-contract.js";
 
 const SCRIPTED_EXECUTION_ID = "sdk-scripted-run";
@@ -207,6 +220,9 @@ async function main(): Promise<void> {
   const oversizeImage = oversizeProbePng();
   const oversizeImagePath = join(documentsDir, OVERSIZE_IMAGE_NAME);
   writeFileSync(oversizeImagePath, oversizeImage);
+  // A synthetic workbook staged beside it, which the one Bash call recalculates with LibreOffice.
+  const recalcWorkbookPath = join(documentsDir, RECALC_WORKBOOK_NAME);
+  copyFileSync(RECALC_WORKBOOK_FIXTURE_PATH, recalcWorkbookPath);
   const readMirror = claimReadMirror(privateHome, [
     { name: OVERSIZE_IMAGE_NAME, sha256: sha256Hex(oversizeImage), sizeBytes: oversizeImage.byteLength },
   ]);
@@ -261,6 +277,8 @@ async function main(): Promise<void> {
     `bash "$SKILL_ASSETS_DIR/${SCRIPTED_SKILL_NAME}/${SCRIPTED_ASSET_NAME}"`,
     `touch "$SKILL_ASSETS_DIR/${SCRIPTED_SKILL_NAME}/write-probe" 2>/dev/null && echo ${ASSETS_WRITABLE_MARKER} || echo ${ASSETS_READONLY_PROBE}`,
     `test -e "$HOME/skills" || echo ${PLUGIN_INVISIBLE_PROBE}`,
+    `python3 -c 'import socket; socket.socket(socket.AF_UNIX)' 2>&1 | grep -q PermissionError && echo ${UNIX_SOCKETS_REFUSED_PROBE}`,
+    `xlsx-recalc ${recalcWorkbookPath} --json /tmp/recalc.json && jq -e '.errorCells == 0' /tmp/recalc.json >/dev/null && echo ${XLSX_RECALC_PROBE}`,
   ].join("; ");
   const stub = await startScriptedAnthropicStub({
     toolCommand,

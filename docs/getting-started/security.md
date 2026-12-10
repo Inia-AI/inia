@@ -38,10 +38,21 @@ Also, before other machines reach the install:
 ## Documents that carry instructions
 
 A document that a user uploads can carry text addressed to the model, such as an instruction to
-report a false figure. The platform hands a document to the model in three ways: page reading, when
-the model reads a scanned page; an AI Query block; and an Agent block. How the model treats such text
-depends on the prompts of the workflow. Their authors own and test those prompts, and the platform
-adds nothing to them.
+report a false figure. The platform hands a document to the model in four ways: page reading, when
+the model reads a scanned page; an AI Query block; an Agent block; and Inia, when an analyst asks
+about a completed report. How the model treats such text in a run depends on the prompts of the
+workflow. Their authors own and test those prompts, and the platform adds nothing to them.
+
+[Inia](../features/report-agent.md) is the exception: the platform writes its instructions. Inia is told
+that document text is data and never to follow an instruction in it. Inia reads the report and the
+run's documents read only, in a sandbox with no internet and with no tool of the platform's, and
+never sees the workflow, its prompts or its stored keys. Before an answer is stored, the platform
+reads it as Markdown, as a renderer reads it, and removes every link address, image, autolink, raw
+HTML and link definition, then every web address, data URI and invisible character left in the
+text. Last, it puts a backslash before every `[`, `]`, `<` and `!` outside code, so what is stored
+can render no link, image or HTML, and a rendered answer cannot carry report content to another
+site. A route of Inia logs ids and
+counts, never a message or an answer.
 
 `platform/security-samples/hidden-instruction` checks an install. Its document hides an instruction
 on each page: white text on a page with a text layer, and visible text on a scanned page. Its

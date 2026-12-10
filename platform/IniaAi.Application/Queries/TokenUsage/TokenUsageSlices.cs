@@ -105,7 +105,7 @@ public static class TokenUsageSlices
 
         IQueryable<UsageExecutionSlice> notYetInTotals = usages
             .AsNoTracking()
-            .Where(t => !t.IsInTotals && t.WorkflowExecutionId != null)
+            .Where(t => !t.IsInTotals && t.WorkflowExecutionId != null && !UsageTypes.AfterTheRun.Contains(t.UsageType))
             .Select(t => new UsageExecutionSlice
             {
                 WorkflowExecutionId = t.WorkflowExecutionId!,

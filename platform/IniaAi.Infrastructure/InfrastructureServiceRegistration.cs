@@ -11,6 +11,7 @@ using IniaAi.Application.Common.Interfaces.Persistence;
 using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Application.Common.Services;
 using IniaAi.Application.Documents;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Common.Interfaces.GitHub;
 using IniaAi.Common.Interfaces.Persistence;
 using IniaAi.Common.Interfaces.Services;
@@ -175,6 +176,12 @@ public static class InfrastructureServiceRegistration
             .BindConfiguration(EditorAgentSettings.SECTION_NAME)
             .ValidateDataAnnotations();
 
+        _ = services.AddOptions<ReportAgentSettings>()
+            .BindConfiguration(ReportAgentSettings.SECTION_NAME)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        _ = services.AddSingleton<IValidateOptions<ReportAgentSettings>, ReportAgentSettingsValidator>();
+
         _ = services.AddOptions<AgentConversationSettings>()
             .BindConfiguration(AgentConversationSettings.SECTION_NAME)
             .ValidateDataAnnotations();
@@ -228,10 +235,12 @@ public static class InfrastructureServiceRegistration
 
     /// <summary>
     /// The shared conversation turn layer without the runner, which needs the runtime client.
-    /// Public so a test host can wire the same set.
+    /// Public so a test host can wire the same set. A host runs no turns until it declares the
+    /// purposes it serves with <c>AddAgentConversationHost</c>, the one place they are declared.
     /// </summary>
     public static IServiceCollection AddAgentConversations(this IServiceCollection services)
     {
+        services.TryAddSingleton(new AgentConversationHostPurposes([]));
         _ = services.AddSingleton<IAgentConversationEvents, AgentConversationEvents>();
         _ = services.AddSingleton<AgentHostIdentity>();
         _ = services.AddSingleton<AgentConversationPolicies>();

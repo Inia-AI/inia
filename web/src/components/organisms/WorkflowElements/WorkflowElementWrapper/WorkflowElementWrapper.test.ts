@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 vi.mock('vue-i18n', () => ({
@@ -8,18 +8,29 @@ vi.mock('vue-i18n', () => ({
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import WorkflowElementWrapper from './WorkflowElementWrapper.vue'
 import { CAPABILITIES } from '@/constants/capabilities'
-import { answerCapabilities, resetCapabilities, without } from '@/test/helpers/capabilities'
+import { answerCapabilities, answerTenants, EVERY_CAPABILITY, resetCapabilities, WITH_INIA, without } from '@/test/helpers/capabilities'
 
-const mountWrapper = () =>
-  mount(WorkflowElementWrapper, {
+const queries = () => [VueQueryPlugin, { queryClient: new QueryClient() }] as const
+
+const mountWrapper = async () => {
+  const wrapper = mount(WorkflowElementWrapper, {
     props: { actions: ['trace', 'edit', 'copy', 'remove'], showActions: true },
-    global: { stubs: { IniaIcon: true } },
+    global: { stubs: { IniaIcon: true }, plugins: [queries()] },
     attachTo: document.body,
   })
+  await flushPromises()
+  return wrapper
+}
 
 describe('WorkflowElementWrapper actions', () => {
+  beforeEach(() => {
+    answerTenants(EVERY_CAPABILITY)
+  })
+
+  afterEach(resetCapabilities)
+
   it('offers Explore Analysis as a named native button that takes keyboard focus', async () => {
-    const wrapper = mountWrapper()
+    const wrapper = await mountWrapper()
 
     const explore = wrapper.get('.ai-trace-button')
     expect(explore.element.tagName).toBe('BUTTON')
@@ -35,7 +46,7 @@ describe('WorkflowElementWrapper actions', () => {
   })
 
   it('offers every paragraph action as a named native button', async () => {
-    const wrapper = mountWrapper()
+    const wrapper = await mountWrapper()
 
     const actions = wrapper.findAll('button.element-action')
     expect(actions.map(action => action.attributes('aria-label'))).toEqual([
@@ -57,7 +68,7 @@ describe('WorkflowElementWrapper actions', () => {
   it('names the heading edit apart from the paragraph edit, and both emit edit', async () => {
     const wrapper = mount(WorkflowElementWrapper, {
       props: { actions: ['editHeading'], showActions: true },
-      global: { stubs: { IniaIcon: true } },
+      global: { stubs: { IniaIcon: true }, plugins: [queries()] },
     })
 
     const edit = wrapper.get('button.element-action')
@@ -75,7 +86,7 @@ describe('WorkflowElementWrapper and the organization’s capabilities', () => {
     answerCapabilities(capabilities)
     const wrapper = mount(WorkflowElementWrapper, {
       props: { actions: ['trace', 'edit'], showActions: true },
-      global: { stubs: { IniaIcon: true }, plugins: [[VueQueryPlugin, { queryClient: new QueryClient() }]] },
+      global: { stubs: { IniaIcon: true }, plugins: [queries()] },
     })
     await flushPromises()
     return wrapper
@@ -93,6 +104,24 @@ describe('WorkflowElementWrapper and the organization’s capabilities', () => {
     expect(wrapper.find('.ai-trace-button').exists()).toBe(false)
     expect(wrapper.findAll('button.element-action').map(action => action.attributes('aria-label'))).toEqual([
       'shared.components.workflowElement.actions.edit',
+    ])
+  })
+})
+
+describe('WorkflowElementWrapper where capabilities do not otherwise vary', () => {
+  afterEach(resetCapabilities)
+
+  it('reads the list anyway and drops Explore Analysis where the organization has Inia', async () => {
+    const sent = answerTenants(WITH_INIA)
+
+    const wrapper = await mountWrapper()
+
+    expect(sent.map(request => request.url)).toEqual(['api/v1/users/me/tenants'])
+    expect(wrapper.find('.ai-trace-button').exists()).toBe(false)
+    expect(wrapper.findAll('button.element-action').map(action => action.attributes('aria-label'))).toEqual([
+      'shared.components.workflowElement.actions.edit',
+      'shared.components.workflowElement.actions.copy',
+      'shared.components.workflowElement.actions.remove',
     ])
   })
 })

@@ -86,8 +86,8 @@ export default class {
         paragraphId: string
         params: UpdateReportParagraphRequest
       }) => this.service.updateReportParagraph(id, paragraphId, params),
-      onSuccess: () => {
-        queryClient.invalidateQueries()
+      onSettled: () => {
+        queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.sections] })
       },
     })
   }
@@ -107,10 +107,10 @@ export default class {
     const queryClient = useQueryClient()
 
     return useMutation({
-      mutationFn: ({ id, paragraphId }: { id: string; paragraphId: string }) =>
-        this.service.deleteReportParagraph(id, paragraphId),
-      onSuccess: () => {
-        queryClient.invalidateQueries()
+      mutationFn: ({ id, paragraphId, baseSha256 }: { id: string; paragraphId: string; baseSha256?: string }) =>
+        this.service.deleteReportParagraph(id, paragraphId, baseSha256),
+      onSettled: () => {
+        queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.sections] })
       },
     })
   }

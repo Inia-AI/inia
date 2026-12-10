@@ -3,6 +3,7 @@ using IniaAi.Application.Commands.WorkflowReports.DeleteReportParagraph;
 using IniaAi.Application.Commands.WorkflowReports.DeleteReportSection;
 using IniaAi.Application.Commands.WorkflowReports.UpdateReportParagraph;
 using IniaAi.Application.Commands.WorkflowReports.UpdateReportSection;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Enums;
 using IniaAi.Domain.Specifications.WorkflowExecutions;
@@ -31,7 +32,7 @@ public class ReportTreeCommandHandlersTests : IDisposable
     public ReportTreeCommandHandlersTests()
     {
         var services = new ServiceCollection();
-        _ = services.AddTestDatabaseServices();
+        _ = services.AddSqliteTestDatabaseServices();
         _serviceProvider = services.BuildServiceProvider();
         _context = _serviceProvider.GetRequiredService<UserDataDbContext>();
         _uow = _serviceProvider.GetRequiredService<IUserDataUnitOfWork>();
@@ -77,8 +78,7 @@ public class ReportTreeCommandHandlersTests : IDisposable
     public async Task UpdateReportParagraph_UpdatesContent()
     {
         await SeedAsync();
-        var handler = new UpdateReportParagraphCommandHandler(
-            NullLogger<UpdateReportParagraphCommandHandler>.Instance, _uow);
+        var handler = new UpdateReportParagraphCommandHandler(new ReportParagraphWriter(_uow, NullLogger<ReportParagraphWriter>.Instance));
 
         ErrorOr<Success> result = await handler.Handle(
             new UpdateReportParagraphCommand(ORG_ID, "u", EXECUTION_ID, _paragraphOneId,
@@ -98,8 +98,7 @@ public class ReportTreeCommandHandlersTests : IDisposable
     public async Task DeleteReportSection_RemovesSectionAndParagraphs()
     {
         await SeedAsync();
-        var handler = new DeleteReportSectionCommandHandler(
-            NullLogger<DeleteReportSectionCommandHandler>.Instance, _uow);
+        var handler = new DeleteReportSectionCommandHandler(new ReportParagraphWriter(_uow, NullLogger<ReportParagraphWriter>.Instance));
 
         ErrorOr<Success> result = await handler.Handle(
             new DeleteReportSectionCommand(ORG_ID, "u", EXECUTION_ID, _sectionId),
@@ -119,8 +118,7 @@ public class ReportTreeCommandHandlersTests : IDisposable
     public async Task DeleteReportParagraph_RemovesOnlyTargetParagraph()
     {
         await SeedAsync();
-        var handler = new DeleteReportParagraphCommandHandler(
-            NullLogger<DeleteReportParagraphCommandHandler>.Instance, _uow);
+        var handler = new DeleteReportParagraphCommandHandler(new ReportParagraphWriter(_uow, NullLogger<ReportParagraphWriter>.Instance));
 
         ErrorOr<Success> result = await handler.Handle(
             new DeleteReportParagraphCommand(ORG_ID, "u", EXECUTION_ID, _paragraphOneId),
@@ -140,8 +138,7 @@ public class ReportTreeCommandHandlersTests : IDisposable
     public async Task DeleteReportParagraph_CrossOrganization_ReturnsNotFound()
     {
         await SeedAsync();
-        var handler = new DeleteReportParagraphCommandHandler(
-            NullLogger<DeleteReportParagraphCommandHandler>.Instance, _uow);
+        var handler = new DeleteReportParagraphCommandHandler(new ReportParagraphWriter(_uow, NullLogger<ReportParagraphWriter>.Instance));
 
         ErrorOr<Success> result = await handler.Handle(
             new DeleteReportParagraphCommand("intruder", "u", EXECUTION_ID, _paragraphOneId),
@@ -190,6 +187,7 @@ public class ReportTreeCommandHandlersTests : IDisposable
         _paragraphOneId = paragraphOne.Id;
         _paragraphTwoId = paragraphTwo.Id;
 
+        _ = _context.WorkflowExecutions.Add(new WorkflowExecution { Id = EXECUTION_ID, OrganizationId = ORG_ID, Title = "Run" });
         _ = await _context.Set<WorkflowReport>().AddAsync(report, TestContext.Current.CancellationToken);
         _ = await _context.SaveChangesAsync(TestContext.Current.CancellationToken);
         _context.ChangeTracker.Clear();

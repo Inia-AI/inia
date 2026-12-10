@@ -117,6 +117,19 @@ public abstract class WorkbookFormatContract
     }
 
     [Fact]
+    public void CellText_OfAWorkbookEditedInPlace_ReadsTheInlineAndSharedText_TheNumber_AndTheStoredFormulaResults()
+    {
+        using IWorkbookDocument workbook = Open(EDITED_IN_PLACE_WORKBOOK);
+        IWorkbookSheet sheet = workbook.Sheets[0];
+
+        Assert.Equal(EDITED_IN_PLACE_TEXT, sheet.CellText(0, 0));
+        Assert.Equal(EDITED_IN_PLACE_NUMBER.ToString(CultureInfo.InvariantCulture), sheet.CellText(0, 1));
+        Assert.Equal(EDITED_IN_PLACE_FORMULA_RESULT.ToString(CultureInfo.InvariantCulture), sheet.CellText(0, 2));
+        Assert.Equal(EDITED_IN_PLACE_STORED_ONLY_RESULT.ToString(CultureInfo.InvariantCulture), sheet.CellText(0, 3));
+        Assert.Equal(EDITED_IN_PLACE_SHARED_TEXT, sheet.CellText(1, 0));
+    }
+
+    [Fact]
     public void MaxDataRowAndColumn_AreTheLastOnesThatHoldAValue_AFormulaIncluded_AFormattedEmptyCellNot()
     {
         using IWorkbookDocument workbook = Open(CELL_TEXTS_WORKBOOK);

@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { WorkflowState } from '@/enums'
 
-const { executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, logsRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, roles, i18n } = vi.hoisted(() => ({
+const { executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, logsRef, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
+  tenantsRef: { value: null as unknown },
+  routeRef: { value: null as unknown },
   logsRef: { value: null as unknown },
   refetchSectionsMock: vi.fn(),
   roles: { superAdmin: false },
@@ -14,7 +16,9 @@ const { executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, logsRef, re
   exportReportMock: vi.fn(),
   downloadBlobMock: vi.fn(),
   toastMock: vi.fn(),
-  i18n: { translate: (key: string) => key },
+  updateParagraphMock: vi.fn(),
+  deleteParagraphMock: vi.fn(),
+  i18n: { translate: ((key: string) => key) as (key: string, values?: Record<string, unknown>) => string },
 }))
 
 vi.mock('@/api', async () => {
@@ -24,6 +28,7 @@ vi.mock('@/api', async () => {
   sectionsRef.value = vueRef([])
   dataOutputsRef.value = vueRef([])
   logsRef.value = vueRef([])
+  tenantsRef.value = vueRef([])
   const noopQuery = () => ({ data: vueRef(undefined), isLoading: vueRef(false) })
   const noopMutation = () => ({ mutateAsync: vi.fn(), isPending: vueRef(false) })
   return {
@@ -42,9 +47,9 @@ vi.mock('@/api', async () => {
           isLoading: vueRef(false),
           isError: vueRef(false),
         }),
-        useUpdateReportParagraph: noopMutation,
+        useUpdateReportParagraph: () => ({ mutateAsync: updateParagraphMock, isPending: vueRef(false) }),
         useExportWorkflowReport: () => ({ mutateAsync: exportReportMock, isPending: vueRef(false) }),
-        useDeleteReportParagraph: noopMutation,
+        useDeleteReportParagraph: () => ({ mutateAsync: deleteParagraphMock, isPending: vueRef(false) }),
         useGetReportFeedback: () => ({ data: vueRef([]), isError: vueRef(false) }),
         useCreateReportFeedback: noopMutation,
         useUpdateReportFeedbackStatus: noopMutation,
@@ -56,7 +61,15 @@ vi.mock('@/api', async () => {
         useGetWorkflowExecutionLogs: () => ({ data: logsRef.value, refetch: vi.fn() }),
       },
       Workflows: { useGetWorkflowSummaryByType: noopQuery },
-      Users: { useResolveUsers: noopQuery },
+      ReportConversation: {
+        useGetConversation: () => ({ data: vueRef(undefined), isError: vueRef(false), refetch: vi.fn() }),
+        useSendMessage: noopMutation,
+        useCancelMessage: noopMutation,
+      },
+      Users: {
+        useResolveUsers: noopQuery,
+        useGetTenants: () => ({ data: tenantsRef.value, isPending: vueRef(false) }),
+      },
     },
   }
 })
@@ -65,19 +78,25 @@ vi.mock('vue-i18n', async importOriginal => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string) => i18n.translate(key) }),
+    useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => i18n.translate(key, values) }),
   }
 })
 
 vi.mock('vue-router', async importOriginal => {
   const actual = await importOriginal<typeof import('vue-router')>()
+  const { reactive } = await vi.importActual<typeof import('vue')>('vue')
+  routeRef.value = reactive({ params: { id: 'exec-1' }, query: {} })
+  const route = routeRef.value as { query: Record<string, string> }
   return {
     ...actual,
     useRouter: () => ({
       push: vi.fn(),
-      currentRoute: { value: { params: { id: 'exec-1' }, query: {} } },
+      replace: async ({ query }: { query: Record<string, string> }) => {
+        route.query = query
+      },
+      currentRoute: { value: route },
     }),
-    useRoute: () => ({ params: { id: 'exec-1' }, query: {} }),
+    useRoute: () => route,
   }
 })
 
@@ -110,6 +129,7 @@ vi.mock('@/composables/useCurrentUserRoles', async () => {
   return {
     useCurrentUserRoles: () => ({
       isSuperAdmin: vueRef(roles.superAdmin),
+      isAdmin: vueRef(roles.superAdmin),
       isOperator: vueRef(false),
     }),
   }
@@ -140,6 +160,10 @@ import { OPEN_REPORT_FEEDBACK_KEY } from '@/components/organisms/ReportFeedback/
 import WorkflowDetails from './WorkflowDetails.vue'
 import workflowDetailsMessages from '@/assets/locales/en/page/workflowDetails.json'
 import { extensionPoints } from '@/modules/extensionPoints'
+import { createI18n } from 'vue-i18n'
+import { EN } from '@/assets/locales/en'
+import { ACTIVE_ORGANIZATION, EVERY_CAPABILITY, WITH_INIA } from '@/test/helpers/capabilities'
+import { INIA_ASK_EVENT, OPEN_INIA_KEY } from '@/lib/iniaWorkspace'
 
 const setExecution = (patch: Record<string, unknown>) => {
   ;(executionRef.value as { value: Record<string, unknown> }).value = {
@@ -704,5 +728,417 @@ describe('WorkflowDetails report the server will not show', () => {
     expect(wrapper.get('h1').text()).toBe('page.workflowDetails.loadError')
     expect(wrapper.text()).toContain('page.workflowDetails.loadErrorHint')
     expect(wrapper.find('[data-testid="report-content-refusal"]').exists()).toBe(false)
+  })
+})
+
+describe('WorkflowDetails Inia workspace', () => {
+  const route = () => routeRef.value as { query: Record<string, string> }
+  const setTenantCapabilities = (capabilities: readonly string[]) => {
+    ;(tenantsRef.value as { value: unknown[] }).value = [{ id: ACTIVE_ORGANIZATION, name: 'Acme', capabilities: [...capabilities] }]
+  }
+  const translateKeys = i18n.translate
+  const english = createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false })
+  const PARAGRAPH = defineComponent({ template: '<div><p class="paragraph-text">Revenue was <fact>12m<fact_source label="Annual report">Revenue 12,000,000</fact_source></fact></p></div>' })
+
+  const press = (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+    window.dispatchEvent(event)
+    return event
+  }
+
+  const mountReport = async (stubs: Record<string, Component> = {}) => {
+    const wrapper = factory({ attachTo: document.body, stubs })
+    await flushPromises()
+    return wrapper
+  }
+
+  const box = () => document.querySelector<HTMLTextAreaElement>('[data-testid="inia-box"]')
+  const button = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-button"]')
+  const onPlatform = (platform: string) => Object.defineProperty(navigator, 'platform', { value: platform, configurable: true })
+  const openLayer = () => {
+    const layer = document.body.appendChild(document.createElement('div'))
+    layer.setAttribute('role', 'dialog')
+    layer.getClientRects = () => ({ length: 1 }) as DOMRectList
+    return layer
+  }
+
+  beforeEach(() => {
+    onPlatform('MacIntel')
+    localStorage.setItem('selectedOrgId', ACTIVE_ORGANIZATION)
+    setTenantCapabilities(WITH_INIA)
+    setExecution({ title: 'Acme credit review', workflowTypeName: 'Credit Review', workflowState: WorkflowState.Draft })
+    setSections([{ id: 's1', title: 'Capital Adequacy', paragraphs: [{ id: 'p1', subtitle: 'Net capital', content: '<p>x</p>' }] }])
+    route().query = {}
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'platform')
+    i18n.translate = translateKeys
+    setSections([])
+    localStorage.removeItem('selectedOrgId')
+    window.getSelection()?.removeAllRanges()
+    document.body.innerHTML = ''
+  })
+
+  it.each([WorkflowState.Draft, WorkflowState.Confirmed])('offers the Inia button with its shortcut on a %s report where Inia is on', async workflowState => {
+    setExecution({ workflowState })
+    const wrapper = await mountReport()
+
+    const inia = wrapper.get('[data-testid="inia-button"]')
+    expect(inia.element.tagName).toBe('BUTTON')
+    expect(inia.text()).toContain('shared.inia.button')
+    expect(inia.text()).toContain('shared.inia.shortcutApple')
+    expect(inia.attributes('aria-keyshortcuts')).toBe('Meta+K')
+    wrapper.unmount()
+  })
+
+  it('names Ctrl K as the one shortcut off Apple platforms', async () => {
+    onPlatform('Win32')
+    const wrapper = await mountReport()
+
+    const inia = wrapper.get('[data-testid="inia-button"]')
+    expect(inia.text()).toContain('shared.inia.shortcutOther')
+    expect(inia.attributes('aria-keyshortcuts')).toBe('Control+K')
+    wrapper.unmount()
+  })
+
+  it.each([WorkflowState.Queued, WorkflowState.ProcessingDocuments, WorkflowState.Running, WorkflowState.Failed, WorkflowState.Cancelled])(
+    'offers no Inia button and no shortcut on a %s report',
+    async workflowState => {
+      setExecution({ workflowState })
+      const wrapper = await mountReport()
+
+      expect(wrapper.find('[data-testid="inia-button"]').exists()).toBe(false)
+      expect(press({ key: 'k', metaKey: true }).defaultPrevented).toBe(false)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+      wrapper.unmount()
+    },
+  )
+
+  it('offers no Inia button where the organization has no Inia', async () => {
+    setTenantCapabilities(EVERY_CAPABILITY)
+    const wrapper = await mountReport()
+
+    expect(wrapper.find('[data-testid="inia-button"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['MacIntel', { metaKey: true }],
+    ['Win32', { ctrlKey: true }],
+  ])('opens the workspace on %s with %o and K, focuses the box and keeps it in the address', async (platform, modifier) => {
+    onPlatform(platform)
+    const wrapper = await mountReport()
+
+    expect(press({ key: 'k', ...modifier }).defaultPrevented).toBe(true)
+    await flushPromises()
+
+    expect(wrapper.find('.workflow-header-section').exists()).toBe(false)
+    expect(wrapper.findAll('h1').map(heading => heading.text())).toEqual(['Acme credit review'])
+    expect(wrapper.get('[data-testid="inia-panel"]').element.tagName).toBe('SECTION')
+    expect(wrapper.get('[data-testid="inia-panel"]').attributes('aria-labelledby')).toBeTruthy()
+    expect(document.activeElement).toBe(box())
+    expect(route().query.inia).toBe('open')
+    expect(wrapper.find('[data-testid="inia-button"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['MacIntel', { ctrlKey: true }],
+    ['Win32', { metaKey: true }],
+  ])('leaves the other platform\'s key alone on %s', async (platform, modifier) => {
+    onPlatform(platform)
+    const wrapper = await mountReport()
+
+    expect(press({ key: 'k', ...modifier }).defaultPrevented).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('ignores the shortcut while a dialog is open', async () => {
+    const wrapper = await mountReport()
+    openLayer()
+
+    expect(press({ key: 'k', metaKey: true }).defaultPrevented).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens the workspace from the address, so a reload keeps it open', async () => {
+    route().query = { inia: 'open' }
+    const wrapper = await mountReport()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['Escape', () => press({ key: 'Escape' })],
+    ['Report', () => document.querySelector<HTMLButtonElement>('[data-testid="inia-back"]')!.click()],
+    ['close', () => document.querySelector<HTMLButtonElement>('[data-testid="inia-close"]')!.click()],
+  ])('closes the workspace on %s and gives focus back to the Inia button', async (_name, leave) => {
+    const wrapper = await mountReport()
+    button()!.click()
+    await flushPromises()
+    expect(document.activeElement).toBe(box())
+
+    leave()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+    expect(wrapper.find('.workflow-header-section').exists()).toBe(true)
+    expect(route().query.inia).toBeUndefined()
+    expect(document.activeElement).toBe(button())
+    wrapper.unmount()
+  })
+
+  it('closes on Escape past a closed drawer, which is inert', async () => {
+    route().query = { inia: 'open' }
+    const wrapper = await mountReport()
+    const drawer = document.createElement('div')
+    drawer.setAttribute('role', 'dialog')
+    drawer.setAttribute('inert', '')
+    document.body.appendChild(drawer)
+
+    press({ key: 'Escape' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('leaves the workspace open when Escape closes a dialog first', async () => {
+    route().query = { inia: 'open' }
+    const wrapper = await mountReport()
+    openLayer()
+
+    press({ key: 'Escape' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('brings selected words with Cmd K as a place named by section and subheading, and outlines the paragraph', async () => {
+    i18n.translate = (key, values) => english.global.t(key, values ?? {})
+    const wrapper = await mountReport({ WorkflowElement: PARAGRAPH })
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('.paragraph-text')!.firstChild!)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+
+    press({ key: 'k', metaKey: true })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="inia-place"]').text()).toBe('“Revenue was” in Capital Adequacy · Net capital')
+    expect(box()!.placeholder).toBe('Ask, or say what to change here')
+    expect(document.getElementById('subsection-p1')!.classList).toContain('inia-place')
+    expect(document.activeElement).toBe(box())
+
+    await wrapper.get('[aria-label="Ask about the whole report instead"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-place"]').exists()).toBe(false)
+    expect(box()!.placeholder).toBe('Ask, or tell Inia what to change')
+    expect(document.getElementById('subsection-p1')!.classList).not.toContain('inia-place')
+    expect(document.activeElement).toBe(box())
+    wrapper.unmount()
+  })
+
+  it('opens without a place for words selected outside any paragraph', async () => {
+    const wrapper = await mountReport({ WorkflowElement: PARAGRAPH })
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('.sidebar-nav')!)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+
+    press({ key: 'k', metaKey: true })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="inia-place"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('scrolls the place into view as it opens, and puts the reader back where they were as it closes', async () => {
+    const main = document.body.appendChild(document.createElement('main'))
+    Object.defineProperty(main, 'scrollTop', { value: 320, writable: true })
+    const wrapper = factory({ attachTo: main, stubs: { WorkflowElement: PARAGRAPH } })
+    await flushPromises()
+    const paragraph = document.getElementById('subsection-p1')!
+    const scrolled = vi.spyOn(paragraph, 'scrollIntoView')
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('.paragraph-text')!.firstChild!)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+
+    press({ key: 'k', metaKey: true })
+    await flushPromises()
+    expect(scrolled).toHaveBeenCalledWith({ block: 'center' })
+    main.scrollTop = 0
+
+    press({ key: 'Escape' })
+    await flushPromises()
+    expect(main.scrollTop).toBe(320)
+    wrapper.unmount()
+  })
+
+  it('closes the workspace, without taking focus to the Inia button, when Feedback is chosen in it', async () => {
+    const Popup = defineComponent({
+      setup: () => ({ feedback: inject(OPEN_REPORT_FEEDBACK_KEY)! }),
+      template: '<button type="button" data-testid="popup-feedback" @click="feedback(\'Revenue was 12m\')">Feedback</button>',
+    })
+    route().query = { inia: 'open' }
+    const wrapper = await mountReport({ WorkflowElement: Popup })
+
+    await wrapper.get('[data-testid="popup-feedback"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+    expect(route().query.inia).toBeUndefined()
+    expect(wrapper.get('[data-testid="report-feedback"]').element.contains(document.activeElement)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shortens a long quote in the place and never names a paragraph number', async () => {
+    i18n.translate = (key, values) => english.global.t(key, values ?? {})
+    const Popup = defineComponent({
+      setup: () => ({ inia: inject(OPEN_INIA_KEY)! }),
+      template: '<button type="button" data-testid="popup-inia" @click="inia.open({ quote: \'The firm reported net capital of $421.6m at 30 September, well above the minimum\', paragraphId: \'p1\' })">Inia</button>',
+    })
+    const wrapper = await mountReport({ WorkflowElement: Popup })
+
+    await wrapper.get('[data-testid="popup-inia"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="inia-place"]').text()).toBe('“The firm reported net capital of $421.6m at 30…” in Capital Adequacy · Net capital')
+    wrapper.unmount()
+  })
+
+  it('opens with the figure and its source page when the page preview asks Inia about it', async () => {
+    i18n.translate = (key, values) => english.global.t(key, values ?? {})
+    const wrapper = await mountReport({ WorkflowElement: PARAGRAPH })
+    const fact = document.querySelector<HTMLElement>('fact')!
+
+    window.dispatchEvent(new CustomEvent(INIA_ASK_EVENT, { detail: { fact, page: { documentId: 'doc-1', documentName: 'Annual report.pdf', page: 3 } } }))
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="inia-place"]').text()).toBe('“12m” in Capital Adequacy · Net capital, from page 3 of Annual report.pdf')
+    expect(document.activeElement).toBe(box())
+    wrapper.unmount()
+  })
+
+  it('ignores a page preview that asks about a figure outside this report', async () => {
+    const wrapper = await mountReport()
+    const fact = document.createElement('fact')
+    fact.textContent = '12m'
+    document.body.appendChild(fact)
+
+    window.dispatchEvent(new CustomEvent(INIA_ASK_EVENT, { detail: { fact, page: { documentId: 'doc-1', documentName: 'Annual report.pdf', page: 3 } } }))
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-panel"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('WorkflowDetails paragraph writes', () => {
+  const CHANGED = 'This paragraph changed after you opened it, so it was not removed.'
+  const refusal = (title: string) =>
+    new AxiosError('Conflict', '409', undefined, undefined, {
+      status: 409,
+      statusText: 'Conflict',
+      data: { title, code: 'ReportParagraph.Changed', baseSha256: 'base-2' },
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    })
+
+  const reportWithOneParagraph = () => {
+    setSections([{ id: 's1', title: 'Summary', paragraphs: [{ id: 'p1', kind: 'Paragraph', content: 'Revenue', baseSha256: 'base-1' }] }])
+    return factory()
+  }
+
+  afterEach(() => {
+    toastMock.mockReset()
+    updateParagraphMock.mockReset()
+    deleteParagraphMock.mockReset()
+  })
+
+  it('sends the base with a save, and hands back nothing when the save is written', async () => {
+    updateParagraphMock.mockResolvedValueOnce(undefined)
+    const save = reportWithOneParagraph().findComponent({ name: 'WorkflowElement' }).props('onSave') as (
+      save: unknown,
+    ) => Promise<string | undefined>
+
+    const refused = await save({ id: 'p1', content: 'Revenue grew', baseSha256: 'base-1' })
+
+    expect(refused).toBeUndefined()
+    expect(updateParagraphMock).toHaveBeenCalledExactlyOnceWith({
+      id: 'exec-1',
+      paragraphId: 'p1',
+      params: { content: 'Revenue grew', baseSha256: 'base-1' },
+    })
+  })
+
+  it('keeps a paragraph with an open editor on the page after another window removes it', async () => {
+    const wrapper = reportWithOneParagraph()
+    wrapper.findComponent({ name: 'WorkflowElement' }).vm.$emit('editing', true)
+
+    setSections([{ id: 's1', title: 'Summary', paragraphs: [{ id: 'p2', kind: 'Paragraph', order: 1, content: 'Other', baseSha256: 'base-2' }] }])
+    await flushPromises()
+
+    expect(wrapper.findAllComponents({ name: 'WorkflowElement' }).map(element => element.props('element').id)).toEqual(['p1', 'p2'])
+  })
+
+  it('lets a removed paragraph go once its editor has left the page', async () => {
+    const wrapper = reportWithOneParagraph()
+    const element = wrapper.findComponent({ name: 'WorkflowElement' })
+    element.vm.$emit('editing', true)
+    element.vm.$emit('editing', false)
+
+    setSections([{ id: 's1', title: 'Summary', paragraphs: [{ id: 'p2', kind: 'Paragraph', order: 1, content: 'Other', baseSha256: 'base-2' }] }])
+    await flushPromises()
+
+    expect(wrapper.findAllComponents({ name: 'WorkflowElement' }).map(shown => shown.props('element').id)).toEqual(['p2'])
+  })
+
+  it('sends an image on the page’s own origin as a relative address', async () => {
+    updateParagraphMock.mockResolvedValueOnce(undefined)
+    const save = reportWithOneParagraph().findComponent({ name: 'WorkflowElement' }).props('onSave') as (
+      save: unknown,
+    ) => Promise<string | undefined>
+
+    await save({ id: 'p1', content: `<p><img src="${window.location.origin}/api/v1/files/42"></p>`, baseSha256: 'base-1' })
+
+
+    expect(updateParagraphMock).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { content: '<p><img src="/api/v1/files/42"></p>', baseSha256: 'base-1' } }),
+    )
+  })
+
+  it('hands back the platform message when a save is refused', async () => {
+    updateParagraphMock.mockRejectedValueOnce(refusal('This paragraph changed after you opened it.'))
+    const save = reportWithOneParagraph().findComponent({ name: 'WorkflowElement' }).props('onSave') as (
+      save: unknown,
+    ) => Promise<string | undefined>
+
+    expect(await save({ id: 'p1', content: 'Mine', baseSha256: 'base-1' })).toEqual({
+      message: 'This paragraph changed after you opened it.',
+      currentBase: 'base-2',
+    })
+  })
+
+  it('sends the base of the paragraph with a remove, and shows the message when the remove is refused', async () => {
+    deleteParagraphMock.mockRejectedValueOnce(refusal(CHANGED))
+    const element = reportWithOneParagraph().findComponent({ name: 'WorkflowElement' })
+
+    element.vm.$emit('remove')
+    await flushPromises()
+
+    expect(deleteParagraphMock).toHaveBeenCalledExactlyOnceWith({ id: 'exec-1', paragraphId: 'p1', baseSha256: 'base-1' })
+    expect(toastMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ description: CHANGED, variant: 'destructive' }))
   })
 })

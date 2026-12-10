@@ -14,6 +14,7 @@ namespace IniaAi.Application.Queries.TokenUsage.GetExecutionCost;
 /// <summary>
 /// Sums a run's usage rows: every row stamped with the execution, and every row of a block in
 /// the run's executed workflow (a row whose execution stamp is missing still belongs to its block).
+/// Inia's messages about the report carry the run's id but are not part of what the run cost.
 /// </summary>
 public class GetExecutionCostQueryHandler : IRequestHandler<GetExecutionCostQuery, ErrorOr<ExecutionCostDto>>
 {
@@ -63,6 +64,7 @@ public class GetExecutionCostQueryHandler : IRequestHandler<GetExecutionCostQuer
             .GetAll()
             .AsNoTracking()
             .Where(usage => usage.OrganizationId == request.OrganizationId
+                && !UsageTypes.AfterTheRun.Contains(usage.UsageType)
                 && (usage.WorkflowExecutionId == request.ExecutionId
                     || (usage.BlockId != null && runBlockIds.Contains(usage.BlockId))))
             .Select(usage => new

@@ -28,6 +28,8 @@ public interface IUserDataDbContext : IBaseDbContext
 
     DbSet<PrivateEquityMonitoringAllocation> PrivateEquityMonitoringAllocations { get; set; }
 
+    DbSet<PrivateEquityMonitoringObservationJob> PrivateEquityMonitoringObservationJobs { get; set; }
+
     DbSet<Document> Documents { get; set; }
 
     DbSet<DocumentUnlockAuditLog> DocumentUnlockAuditLogs { get; set; }

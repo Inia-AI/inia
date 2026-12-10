@@ -29,15 +29,7 @@
             return;
         }
 
-        bool? leave = await DialogService.ShowMessageBoxAsync(new MessageBoxOptions
-        {
-            Title = TITLE,
-            Message = MESSAGE,
-            YesText = LEAVE,
-            CancelText = STAY,
-        });
-
-        if (leave is not true)
+        if (!await DialogService.ConfirmsDiscardAsync(TITLE, MESSAGE, keepText: STAY, discardText: LEAVE))
         {
             context.PreventNavigation();
         }

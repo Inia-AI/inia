@@ -6,9 +6,11 @@ using IniaAi.Application.Queries.TokenUsage.GetMyUsageSummary;
 using IniaAi.Application.Queries.TokenUsage.GetOrganizationUsageDashboard;
 using IniaAi.Application.Queries.TokenUsage.GetWorkflowTypeUsageSummary;
 using IniaAi.Application.Queries.TokenUsage.ListTokenUsage;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Common.Text;
 using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.WebApi.Attributes;
+using IniaAi.WebApi.Contracts.Requests.TokenUsage;
 using IniaAi.WebApi.Contracts.Responses;
 using IniaAi.WebApi.Contracts.Responses.TokenUsage;
 using IniaAi.WebApi.Controllers.v1.Base;
@@ -183,5 +185,57 @@ public class TokenUsageController : ApiController
         return result.Match<ActionResult<ODataPaginatedResponse<TokenUsageDto>>>(
             pageResult => pageResult,
             errors => Problem([.. errors]));
+    }
+
+    /// <summary>
+    /// Retrieves the organization's spend on Inia this month and the caps it runs under.
+    /// </summary>
+    /// <remarks>
+    /// The spend is what the organization's messages to Inia recorded since the UTC month began.
+    /// A message starts only while today's and this month's spend, with every waiting or running
+    /// message counted at its per-message ceiling, leave room for one more under the daily cap
+    /// and the monthly cap, when one is set.
+    /// </remarks>
+    /// <returns>The month's spend, the monthly cap with who last set it, and the daily cap.</returns>
+    /// <response code="200">The spend and the caps.</response>
+    /// <response code="401">Unauthorized.</response>
+    /// <response code="403">The caller is not an admin.</response>
+    [HttpGet("inia-spend")]
+    [Authorize(Roles = Roles.ADMIN_ROLES)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ReportAgentSpendDto))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetIniaSpend()
+    {
+        ErrorOr<ReportAgentSpendDto> result = await _sender.Send(new GetReportAgentSpendQuery(OrganizationId, UserId));
+
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
+    /// Sets or clears the organization's monthly cap on its spend on Inia.
+    /// </summary>
+    /// <remarks>
+    /// The cap is in USD with at most two decimals, from 0.01 to 1,000,000. Null clears it, and
+    /// then only the daily cap applies. The caller and the time are recorded with the cap.
+    /// </remarks>
+    /// <param name="request">The new monthly cap, or null.</param>
+    /// <returns>The month's spend and the caps as they now stand.</returns>
+    /// <response code="200">The cap is set or cleared.</response>
+    /// <response code="400">The cap is out of range or has more than two decimals.</response>
+    /// <response code="401">Unauthorized.</response>
+    /// <response code="403">The caller is not an admin.</response>
+    [HttpPut("inia-spend/monthly-cap")]
+    [Authorize(Roles = Roles.ADMIN_ROLES)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ReportAgentSpendDto))]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> SetIniaMonthlyCap([FromBody] SetReportAgentMonthlyCapRequest request)
+    {
+        ErrorOr<ReportAgentSpendDto> result = await _sender.Send(
+            new SetReportAgentMonthlyCapCommand(OrganizationId, UserId, request.MonthlyCapUsd));
+
+        return result.Match<IActionResult>(Ok, Problem);
     }
 }

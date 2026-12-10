@@ -1,4 +1,10 @@
 #!/bin/sh
+# Inside a run the sandbox refuses the unix socket soffice opens for its single-instance pipe, so
+# lok.py takes a plain headless --convert-to through LibreOfficeKit, which opens none, and execs
+# soffice.real for every other invocation. Outside a run nothing below the first branch changes.
+if [ "${SANDBOX_RUNTIME:-}" = 1 ]; then
+  exec /opt/venv/bin/python3 -I /usr/local/lib/lok/lok.py soffice "$@"
+fi
 # A run executes as a uid with no passwd entry, and LibreOffice will not start for one without
 # an explicit profile directory (ADR 0139).
 for arg in "$@"; do

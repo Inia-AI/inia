@@ -77,6 +77,8 @@ public abstract class SignedInRenderTest : BunitContext
         _ = Services.AddScoped<IUserSessionRevoker, UserSessionRevoker>();
         _ = Services.AddScoped<UserAccountAdminService>();
         _ = Services.AddScoped<AppState>();
+        _ = Services.AddSingleton(TimeProvider.System);
+        _ = Services.AddScoped<AgeClock>();
     }
 
     /// <summary>

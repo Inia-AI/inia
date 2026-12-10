@@ -20,6 +20,7 @@ public static class AgentRunSubtypes
     public const string MALFORMED_RESULT = "malformed_result";
     public const string MCP_CONNECT_FAILED = "mcp_connect_failed";
     public const string MISSING_RESULT = "missing_result";
+    public const string MODEL_REFUSAL = "model_refusal";
     public const string PAUSE_REJECTED = "pause_rejected";
     public const string PAUSE_UNSUPPORTED = "pause_unsupported";
     public const string RUN_CHILD_ERROR = "run_child_error";
@@ -51,7 +52,8 @@ public static class AgentRunSubtypes
     /// budget, checkpoint, pause and result shapes) never retry — the same run would fail the same
     /// way. <see cref="ERRORED_RESULT"/> is excluded because the in-band error it carries may be
     /// deterministic (a refusal) as easily as transient, and <see cref="MCP_CONNECT_FAILED"/>
-    /// because an unreachable tool server is as likely misconfigured as briefly down. Unknown
+    /// because an unreachable tool server is as likely misconfigured as briefly down;
+    /// <see cref="MODEL_REFUSAL"/> because the model refuses the same request again. Unknown
     /// subtypes are non-retryable by default. <see cref="UPSTREAM_ERROR"/> is excluded too: a pass
     /// bought at once lands inside the same outage, so it has its own delayed, spend-bounded rule
     /// (<see cref="IsUpstreamOutage"/>).

@@ -69,7 +69,7 @@ A delete removes the rows first and then the stored file, after the rows commit:
 
 ### Retries of a failed delete
 
-A caller whose rows are already gone deletes the stored file through `FileStorageManager.ReleaseFileAsync`. When the store refuses, it records the file in the `StoredObjectDeletions` table and returns the failure, which the caller logs. A caller that keeps its row until the file is gone (a session bundle being released) uses `DeleteFileAsync`, which throws, and retries on its own. Every 15 minutes the API retries the deletes that are due (`StoredObjectDeletionRetryBackgroundService`): the first retry waits 15 minutes, and each failure doubles the wait, up to a day. From the 8th failed attempt on, each failure logs `StoredObjectDeletionStuck` with the store and the key, which an alarm can read; the retries go on.
+A caller whose rows are already gone deletes the stored file through `FileStorageManager.ReleaseFileAsync`. When the store refuses, it records the file in the `StoredObjectDeletions` table and returns the failure, which the caller logs. A caller that keeps its row until the file is gone uses `DeleteFileAsync`, which throws, and retries on its own. A conversation's session bundles are released rows first, through `ReleaseFileAsync`. Every 15 minutes the API retries the deletes that are due (`StoredObjectDeletionRetryBackgroundService`): the first retry waits 15 minutes, and each failure doubles the wait, up to a day. From the 8th failed attempt on, each failure logs `StoredObjectDeletionStuck` with the store and the key, which an alarm can read; the retries go on.
 
 ### The sweep
 

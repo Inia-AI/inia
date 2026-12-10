@@ -5,6 +5,7 @@ using IniaAi.Application.Common.Services;
 using IniaAi.Common.Content;
 using IniaAi.Common.Enums;
 using IniaAi.Common.Interfaces.Persistence;
+using IniaAi.Common.Interfaces.Services;
 using IniaAi.Configuration.Storage;
 using IniaAi.Core.Services;
 using IniaAi.Core.Services.Models;
@@ -16,6 +17,7 @@ using IniaAi.Testing.Documents;
 using IniaAi.Testing;
 using IniaAi.Testing.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -92,6 +94,20 @@ public class DocumentsFixture : TestsBaseFixture<DocumentProcessingService>
             serviceScopeFactory,
             pdfFormat,
             Options.Create(PlatformSettings));
+    }
+
+    /// <summary>The pipeline over the test's scopes with this fixture's settings: <see cref="DocumentPipelineUnderTest"/>.</summary>
+    internal DocumentProcessingService CreateDocumentProcessing(
+        ITestOutputHelper testOutputHelper,
+        IServiceScopeFactory serviceScopeFactory,
+        IChatConnector model,
+        IEmbeddingsConnector? embeddings = null,
+        ILogger<DocumentProcessingService>? logger = null,
+        IPdfFormat? pdf = null,
+        ITokenUsageService? tokenUsage = null,
+        TimeProvider? clock = null)
+    {
+        return DocumentPipelineUnderTest.Create(PlatformSettings, testOutputHelper, serviceScopeFactory, model, embeddings, logger, pdf, tokenUsage, clock);
     }
 
     internal IWorkflowOutputBuilder GetWorkflowOutputBuilder()

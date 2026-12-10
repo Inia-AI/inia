@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,13 +9,14 @@ import { getCACertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { EXPECTED_CLAUDE_CODE_VERSION } from "./claude-code-pin.js";
-import { RUN_CHILD_OOM_SCORE_ADJ, UID_POOL_BASE } from "./config.js";
+import { RUN_CHILD_OOM_SCORE_ADJ, RUN_CHILD_TASK_LIMIT, UID_POOL_BASE } from "./config.js";
 import { sha256Hex } from "./hash.js";
 import { createNarrower } from "./narrow.js";
 import { biasOomScoreAdj } from "./oom.js";
 import { buildQueryOptions, RUN_GIT_IDENTITY_ENV } from "./run-report.js";
 import { SANDBOX_PROBE_BWRAP_ARGV, SDK_BWRAP_ARGV_PREFIX, SDK_BWRAP_ARGV_SUFFIX } from "./sandbox-probe.js";
 import { privilegeDropArgs, runAsUid } from "./setpriv.js";
+import { waitForUidIdle } from "./uid-processes.js";
 
 const PYTHON_IMPORTS = [
   "docx",
@@ -113,6 +114,12 @@ const GETENT_KEY_NOT_FOUND = 2;
 const SOFFICE_LAUNCHER_PATH = "/usr/lib/libreoffice/program/soffice";
 
 const SOFFICE_PROFILE_FLAG = "-env:UserInstallation=";
+
+const SOFFICE_REAL_CONVERT_LINE = "using filter";
+
+const LIBREOFFICEKIT_CONVERT_LINE = "using LibreOfficeKit";
+
+const SANDBOX_RUNTIME_VARIABLE = "SANDBOX_RUNTIME";
 
 const ROUNDTRIP_TIMEOUT_MS = 120000;
 
@@ -300,6 +307,40 @@ describe("toolbelt", () => {
     expect(existsSync(`${SOFFICE_LAUNCHER_PATH}.real`)).toBe(true);
   });
 
+  // Outside a run the wrapper never reaches LibreOfficeKit: the packaged launcher converts.
+  it(
+    "soffice outside a run is unchanged",
+    () => {
+      withWorkDir("toolbelt-soffice-outside-", (workDir) => {
+        const docxPath = join(workDir, "outside.docx");
+        const createDocx = `import docx; d = docx.Document(); d.add_paragraph("${ROUNDTRIP_MARKER}"); d.save("${docxPath}")`;
+        execFileSync("python3", ["-c", createDocx], { stdio: "pipe" });
+        const outsideEnv = Object.fromEntries(
+          Object.entries(process.env).filter(([name]) => name !== SANDBOX_RUNTIME_VARIABLE),
+        );
+        const output = execFileSync(
+          "soffice",
+          [
+            "--headless",
+            `${SOFFICE_PROFILE_FLAG}file://${workDir}/lo-profile`,
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            workDir,
+            docxPath,
+          ],
+          { encoding: "utf8", env: outsideEnv, timeout: ROUNDTRIP_TIMEOUT_MS },
+        );
+        expect(output).toContain(SOFFICE_REAL_CONVERT_LINE);
+        expect(output).not.toContain(LIBREOFFICEKIT_CONVERT_LINE);
+        expect(
+          execFileSync("pdftotext", [join(workDir, "outside.pdf"), "-"], { encoding: "utf8" }),
+        ).toContain(ROUNDTRIP_MARKER);
+      });
+    },
+    ROUNDTRIP_TIMEOUT_MS,
+  );
+
   it(
     "converts a pdf built by the toolbelt through markitdown, and renders its page through Pillow",
     () => {
@@ -392,9 +433,19 @@ describe("trusted roots", () => {
 });
 
 // bun/uv-installed trees only — dpkg-managed trees ship correct modes by construction
-const EXECUTABLE_TREES = ["/opt", "/app/node_modules"];
+const EXECUTABLE_TREES = ["/opt", "/app/node_modules", "/usr/local/lib/lok"];
 
 const GROUP_OR_WORLD_WRITABLE = "/go+w";
+
+const PERMISSION_BITS = 0o7777;
+
+const ROOT_ID = 0;
+
+const LOK_FILE_MODES: [string, number][] = [
+  ["/usr/local/lib/lok/lok.py", 0o644],
+  ["/usr/local/bin/xlsx-recalc", 0o755],
+  ["/usr/local/bin/xlsx-edit", 0o755],
+];
 
 describe("image permissions", () => {
   for (const tree of EXECUTABLE_TREES) {
@@ -405,6 +456,18 @@ describe("image permissions", () => {
       expect(writable.trim()).toBe("");
     });
   }
+
+  it("ships lok.py, xlsx-recalc and xlsx-edit root-owned and read-only", () => {
+    for (const [path, mode] of LOK_FILE_MODES) {
+      const stats = statSync(path);
+      expect([path, stats.mode & PERMISSION_BITS, stats.uid, stats.gid]).toEqual([
+        path,
+        mode,
+        ROOT_ID,
+        ROOT_ID,
+      ]);
+    }
+  });
 
   it("ships prlimit, without which no run can be spawned under its task cap", () => {
     expect(() => execFileSync("prlimit", ["--version"], { encoding: "utf8" })).not.toThrow();
@@ -479,6 +542,276 @@ function runInSandbox(
     ],
     { encoding: "utf8", ...(env === undefined ? {} : { env }) },
   ).then((result) => result.stdout);
+}
+
+// Synthetic workbooks written by scripts/fixtures/make-recalc-workbooks.py, which lists what each holds.
+const RECALC_WORKBOOK_FIXTURE = fileURLToPath(new URL("toolbelt-recalc.fixture.xlsx", import.meta.url));
+
+const RECALC_MACRO_WORKBOOK_FIXTURE = fileURLToPath(new URL("toolbelt-recalc.fixture.xlsm", import.meta.url));
+
+const RECALC_NO_VALUES_FIXTURE = fileURLToPath(
+  new URL("toolbelt-recalc-novalues.fixture.xlsx", import.meta.url),
+);
+
+const MACRO_DOCUMENT_FIXTURE = fileURLToPath(new URL("toolbelt-macro.fixture.ods", import.meta.url));
+
+// The fixture's Basic macro writes this file when the document-open event runs it.
+const MACRO_MARKER_PATH = "/tmp/macro-ran.marker";
+
+const INPUT_CELL_B1 = '<c r="B1"><v>2</v></c>';
+
+const EDITED_CELL_B1 = '<c r="B1"><v>5</v></c>';
+
+const SHARED_FORMULA_CHILD_C2 = '<c r="C2"><f t="shared" si="0"/><v>30</v></c>';
+
+const CONSTANT_C2 = '<c r="C2"><v>30</v></c>';
+
+const UNTOUCHED_MACRO_WORKBOOK_PARTS = [
+  "[Content_Types].xml",
+  "xl/_rels/workbook.xml.rels",
+  "xl/vbaProject.bin",
+  "xl/drawings/drawing1.xml",
+  "xl/calcChain.xml",
+  "xl/tables/table1.xml",
+  "xl/sharedStrings.xml",
+  "customXml/item1.xml",
+];
+
+const SANDBOX_SCRIPT_VARIABLE = "SANDBOXED_SCRIPT";
+
+// The SDK's own filter refuses socket(AF_UNIX) with EPERM (ADR 0139). The bwrap reconstruction
+// here has no seccomp step, so this shim installs that one rule through libseccomp and then runs
+// the test's script: what LibreOffice meets below is what it meets inside a real run.
+const UNIX_SOCKET_DENIAL_SHIM = [
+  "import ctypes, os",
+  "class Compare(ctypes.Structure):",
+  "    _fields_ = [('arg', ctypes.c_uint), ('op', ctypes.c_int), ('a', ctypes.c_uint64), ('b', ctypes.c_uint64)]",
+  "lib = ctypes.CDLL('libseccomp.so.2')",
+  "lib.seccomp_init.restype = ctypes.c_void_p",
+  "lib.seccomp_rule_add_array.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p]",
+  "lib.seccomp_load.argtypes = [ctypes.c_void_p]",
+  "allow_all, eperm, equal, af_unix = 0x7FFF0000, 0x00050001, 4, 1",
+  "context = lib.seccomp_init(allow_all)",
+  "socket_call = lib.seccomp_syscall_resolve_name(b'socket')",
+  "assert lib.seccomp_rule_add_array(context, eperm, socket_call, 1, ctypes.byref(Compare(0, equal, af_unix, 0))) == 0",
+  "assert lib.seccomp_load(context) == 0",
+  `os.execv('/bin/sh', ['/bin/sh', '-c', os.environ['${SANDBOX_SCRIPT_VARIABLE}']])`,
+].join("\n");
+
+// Prints one INSPECT line of JSON per package: its parts in order with their digests, the formula
+// cells with no stored result, calcPr, where calcChain is still named, the sheet with every result
+// stripped (canonical XML), the x14 extension, and B3 as openpyxl reads the stored values.
+const INSPECT_PACKAGE = [
+  "import hashlib, json, sys, warnings, zipfile",
+  "import openpyxl",
+  "from lxml import etree",
+  "warnings.simplefilter('ignore')",
+  "M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'",
+  "def canonical(element):",
+  "    return hashlib.sha256(etree.tostring(element, method='c14n')).hexdigest()",
+  "for path in sys.argv[1:]:",
+  "    with zipfile.ZipFile(path) as zf:",
+  "        names = zf.namelist()",
+  "        sheet = etree.fromstring(zf.read('xl/worksheets/sheet1.xml'))",
+  "        missing = [c.get('r') for c in sheet.iter(M + 'c') if c.find(M + 'f') is not None and c.find(M + 'v') is None]",
+  "        extension = sheet.find(M + 'extLst')",
+  "        for cell in sheet.iter(M + 'c'):",
+  "            if cell.find(M + 'f') is not None:",
+  "                for value in cell.findall(M + 'v'):",
+  "                    cell.remove(value)",
+  "                cell.attrib.pop('t', None)",
+  "        calc = etree.fromstring(zf.read('xl/workbook.xml')).find(M + 'calcPr')",
+  "        report = {",
+  "            'parts': names,",
+  "            'sha': {name: hashlib.sha256(zf.read(name)).hexdigest() for name in names},",
+  "            'missingValues': missing,",
+  "            'calcPr': dict(calc.attrib) if calc is not None else None,",
+  "            'calcChainTyped': b'calcChain' in zf.read('[Content_Types].xml'),",
+  "            'calcChainRelated': b'calcChain' in zf.read('xl/_rels/workbook.xml.rels'),",
+  "            'sheetWithoutResults': canonical(sheet),",
+  "            'extension': canonical(extension) if extension is not None else None,",
+  "        }",
+  "    report['B3'] = openpyxl.load_workbook(path, data_only=True)['Sheet1']['B3'].value",
+  "    print('INSPECT ' + json.dumps(report))",
+].join("\n");
+
+// Copies a package with one exact, unique byte change in its sheet part and every entry's
+// ZipInfo kept, which is the edit an agent makes to a cell.
+const EDIT_SHEET = [
+  "import sys, zipfile",
+  "source, target, old, new = sys.argv[1:5]",
+  "with zipfile.ZipFile(source) as src, zipfile.ZipFile(target, 'w') as dst:",
+  "    for info in src.infolist():",
+  "        data = src.read(info.filename)",
+  "        if info.filename == 'xl/worksheets/sheet1.xml':",
+  "            assert data.count(old.encode()) == 1, old",
+  "            data = data.replace(old.encode(), new.encode())",
+  "        dst.writestr(info, data, compress_type=info.compress_type)",
+].join("\n");
+
+// Prints one CELLS line of JSON per package: every cell of sheet1 as canonical XML without its
+// namespace declarations, keyed by its reference, and the sheet with sheetData removed, so a test
+// can name exactly which cells changed.
+const SHEET_CELLS = [
+  "import json, re, sys, zipfile",
+  "from lxml import etree",
+  "M = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'",
+  "def bare(cell):",
+  "    return re.sub(r' xmlns(:[A-Za-z0-9]+)?=\"[^\"]*\"', '', etree.tostring(cell, method='c14n').decode())",
+  "for path in sys.argv[1:]:",
+  "    with zipfile.ZipFile(path) as zf:",
+  "        sheet = etree.fromstring(zf.read('xl/worksheets/sheet1.xml'))",
+  "    cells = {c.get('r'): bare(c) for c in sheet.iter(M + 'c')}",
+  "    rows = [r.get('r') for r in sheet.iter(M + 'row')]",
+  "    total = len(list(sheet.iter(M + 'c')))",
+  "    sheet.remove(sheet.find(M + 'sheetData'))",
+  "    print('CELLS ' + json.dumps({'cells': cells, 'rows': rows, 'total': total,",
+  "                                 'rest': etree.tostring(sheet, method='c14n').decode()}))",
+].join("\n");
+
+const CONSTANT_F3 = '<c r="F3"><v>7</v></c>';
+
+const EMPTY_FORMATTED_F3 = '<c r="F3" s="0"/>';
+
+// Prints one READ line of JSON: the named cells of Sheet1 as openpyxl reads their stored values.
+const READ_CELLS = [
+  "import json, sys, warnings",
+  "import openpyxl",
+  "warnings.simplefilter('ignore')",
+  "sheet = openpyxl.load_workbook(sys.argv[1], data_only=True)['Sheet1']",
+  "print('READ ' + json.dumps({ref: sheet[ref].value for ref in sys.argv[2:]}))",
+].join("\n");
+
+const SANDBOX_HELPER_ENV = {
+  UNIX_SOCKET_DENIAL_SHIM,
+  INSPECT_PACKAGE,
+  EDIT_SHEET,
+  SHEET_CELLS,
+  READ_CELLS,
+};
+
+const CELLS = 'python3 -I -c "$SHEET_CELLS"';
+
+const READ = 'python3 -I -c "$READ_CELLS"';
+
+const PARTS_AN_INPUT_EDIT_REWRITES = ["xl/workbook.xml", "xl/worksheets/sheet1.xml"];
+
+// One sheet-part change per refusal case, made with EDIT before xlsx-edit sees the file.
+const SHEET_END = "</sheetData>";
+
+const PROTECTED_SHEET = '</sheetData><sheetProtection sheet="1"/>';
+
+const MERGED_B5_C5 = '</sheetData><mergeCells count="1"><mergeCell ref="B5:C5"/></mergeCells>';
+
+const PLAIN_FORMULA_F2 = '<c r="F2"><f>B1+100</f>';
+
+const ARRAY_FORMULA_F2_F3 = '<c r="F2"><f t="array" ref="F2:F3">B1:B2+100</f>';
+
+const DATA_TABLE_F2_F3 = '<c r="F2"><f t="dataTable" ref="F2:F3" dt2D="0" dtr="0" r1="B1"/>';
+
+const SHARED_MASTER_C1 = '<f t="shared" ref="C1:C3" si="0">B1*10</f>';
+
+const SHARED_MASTER_C1_WHOLE_COLUMN = '<f t="shared" ref="C1:C3" si="0">B1*10+SUM(B:B)</f>';
+
+const ROW_1 = '<row r="1">';
+
+const ROW_1_WITH_TWO_SPANS = '<row r="1" spans="2:3 5:8">';
+
+const UNIX_SOCKET_DENIED_ENTRY = 'exec python3 -I -c "$UNIX_SOCKET_DENIAL_SHIM"';
+
+const INSPECT = 'python3 -I -c "$INSPECT_PACKAGE"';
+
+const EDIT = 'python3 -I -c "$EDIT_SHEET"';
+
+// Timing and memory differ between two runs of the same input; nothing else in a report may.
+const UNSTABLE_REPORT_FIELDS = ".bootSeconds, .loadAndRecalcSeconds, .saveSeconds, .totalSeconds, .peakRssMb";
+
+const CSV_WITH_FILTER_OPTIONS =
+  "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1";
+
+const CSV_OPTIONS_REFUSAL = "CSV filter options";
+
+const PLAIN_CONVERT_ONLY_REFUSAL = "only a plain";
+
+const PEAK_RSS_CEILING_MB = 400;
+
+const PARALLEL_RECALCULATIONS = 4;
+
+const TIMEOUT_EXIT = 124;
+
+const UID_IDLE_SETTLE_MS = 1000;
+
+type SandboxScript = (script: string, env?: Record<string, string>) => Promise<string>;
+
+function labelledLines(output: string, label: string): string[] {
+  return output
+    .split("\n")
+    .filter((line) => line.startsWith(`${label} `))
+    .map((line) => line.slice(label.length + 1));
+}
+
+function labelledLine(output: string, label: string): string {
+  const [line] = labelledLines(output, label);
+  if (line === undefined) {
+    throw new Error(`no ${label} line in the sandbox output:\n${output}`);
+  }
+  return line;
+}
+
+const narrowReport = createNarrower((message) => new Error(message));
+
+function inspected(output: string): Record<string, unknown>[] {
+  return labelledLines(output, "INSPECT").map((line) => narrowReport.asRecord(JSON.parse(line), "INSPECT"));
+}
+
+type SheetCells = { cells: Record<string, unknown>; rows: unknown; total: unknown; rest: unknown };
+
+function sheetCells(output: string): SheetCells[] {
+  return labelledLines(output, "CELLS").map((line) => {
+    const report = narrowReport.asRecord(JSON.parse(line), "CELLS");
+    return {
+      cells: narrowReport.asRecord(report["cells"], "cells"),
+      rows: report["rows"],
+      total: report["total"],
+      rest: report["rest"],
+    };
+  });
+}
+
+function digestOf(inspection: Record<string, unknown> | undefined, part: string): unknown {
+  return narrowReport.asRecord(inspection?.["sha"], "sha")[part];
+}
+
+// A leased-uid workspace holding copies of the named fixtures, and a runner that executes a
+// script there under the reconstructed sandbox with unix sockets refused, as a run sees it.
+async function inRecalcSandbox(
+  fixtures: Record<string, string>,
+  body: (run: SandboxScript) => Promise<void>,
+): Promise<void> {
+  const staging = mkdtempSync(join(tmpdir(), "sandbox-recalc-"));
+  chmodSync(staging, WORLD_WRITABLE_MODE);
+  const workspace = join(staging, "workspace");
+  const run: SandboxScript = (script, env = {}) =>
+    runInSandbox(workspace, UNIX_SOCKET_DENIED_ENTRY, [], UID_POOL_BASE, {
+      ...process.env,
+      ...SANDBOX_HELPER_ENV,
+      ...env,
+      [SANDBOX_SCRIPT_VARIABLE]: `cd ${workspace} && ${script}`,
+    });
+  try {
+    await runAsUid(UID_POOL_BASE, ["mkdir", "-m", "700", workspace]);
+    for (const [name, fixture] of Object.entries(fixtures)) {
+      await runAsUid(UID_POOL_BASE, ["cp", fixture, join(workspace, name)]);
+    }
+    if (RUNS_UNDER_QEMU) {
+      await expect(run("true")).rejects.toThrow(QEMU_NAMESPACE_ERROR);
+      return;
+    }
+    await body(run);
+  } finally {
+    await runAsUid(UID_POOL_BASE, ["rm", "-rf", workspace]);
+    rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 describe("toolbelt inside the run sandbox", () => {
@@ -635,6 +968,589 @@ describe("toolbelt inside the run sandbox", () => {
         rmSync(second, { recursive: true, force: true });
         rmSync(barrier, { recursive: true, force: true });
       }
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "recalculates a workbook inside the run sandbox with unix sockets refused",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "python3 -c 'import socket; socket.socket(socket.AF_UNIX)' 2>&1 | grep -q PermissionError && echo UNIX_SOCKET_REFUSED yes",
+            "xlsx-recalc in.xlsx --values --json r.json > summary.json",
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        expect(labelledLine(output, "UNIX_SOCKET_REFUSED")).toBe("yes");
+        const report: unknown = JSON.parse(labelledLine(output, "REPORT"));
+        expect(report).toMatchObject({ errorCells: 0, values: { Sheet1: { B3: 6 } } });
+        expect(report).toHaveProperty("engine", expect.stringMatching(/^LibreOffice /));
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "lists exactly the results an edit moved against a baseline",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx edited.xlsx '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        const report: unknown = JSON.parse(labelledLine(output, "REPORT"));
+        expect(report).toMatchObject({ changed: 6, volatileCells: 2 });
+        expect(report).toHaveProperty(
+          "changes",
+          expect.arrayContaining([
+            { cell: "Sheet1!B3", before: 6, after: 15 },
+            { cell: "Sheet1!C1", before: 20, after: 50 },
+            { cell: "Sheet1!C3", before: 60, after: 150 },
+            { cell: "Sheet1!D1", before: 4, after: 10 },
+            { cell: "Sheet1!F2", before: 102, after: 105 },
+            { cell: "Sheet1!H1", before: 102, after: 105 },
+          ]),
+        );
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "write-back refreshes only stored results and keeps every other part byte-identical",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsm edited.xlsm '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            "xlsx-recalc edited.xlsm --baseline in.xlsm --write-back out.xlsm --json r.json > /dev/null",
+            "xlsx-recalc out.xlsm --json again.json > /dev/null",
+            'echo "AGAIN $(jq -c . again.json)"',
+            `${INSPECT} edited.xlsm out.xlsm`,
+          ].join(" && "),
+        );
+        const [edited, written] = inspected(output);
+        expect(written?.["parts"]).toEqual(edited?.["parts"]);
+        for (const part of UNTOUCHED_MACRO_WORKBOOK_PARTS) {
+          expect(digestOf(written, part)).toEqual(expect.any(String));
+          expect(digestOf(written, part)).toBe(digestOf(edited, part));
+        }
+        expect(written?.["extension"]).toEqual(expect.any(String));
+        expect(written?.["extension"]).toBe(edited?.["extension"]);
+        expect(written?.["sheetWithoutResults"]).toBe(edited?.["sheetWithoutResults"]);
+        expect(written?.["B3"]).toBe(15);
+        expect(JSON.parse(labelledLine(output, "AGAIN"))).toMatchObject({ changed: 0 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "write-back fills every missing stored value, not only moved ones",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_NO_VALUES_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx edited.xlsx '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back out.xlsx --json r.json > /dev/null",
+            `${INSPECT} edited.xlsx out.xlsx`,
+          ].join(" && "),
+        );
+        const [edited, written] = inspected(output);
+        expect(edited?.["missingValues"]).toHaveLength(10);
+        expect(written?.["missingValues"]).toEqual([]);
+        expect(written?.["B3"]).toBe(15);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "write-back drops a stale calculation chain and sets full calculation on load",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsm edited.xlsm '${SHARED_FORMULA_CHILD_C2}' '${CONSTANT_C2}'`,
+            "xlsx-recalc edited.xlsm --baseline in.xlsm --write-back out.xlsm --json r.json > /dev/null",
+            `${INSPECT} out.xlsm`,
+          ].join(" && "),
+        );
+        const [written] = inspected(output);
+        expect(written?.["parts"]).not.toContain("xl/calcChain.xml");
+        expect(written?.["calcChainTyped"]).toBe(false);
+        expect(written?.["calcChainRelated"]).toBe(false);
+        expect(written?.["calcPr"]).toMatchObject({ fullCalcOnLoad: "1" });
+        expect(digestOf(written, "xl/vbaProject.bin")).toEqual(expect.any(String));
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit changes one input cell in place and leaves every other part byte-identical",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsm out.xlsm --set Sheet1!B1 5 > edit.json",
+            'echo "EDIT $(jq -c . edit.json)"',
+            `${EDIT} in.xlsm by-hand.xlsm '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            `${INSPECT} in.xlsm out.xlsm by-hand.xlsm`,
+            `${CELLS} in.xlsm out.xlsm`,
+            "xlsx-recalc out.xlsm --baseline in.xlsm --json r.json > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "EDIT"))).toMatchObject({
+          edits: [{ cell: "Sheet1!B1", before: { value: 2 }, after: { value: 5 } }],
+          partsRewritten: PARTS_AN_INPUT_EDIT_REWRITES,
+          partsDropped: [],
+        });
+        const [original, edited, byHand] = inspected(output);
+        expect(edited?.["parts"]).toEqual(original?.["parts"]);
+        for (const part of narrowReport.requireArray(original?.["parts"], "parts")) {
+          if (typeof part === "string" && !PARTS_AN_INPUT_EDIT_REWRITES.includes(part)) {
+            expect([part, digestOf(edited, part)]).toEqual([part, digestOf(original, part)]);
+          }
+        }
+        expect(edited?.["sheetWithoutResults"]).toBe(byHand?.["sheetWithoutResults"]);
+        expect(edited?.["extension"]).toBe(original?.["extension"]);
+        expect(edited?.["calcPr"]).toMatchObject({ fullCalcOnLoad: "1" });
+        const [before, after] = sheetCells(output);
+        const changed = Object.keys(after?.cells ?? {}).filter(
+          (ref) => after?.cells[ref] !== before?.cells[ref],
+        );
+        expect(changed).toEqual(["B1"]);
+        expect(after?.rest).toBe(before?.rest);
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toMatchObject({ changed: 6 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit writes a formula with no stored result, and xlsx-recalc fills it",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsm edited.xlsm --set Sheet1!F3 '=B3*100' > edit.json",
+            'echo "EDIT $(jq -c . edit.json)"',
+            "xlsx-recalc edited.xlsm --baseline in.xlsm --write-back out.xlsm --json r.json > /dev/null",
+            `${INSPECT} edited.xlsm out.xlsm`,
+            `${READ} out.xlsm F3`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "EDIT"))).toMatchObject({
+          edits: [{ cell: "Sheet1!F3", before: { value: 7 }, after: { formula: "B3*100" } }],
+          partsDropped: ["xl/calcChain.xml"],
+        });
+        const [edited, written] = inspected(output);
+        expect(edited?.["missingValues"]).toEqual(["F3"]);
+        expect(edited?.["parts"]).not.toContain("xl/calcChain.xml");
+        expect(edited?.["calcChainRelated"]).toBe(false);
+        expect(written?.["missingValues"]).toEqual([]);
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ F3: 600 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit writes text inline, creates missing cells and rows in order, and keeps shared strings",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsm spans.xlsm '${ROW_1}' '${ROW_1_WITH_TWO_SPANS}'`,
+            "xlsx-edit spans.xlsm out.xlsm --set Sheet1!G1 Revised --text Sheet1!G2 '=not a formula' " +
+              `--set Sheet1!B6 TRUE --clear "'sheet1'!F3" > edit.json`,
+            'echo "EDIT $(jq -c . edit.json)"',
+            `${INSPECT} in.xlsm out.xlsm`,
+            `${CELLS} out.xlsm`,
+            `${READ} out.xlsm G1 G2 B6 F3 H1`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "EDIT"))).toMatchObject({
+          edits: [
+            { cell: "Sheet1!G1", before: { value: null }, after: { value: "Revised" } },
+            { cell: "Sheet1!G2", before: { value: null }, after: { value: "=not a formula" } },
+            { cell: "Sheet1!B6", before: { value: null }, after: { value: true } },
+            { cell: "Sheet1!F3", before: { value: 7 }, after: { value: null } },
+          ],
+        });
+        const [original, edited] = inspected(output);
+        expect(digestOf(edited, "xl/sharedStrings.xml")).toBe(digestOf(original, "xl/sharedStrings.xml"));
+        const [sheet] = sheetCells(output);
+        expect(sheet?.rows).toEqual(["1", "2", "3", "4", "6"]);
+        expect(Object.keys(sheet?.cells ?? {}).slice(0, 7)).toEqual([
+          "B1",
+          "C1",
+          "D1",
+          "E1",
+          "F1",
+          "G1",
+          "H1",
+        ]);
+        expect(sheet?.rest).toContain('<dimension ref="B1:H6"></dimension>');
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({
+          G1: "Revised",
+          G2: "=not a formula",
+          B6: true,
+          F3: null,
+          H1: 102,
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit writes a plain number, a formatted one with --text, and a formula over sheets named like outside calls",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsm out.xlsm --set Sheet1!I1 -1200.5 --set Sheet1!I2 0.05 --text Sheet1!I3 412,618 " +
+              `--text Sheet1!I4 00123 --set Sheet1!J1 "='Call Report'!B5" --set Sheet1!J2 '=Image!A1+PY!A1' ` +
+              `--set Sheet1!J3 "='PY Actuals'!C3" --set Sheet1!J4 '=SUM(Table1[PY])' > edit.json`,
+            'echo "EDIT $(jq -c . edit.json)"',
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "EDIT"))).toMatchObject({
+          edits: [
+            { cell: "Sheet1!I1", after: { value: -1200.5 } },
+            { cell: "Sheet1!I2", after: { value: 0.05 } },
+            { cell: "Sheet1!I3", after: { value: "412,618" } },
+            { cell: "Sheet1!I4", after: { value: "00123" } },
+            { cell: "Sheet1!J1", after: { formula: "'Call Report'!B5" } },
+            { cell: "Sheet1!J2", after: { formula: "Image!A1+PY!A1" } },
+            { cell: "Sheet1!J3", after: { formula: "'PY Actuals'!C3" } },
+            { cell: "Sheet1!J4", after: { formula: "SUM(Table1[PY])" } },
+          ],
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit fills an existing empty cell in place and keeps its format",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsm empty.xlsm '${CONSTANT_F3}' '${EMPTY_FORMATTED_F3}'`,
+            "xlsx-edit empty.xlsm out.xlsm --set Sheet1!F3 9 > /dev/null",
+            `${CELLS} empty.xlsm out.xlsm`,
+          ].join(" && "),
+        );
+        const [before, after] = sheetCells(output);
+        expect(after?.total).toBe(before?.total);
+        expect(after?.cells["F3"]).toBe('<c r="F3" s="0"><v>9</v></c>');
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit over a shared formula's first cell hands the formula to the next cell of the group",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsm edited.xlsm --set Sheet1!C1 1 > /dev/null",
+            "xlsx-recalc edited.xlsm --values --json r.json > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+            "xlsx-edit in.xlsm both.xlsm --set Sheet1!C2 5 --set Sheet1!C1 1 > /dev/null",
+            `${CELLS} edited.xlsm both.xlsm`,
+          ].join(" && "),
+        );
+        const report = narrowReport.asRecord(JSON.parse(labelledLine(output, "REPORT")), "REPORT");
+        expect(report).toMatchObject({ errorCells: 0, values: { Sheet1: { C2: 30, C3: 60 } } });
+        const cells = sheetCells(output)[0]?.cells ?? {};
+        expect(cells["C1"]).toBe('<c r="C1"><v>1</v></c>');
+        expect(cells["C2"]).toBe('<c r="C2"><f ref="C2:C3" si="0" t="shared">B2*10</f><v>30</v></c>');
+        expect(cells["C3"]).toBe('<c r="C3"><f si="0" t="shared"></f><v>60</v></c>');
+        const both = sheetCells(output)[1]?.cells ?? {};
+        expect(both["C2"]).toBe('<c r="C2"><v>5</v></c>');
+        expect(both["C3"]).toBe('<c r="C3"><f ref="C3" si="0" t="shared">B3*10</f><v>60</v></c>');
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit refuses an edit that reaches outside the workbook or breaks its structure, and writes nothing",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const outside = "reaches outside the workbook";
+        const refusals: [label: string, workbook: string, edits: string, reason: string][] = [
+          ["web", "in.xlsm", `--set Sheet1!B1 '=WEBSERVICE("https://example.com")'`, outside],
+          ["link", "in.xlsm", `--set Sheet1!B1 '=HYPERLINK("https://example.com","x")'`, outside],
+          ["external", "in.xlsm", "--set Sheet1!B1 '=[1]Sheet1!A1'", outside],
+          ["dde", "in.xlsm", `--set Sheet1!B1 "=cmd|' /c calc'!A0"`, outside],
+          ["sheet", "in.xlsm", "--set Nope!A1 1", "no sheet named Nope"],
+          ["header", "in.xlsm", "--set Sheet1!E1 Renamed", "header of table Table1"],
+          ["twice", "in.xlsm", "--set Sheet1!B1 1 --set Sheet1!B1 2", "Sheet1!B1 is edited twice"],
+          ["huge", "in.xlsm", "--set Sheet1!B1 1e400", "1e400 is not a number a workbook can store"],
+          ["locked", "protected.xlsm", "--set Sheet1!B1 1", "Sheet1 is protected and B1 is locked"],
+          ["merged", "merged.xlsm", "--set Sheet1!C5 1", "inside the merged cells B5:C5"],
+          ["array", "array.xlsm", "--set Sheet1!F3 1", "part of the array formula in F2"],
+          ["datatable", "datatable.xlsm", "--set Sheet1!F3 1", "part of the what-if data table in F2"],
+          ["wholecolumn", "wholecolumn.xlsm", "--set Sheet1!C1 1", "whole-column or whole-row reference"],
+          ["eta", "in.xlsm", "--set Sheet1!B1 '=_xlfn.MAP(B2:B3,_xleta.WEBSERVICE)'", outside],
+          ["nested", "in.xlsm", "--set Sheet1!B1 '=_xlfn._xlws.WEBSERVICE(E1)'", outside],
+          ["translate", "in.xlsm", `--set Sheet1!B1 '=_xlfn.TRANSLATE(E1,"en","fr")'`, outside],
+          ["callbesidesheet", "in.xlsm", "--set Sheet1!B1 '=Image!A1&IMAGE(E1)'", outside],
+          ["externalsheet", "in.xlsm", `--set Sheet1!B1 "='[Book.xlsx]Call Report'!A1"`, outside],
+          ["thousands", "in.xlsm", "--set Sheet1!B1 412,618", "412,618 is a formatted number"],
+          ["percent", "in.xlsm", "--set Sheet1!B1 5%", "5% is a formatted number"],
+          ["brackets", "in.xlsm", "--set Sheet1!B1 '(1,200)'", "(1,200) is a formatted number"],
+          ["currency", "in.xlsm", "--set Sheet1!B1 '$3.2m'", "$3.2m is a formatted number"],
+          ["zeros", "in.xlsm", "--set Sheet1!B1 00123", "00123 has leading zeros"],
+          [
+            "control",
+            "in.xlsm",
+            `--set Sheet1!B1 "$(printf '=B2\\001')"`,
+            "a character a workbook cannot store",
+          ],
+          [
+            "long",
+            "in.xlsm",
+            `--set Sheet1!G1 "$(python3 -c 'print(32768*"x")')"`,
+            "longer than Excel's 32767",
+          ],
+        ];
+        const output = await run(
+          [
+            `${EDIT} in.xlsm protected.xlsm '${SHEET_END}' '${PROTECTED_SHEET}'`,
+            `${EDIT} in.xlsm merged.xlsm '${SHEET_END}' '${MERGED_B5_C5}'`,
+            `${EDIT} in.xlsm array.xlsm '${PLAIN_FORMULA_F2}' '${ARRAY_FORMULA_F2_F3}'`,
+            `${EDIT} in.xlsm datatable.xlsm '${PLAIN_FORMULA_F2}' '${DATA_TABLE_F2_F3}'`,
+            `${EDIT} in.xlsm wholecolumn.xlsm '${SHARED_MASTER_C1}' '${SHARED_MASTER_C1_WHOLE_COLUMN}'`,
+            "{ xlsx-edit in.xlsm suffix.out.xlsx --set Sheet1!B1 1 2> suffix.err; " +
+              'echo "suffix $? $(test -e suffix.out.xlsx && echo written || echo none) $(cat suffix.err)"; }',
+            ...refusals.map(
+              ([label, workbook, edits]) =>
+                `{ xlsx-edit ${workbook} ${label}.out.xlsm ${edits} 2> ${label}.err; ` +
+                `echo "${label} $? $(test -e ${label}.out.xlsm && echo written || echo none) $(cat ${label}.err)"; }`,
+            ),
+          ].join(" && "),
+        );
+        for (const [label, , , reason] of refusals) {
+          const line = labelledLine(output, label);
+          expect(line).toStartWith("1 none xlsx-edit: ");
+          expect(line).toContain(reason);
+        }
+        expect(labelledLine(output, "suffix")).toStartWith("1 none xlsx-edit: ");
+        expect(labelledLine(output, "suffix")).toContain("as .xlsm, the input's own format");
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "unwraps implicit intersection in the computed copy only",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            'echo "BEFORE $(sha256sum in.xlsx | cut -d" " -f1)"',
+            "xlsx-recalc in.xlsx --values --json r.json > /dev/null",
+            'echo "AFTER $(sha256sum in.xlsx | cut -d" " -f1)"',
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        expect(labelledLine(output, "AFTER")).toBe(labelledLine(output, "BEFORE"));
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toMatchObject({
+          implicitIntersectionsUnwrapped: 1,
+          errorCells: 0,
+          values: { Sheet1: { D2: 3 } },
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "fails loudly on a corrupt or truncated workbook",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            'head -c "$(($(wc -c < in.xlsx) / 2))" in.xlsx > truncated.xlsx',
+            "echo 'not a workbook' > text.xlsx",
+            "for name in truncated text; do xlsx-recalc $name.xlsx --json $name.json 2> $name.err; " +
+              'echo "EXIT $name $?"; echo "STDERR $name $(cat $name.err)"; test -e $name.json && echo "JSON $name"; done',
+            'echo "LEFT $(ls /tmp | grep -c "^lok-")"',
+          ].join("; "),
+        );
+        expect(labelledLines(output, "EXIT")).toEqual(["truncated 1", "text 1"]);
+        for (const line of labelledLines(output, "STDERR")) {
+          expect(line).toMatch(/^(truncated|text) xlsx-recalc: could not open /);
+        }
+        expect(labelledLines(output, "JSON")).toEqual([]);
+        expect(labelledLine(output, "LEFT")).toBe("0");
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "a timeout kills LibreOffice and leaves no process of the run uid",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run('timeout 0.05 xlsx-recalc in.xlsx > /dev/null 2>&1; echo "EXIT $?"');
+        expect(labelledLine(output, "EXIT")).toBe(String(TIMEOUT_EXIT));
+        expect(await waitForUidIdle(UID_POOL_BASE, { settleBudgetMs: UID_IDLE_SETTLE_MS })).toBe(true);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  // A FIFO blocks its first read for ever. The workbook is checked before anything reads it, so
+  // the load that would hang never starts and the caller's timeout is never needed.
+  it(
+    "a FIFO in place of a workbook is refused before any read blocks",
+    async () => {
+      await inRecalcSandbox({}, async (run) => {
+        const output = await run(
+          'mkfifo hung.xlsx; timeout 5 xlsx-recalc hung.xlsx > /dev/null 2> err; echo "EXIT $?"; echo "STDERR $(cat err)"',
+        );
+        expect(labelledLine(output, "EXIT")).toBe("1");
+        expect(labelledLine(output, "STDERR")).toBe(
+          "xlsx-recalc: could not open hung.xlsx: not a regular file",
+        );
+        expect(await waitForUidIdle(UID_POOL_BASE, { settleBudgetMs: UID_IDLE_SETTLE_MS })).toBe(true);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "recalculates within the memory and task caps a run gets",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const calls = Array.from({ length: PARALLEL_RECALCULATIONS }, (_, index) => index + 1).join(" ");
+        const output = await run(
+          `prlimit --nproc=${RUN_CHILD_TASK_LIMIT} -- sh -c 'for i in ${calls}; do ` +
+            `(xlsx-recalc in.xlsx --json r$i.json > s$i.json; echo "EXIT $?" > e$i) & done; wait' && ` +
+            `for i in ${calls}; do cat e$i; echo "SUMMARY $(cat s$i.json)"; done`,
+        );
+        expect(labelledLines(output, "EXIT")).toEqual(Array(PARALLEL_RECALCULATIONS).fill("0"));
+        const summaries = labelledLines(output, "SUMMARY").map((line) =>
+          narrowReport.asRecord(JSON.parse(line), "summary"),
+        );
+        expect(summaries).toHaveLength(PARALLEL_RECALCULATIONS);
+        for (const summary of summaries) {
+          expect(narrowReport.requireNumber(summary, "peakRssMb")).toBeLessThan(PEAK_RSS_CEILING_MB);
+          expect(summary["errorCells"]).toBe(0);
+        }
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "the same input gives byte-identical output twice",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsm edited.xlsm '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            "for i in 1 2; do xlsx-recalc edited.xlsm --baseline in.xlsm --write-back out$i.xlsm --json r$i.json > /dev/null; done",
+            'for i in 1 2; do echo "PACKAGE $(sha256sum < out$i.xlsm)"; done',
+            `for i in 1 2; do echo "REPORT $(jq -cS 'del(${UNSTABLE_REPORT_FIELDS})' r$i.json)"; done`,
+          ].join(" && "),
+        );
+        const packages = labelledLines(output, "PACKAGE");
+        const reports = labelledLines(output, "REPORT");
+        expect(packages).toHaveLength(2);
+        expect(packages[0]).toBe(packages[1]);
+        expect(reports).toHaveLength(2);
+        expect(reports[0]).toBe(reports[1]);
+        expect(JSON.parse(reports[0] ?? "{}")).toMatchObject({ changed: 6, volatileCells: 2 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "macros never run",
+    async () => {
+      await inRecalcSandbox(
+        { "macro.ods": MACRO_DOCUMENT_FIXTURE, "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE },
+        async (run) => {
+          const output = await run(
+            [
+              "soffice --headless --convert-to pdf macro.ods > /dev/null",
+              "soffice --headless --convert-to xlsx --outdir converted in.xlsm > /dev/null",
+              "xlsx-recalc in.xlsm --json r.json > /dev/null",
+              'echo "CONVERTED $(head -c 5 macro.pdf) $(test -s converted/in.xlsx && echo xlsx)"',
+              `test -e ${MACRO_MARKER_PATH} && echo "MACRO ran" || echo "MACRO never"`,
+            ].join(" && "),
+            { [SANDBOX_RUNTIME_VARIABLE]: "1" },
+          );
+          expect(labelledLine(output, "CONVERTED")).toBe(`${PDF_MAGIC} xlsx`);
+          expect(labelledLine(output, "MACRO")).toBe("never");
+        },
+      );
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "soffice routes a plain headless convert-to through LibreOfficeKit inside a run",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `python3 -c "import docx; d=docx.Document(); d.add_paragraph('${SANDBOX_CONVERT_MARKER}'); d.save('in.docx')"`,
+            'echo "CONVERT $(soffice --headless --convert-to pdf in.docx)"',
+            'echo "TEXT $(pdftotext in.pdf - | tr -d "\n")"',
+            `soffice --headless --convert-to '${CSV_WITH_FILTER_OPTIONS}' in.xlsx 2> csv.err; echo "CSV $?"`,
+            'echo "CSV_STDERR $(cat csv.err)"',
+            'soffice --calc 2> calc.err; echo "CALC $?"',
+            'echo "CALC_STDERR $(cat calc.err)"',
+            'echo "VERSION $(soffice --version)"',
+          ].join("; "),
+          { [SANDBOX_RUNTIME_VARIABLE]: "1" },
+        );
+        expect(labelledLine(output, "CONVERT")).toContain(LIBREOFFICEKIT_CONVERT_LINE);
+        expect(labelledLine(output, "TEXT")).toContain(SANDBOX_CONVERT_MARKER);
+        expect(labelledLine(output, "CSV")).not.toBe("0");
+        expect(labelledLine(output, "CSV_STDERR")).toContain(CSV_OPTIONS_REFUSAL);
+        expect(labelledLine(output, "CALC")).not.toBe("0");
+        expect(labelledLine(output, "CALC_STDERR")).toContain(PLAIN_CONVERT_ONLY_REFUSAL);
+        expect(labelledLine(output, "VERSION")).toMatch(/^LibreOffice \d+\.\d+/);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "a planted module in the working directory is not imported",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "for module in json socket zipfile; do echo \"open('$PWD/planted-$module.marker', 'w')\" > $module.py; done",
+            "xlsx-recalc in.xlsx > summary.json",
+            'echo "EXIT $?"',
+            'echo "PLANTED $(ls planted-*.marker 2>/dev/null | wc -l)"',
+          ].join("; "),
+          { PYTHONPATH: "." },
+        );
+        expect(labelledLine(output, "EXIT")).toBe("0");
+        expect(labelledLine(output, "PLANTED")).toBe("0");
+      });
     },
     SANDBOX_CAPABILITY_TIMEOUT_MS,
   );

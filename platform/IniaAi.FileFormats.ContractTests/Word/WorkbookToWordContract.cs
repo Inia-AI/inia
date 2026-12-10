@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using IniaAi.FileFormats.Word;
 using IniaAi.Testing.Ooxml;
@@ -54,6 +55,19 @@ public abstract class WorkbookToWordContract
 
         Assert.Contains("25%", text, StringComparison.Ordinal);
         Assert.Contains("2025-09-30", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ConvertToWord_OfAWorkbookEditedInPlace_ShowsTheInlineAndSharedText_TheNumber_AndTheStoredFormulaResults()
+    {
+        string text = OoxmlPackage.AllText(Converter.ConvertToWord(ContractFixture.Bytes(ContractFixture.EDITED_IN_PLACE_WORKBOOK)));
+
+        Assert.Contains(ContractFixture.EDITED_IN_PLACE_TEXT, text, StringComparison.Ordinal);
+        Assert.Contains(ContractFixture.EDITED_IN_PLACE_SHARED_TEXT, text, StringComparison.Ordinal);
+        foreach (int number in new[] { ContractFixture.EDITED_IN_PLACE_NUMBER, ContractFixture.EDITED_IN_PLACE_FORMULA_RESULT, ContractFixture.EDITED_IN_PLACE_STORED_ONLY_RESULT })
+        {
+            Assert.Contains(number.ToString(CultureInfo.InvariantCulture), text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

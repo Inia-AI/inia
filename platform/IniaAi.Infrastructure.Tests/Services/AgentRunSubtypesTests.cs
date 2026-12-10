@@ -20,6 +20,7 @@ public class AgentRunSubtypesTests
         Assert.Equal("malformed_result", AgentRunSubtypes.MALFORMED_RESULT);
         Assert.Equal("mcp_connect_failed", AgentRunSubtypes.MCP_CONNECT_FAILED);
         Assert.Equal("missing_result", AgentRunSubtypes.MISSING_RESULT);
+        Assert.Equal("model_refusal", AgentRunSubtypes.MODEL_REFUSAL);
         Assert.Equal("pause_rejected", AgentRunSubtypes.PAUSE_REJECTED);
         Assert.Equal("pause_unsupported", AgentRunSubtypes.PAUSE_UNSUPPORTED);
         Assert.Equal("run_child_error", AgentRunSubtypes.RUN_CHILD_ERROR);
@@ -69,6 +70,7 @@ public class AgentRunSubtypesTests
     [InlineData("pause_unsupported")]
     [InlineData("errored_result")]
     [InlineData("mcp_connect_failed")]
+    [InlineData("model_refusal")]
     public void IsRetryable_FalseForDeterministicOrDeliberateOutcomes(string subtype)
     {
         Assert.False(AgentRunSubtypes.IsRetryable(subtype));

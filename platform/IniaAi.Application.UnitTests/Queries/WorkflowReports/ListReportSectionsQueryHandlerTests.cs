@@ -100,7 +100,11 @@ public class ListReportSectionsQueryHandlerTests : IDisposable
         Assert.Equal("block-synthesis", list.BlockId);
         Assert.Collection(
             list.Sources,
-            source => Assert.Equal(12, Assert.IsType<DocumentCitationSourceDto>(source).PageNumber),
+            source =>
+            {
+                DocumentCitationSourceDto page = Assert.IsType<DocumentCitationSourceDto>(source);
+                Assert.Equal(("doc-1", 12), (page.DocumentId, page.PageNumber));
+            },
             source => Assert.Equal("https://example.org/people/alex-rivera", Assert.IsType<UrlCitationSourceDto>(source).Url));
     }
 

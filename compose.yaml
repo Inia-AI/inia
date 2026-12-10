@@ -119,6 +119,11 @@ services:
       target: webapp
     ports:
       - "${INIA_BIND_ADDRESS:-127.0.0.1}:${INIA_ADMIN_PORT:-8081}:80"
+    environment:
+      <<: *platform-environment
+      # A fixed name per container, so a recreated one recovers the agent turns its previous one left
+      # running. The machine name, the default, changes each time compose recreates the container.
+      PlatformSettings__AgentConversations__HostInstanceId: admin
 
   api:
     <<: *platform
@@ -127,6 +132,7 @@ services:
       target: api
     environment:
       <<: *platform-environment
+      PlatformSettings__AgentConversations__HostInstanceId: api
       # Requests reach the API through the web server's proxy on the compose network.
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       ForwardedHeaders__KnownNetworks__0: 172.16.0.0/12

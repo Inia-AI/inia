@@ -9,6 +9,7 @@ using IniaAi.Testing.DependencyInjection;
 using IniaAi.WebApi.Attributes;
 using IniaAi.WebApi.Filters;
 using IniaAi.WebApi.Services;
+using IniaAi.WebApi.UnitTests.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Abstractions;
@@ -54,7 +55,7 @@ public class CapabilityGateFilterTests
     [Fact]
     public async Task AnEndpointBehindACapability_IsRefused_WhenTheRequestNamesNoOrganization()
     {
-        IActionResult? result = await GateAsync(new EveryCapability(), organizationId: null, OrganizationCapabilities.RUN);
+        IActionResult? result = await GateAsync(new EveryCapability(IniaCapability.Off), organizationId: null, OrganizationCapabilities.RUN);
 
         Assert.Equal(StatusCodes.Status403Forbidden, Assert.IsType<ObjectResult>(result).StatusCode);
     }
@@ -64,14 +65,14 @@ public class CapabilityGateFilterTests
     {
         foreach (string capability in OrganizationCapabilities.All)
         {
-            Assert.Null(await GateAsync(new EveryCapability(), ORGANIZATION_ID, capability));
+            Assert.Null(await GateAsync(new EveryCapability(IniaCapability.Off), ORGANIZATION_ID, capability));
         }
     }
 
     [Fact]
     public async Task AStaffOrCapabilityEndpoint_LetsStaffThrough_WithoutTheCapability()
     {
-        IActionResult? result = await StaffOrCapabilityAsync(new EveryCapability(), Roles.ADMIN);
+        IActionResult? result = await StaffOrCapabilityAsync(new EveryCapability(IniaCapability.Off), Roles.ADMIN);
 
         Assert.Null(result);
     }
@@ -79,7 +80,7 @@ public class CapabilityGateFilterTests
     [Fact]
     public async Task AStaffOrCapabilityEndpoint_RefusesAPlainUser_WhoseOrganizationLacksTheCapability()
     {
-        IActionResult? result = await StaffOrCapabilityAsync(new EveryCapability(), Roles.USER);
+        IActionResult? result = await StaffOrCapabilityAsync(new EveryCapability(IniaCapability.Off), Roles.USER);
 
         ObjectResult refused = Assert.IsType<ObjectResult>(result);
         Assert.Equal(StatusCodes.Status403Forbidden, refused.StatusCode);
@@ -219,17 +220,8 @@ public class CapabilityGateFilterTests
         return context.Result;
     }
 
-    private static async Task<IActionResult?> GateAsync(IOrganizationCapabilities capabilities, string? organizationId, string capability)
+    private static Task<IActionResult?> GateAsync(IOrganizationCapabilities capabilities, string? organizationId, string capability)
     {
-        var services = new ServiceCollection().AddSingleton(capabilities).AddSingleton<IRequestContext>(new RequestContext { OrganizationId = organizationId });
-        _ = services.AddLogging().AddControllers();
-        await using Microsoft.Extensions.DependencyInjection.ServiceProvider provider = services.BuildServiceProvider();
-        var http = new DefaultHttpContext { RequestServices = provider };
-        var context = new AuthorizationFilterContext(new ActionContext(http, new RouteData(), new ActionDescriptor()), []);
-        var gate = (IAsyncAuthorizationFilter)new RequiresCapabilityAttribute(capability).CreateInstance(provider);
-
-        await gate.OnAuthorizationAsync(context);
-
-        return context.Result;
+        return CapabilityGates.RunAsync(capabilities, organizationId, capability);
     }
 }

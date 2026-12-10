@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using IniaAi.Application.Common.Interfaces.Services;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Common.Interfaces.Persistence;
+using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Configuration.Storage;
 using IniaAi.Domain.Entities.Documents;
 using IniaAi.Domain.Entities.ReportFeedback;
@@ -31,6 +33,7 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
     private readonly IFileStorageManager _fileStorageManager;
     private readonly IReadOnlyList<IDocumentPurgeStep> _documentPurgeSteps;
     private readonly ILogger<SoftDeleteCleanupService> _logger;
+    private readonly IAgentConversationEvents? _conversationEvents;
 
     /// <summary>
     /// All FK relationships handled by this cleanup service.
@@ -63,6 +66,7 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
         "WorkflowReport.CounterpartyId -> Counterparty",
         "ReportParagraph.BlockId -> Block",
         "ReportDataOutput.BlockId -> Block",
+        "AgentConversation.SubjectId -> WorkflowExecution (report conversation ended, its waiting turns cancelled; retention deletes it whole)",
 
         // Layer 3: Children of deleted Counterparties
         "CounterpartyCounterpartyType.CounterpartiesId -> Counterparty (raw SQL)",
@@ -111,6 +115,11 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
         new(typeof(GraphEdge), [nameof(GraphEdge.RunId)], [], RowDeleted: true),
         new(typeof(HelpRequest), [nameof(HelpRequest.WorkflowExecutionId)], []),
         new(typeof(ReportFeedbackItem), [nameof(ReportFeedbackItem.WorkflowExecutionId)], [], RowDeleted: true),
+        new(
+            typeof(ReportParagraphRevision),
+            [nameof(ReportParagraphRevision.WorkflowExecutionId), nameof(ReportParagraphRevision.ReportParagraphId)],
+            [],
+            RowDeleted: true),
         new(typeof(SupportGrant), [nameof(SupportGrant.WorkflowExecutionId)], []),
         new(typeof(TokenUsageExecutionTotal), [nameof(TokenUsageExecutionTotal.WorkflowExecutionId)], []),
         new(
@@ -139,8 +148,10 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
         UserDataDbContext db,
         IFileStorageManager fileStorageManager,
         IEnumerable<IDocumentPurgeStep> documentPurgeSteps,
-        ILogger<SoftDeleteCleanupService> logger)
+        ILogger<SoftDeleteCleanupService> logger,
+        IAgentConversationEvents? conversationEvents = null)
     {
+        _conversationEvents = conversationEvents;
         _db = db;
         _fileStorageManager = fileStorageManager;
         _documentPurgeSteps = [.. documentPurgeSteps];
@@ -283,8 +294,13 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
                 row.OrganizationId, row.RunExecutionId, row.StorageProvider, row.StorageKey))
             .ToListAsync(ct);
 
+        List<AgentConversationTurnChanged> cancelledTurns = [];
         IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
         await strategy.ExecuteAsync(_ => RunPurgeTransactionAsync(), ct);
+        foreach (AgentConversationTurnChanged change in cancelledTurns)
+        {
+            _conversationEvents?.Publish(change);
+        }
 
         // ═══════════════════════════════════════════════════════════════
         // PHASE 2: File storage cleanup (AFTER transaction commit)
@@ -490,6 +506,23 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
                     log => EF.Property<string?>(log, "ReportParagraphId"), (string?)null), ct);
             LogStep(deletedPerTable, "WorkflowExecutionLog.ReportParagraphId (nullified)", count, organizationId);
 
+            // Revisions outlive a paragraph removed on its own and go only with their report: with the
+            // run, with a report or a section purged, always within this organization.
+            IQueryable<string> purgedReportRunIds = selection.Reports
+                .Where(report => report.WorkflowExecutionId != null)
+                .Select(report => report.WorkflowExecutionId!);
+            IQueryable<string> purgedSectionIds = selection.ReportSections.Select(section => section.Id);
+            IQueryable<string> purgedSectionParagraphIds = _db.ReportParagraphs
+                .IgnoreQueryFilters()
+                .Where(paragraph => purgedSectionIds.Contains(paragraph.SectionId))
+                .Select(paragraph => paragraph.Id);
+            count = await _db.ReportParagraphRevisions
+                .Where(revision => revision.OrganizationId == organizationId
+                    && (purgedReportRunIds.Contains(revision.WorkflowExecutionId)
+                        || purgedSectionParagraphIds.Contains(revision.ReportParagraphId)))
+                .ExecuteDeleteAsync(ct);
+            LogStep(deletedPerTable, "ReportParagraphRevisions", count, organizationId);
+
             // ReportParagraphs (leaves)
             count = await selection.ReportParagraphs.ExecuteDeleteAsync(ct);
             LogStep(deletedPerTable, "ReportParagraphs", count, organizationId);
@@ -504,6 +537,13 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
             // WorkflowReports (roots)
             count = await selection.Reports.ExecuteDeleteAsync(ct);
             LogStep(deletedPerTable, "WorkflowReports", count, organizationId);
+
+            // Inia's conversation about a run goes with the run. Ended here, so it takes no more
+            // messages; the next retention sweep deletes it with its turns, session bundle bytes and
+            // run evidence, which this transaction cannot release.
+            (count, cancelledTurns) = await AgentConversationEnding.EndForSubjectsAsync(
+                _db, organizationId, ReportAgentConversation.PURPOSE, deletedExecutionIds, ct);
+            LogStep(deletedPerTable, "AgentConversations of reports (ended)", count, organizationId);
 
             // --- LAYER 3: Children of deleted Counterparties ---
 

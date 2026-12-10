@@ -86,10 +86,11 @@ export default class Service extends BaseService {
     return data
   }
 
-  async deleteReportParagraph(id: string, paragraphId: string) {
+  async deleteReportParagraph(id: string, paragraphId: string, baseSha256?: string) {
     const { data } =
       (await this.instance.delete(
         this.getApiPath(`workflow-reports/${id}/paragraphs/${paragraphId}`),
+        { params: { baseSha256 } },
       )) || {}
     return data
   }

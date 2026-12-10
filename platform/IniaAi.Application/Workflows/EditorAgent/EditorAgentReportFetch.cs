@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.Workflows;
@@ -36,7 +37,7 @@ public sealed class EditorAgentReportFetch
 
     private readonly EditorAgentReports _reports;
     private readonly EditorAgentReportDocuments _documents;
-    private readonly EditorAgentReportBudget _budget;
+    private readonly RunDocumentBudget _budget;
     private readonly IUserDataUnitOfWork _userData;
     private readonly AgentConversationTurn _turn;
     private readonly string _organizationId;
@@ -57,7 +58,7 @@ public sealed class EditorAgentReportFetch
     public EditorAgentReportFetch(
         EditorAgentReports reports,
         EditorAgentReportDocuments documents,
-        EditorAgentReportBudget budget,
+        RunDocumentBudget budget,
         IUserDataUnitOfWork userData,
         AgentConversationTurn turn,
         string organizationId,

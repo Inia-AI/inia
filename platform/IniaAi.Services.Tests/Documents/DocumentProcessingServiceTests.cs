@@ -1296,20 +1296,7 @@ public class DocumentProcessingServiceTests : IClassFixture<DocumentsFixture>
         IPdfFormat pdfFormat,
         ITokenUsageService? tokenUsageService = null)
     {
-        return new DocumentProcessingService(
-            _fixture.PlatformSettings,
-            logger,
-            new(TestsLogger.CreateLogger<PdfExtractor>(_testOutputHelper)),
-            pdfFormat,
-            FileFormatsUnderTest.Workbooks,
-            FileFormatsUnderTest.WordPages,
-            embeddingsConnector,
-            _fixture.GetDocumentAnalysisService(_testOutputHelper, chatConnector),
-            _fixture.GetExcelSheetAnalysisService(_testOutputHelper, _serviceScopeFactory, chatConnector),
-            _fixture.GetOcrTranscriptionService(_testOutputHelper, _serviceScopeFactory, chatConnector, pdfFormat),
-            DocumentsFixture.GetFileStorageManager(),
-            _fixture.GetTenantModelFamilyResolver(_testOutputHelper),
-            tokenUsageService ?? Substitute.For<ITokenUsageService>());
+        return _fixture.CreateDocumentProcessing(_testOutputHelper, _serviceScopeFactory, chatConnector, embeddingsConnector, logger, pdfFormat, tokenUsageService);
     }
 
     private static Workflow WithDefault(Workflow workflow, PageOverviewPrompts prompts)

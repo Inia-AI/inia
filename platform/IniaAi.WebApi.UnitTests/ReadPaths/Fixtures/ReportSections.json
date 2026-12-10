@@ -35,6 +35,7 @@
         "subtitle": null,
         "confidence": 0.82,
         "content": "Revenue rose 12 percent.",
+        "baseSha256": "132b5523b4c5dde8dbee49cb8f73cc047024641df68b06ba6da088bfdb900d66",
         "replacementTag": "overview",
         "chartPayload": null,
         "tablePayload": null,
@@ -49,6 +50,7 @@
               {
                 "$type": "Document",
                 "type": "Document",
+                "documentId": "document-1",
                 "pageId": "page-4",
                 "pageNumber": 4,
                 "documentName": "Annual report",
@@ -71,6 +73,7 @@
                   {
                     "$type": "Document",
                     "type": "Document",
+                    "documentId": "document-2",
                     "pageId": "page-1",
                     "pageNumber": 1,
                     "documentName": null,
@@ -115,6 +118,7 @@
         "subtitle": "In millions",
         "confidence": null,
         "content": null,
+        "baseSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "replacementTag": "key_figures",
         "chartPayload": null,
         "tablePayload": {
@@ -160,6 +164,7 @@
         "subtitle": null,
         "confidence": null,
         "content": null,
+        "baseSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "replacementTag": null,
         "chartPayload": null,
         "tablePayload": null,
@@ -175,6 +180,7 @@
         "subtitle": null,
         "confidence": null,
         "content": null,
+        "baseSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "replacementTag": null,
         "chartPayload": {
           "outputType": "Chart",

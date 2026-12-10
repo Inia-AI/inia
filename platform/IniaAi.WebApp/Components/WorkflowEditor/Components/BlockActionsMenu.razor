@@ -260,7 +260,7 @@
 
     private string NameFor(string action)
     {
-        return ActionName.For(action, string.IsNullOrWhiteSpace(Block.Name) ? $"block {Block.Order}" : Block.Name);
+        return ActionName.For(action, ActionName.SubjectOf(Block));
     }
 
     private EditorSurfaceCapabilities Capabilities =>

@@ -4,7 +4,9 @@ import { fullFileName } from '@/lib/fileName'
 import { WorkflowElement } from '@/components/organisms'
 import { WorkflowCredits, FilePreviewDialog } from '@/components/molecules'
 import API from '@/api'
-import { refusalDetail } from '@/api/base/errors'
+import { extractApiErrorMessage, refusalDetail } from '@/api/base/errors'
+import { changedParagraphBase } from '@/api/workflowReports/errors'
+import { withOwnOriginAddressesRelative } from '@/lib/renderContent'
 import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import IniaIcon from '@/components/atoms/IniaIcon/IniaIcon.vue'
@@ -30,7 +32,11 @@ import {
   ModelRefusalNotice,
   WorkflowActivityLine,
   WorkflowStatusPill,
+  IniaButton,
+  IniaWorkspaceBar,
 } from '@/components/molecules'
+import IniaPanel from '@/components/organisms/IniaPanel/IniaPanel.vue'
+import { INIA_PANEL_HANDLE_WIDTH, INIA_PANEL_MIN_WIDTH, INIA_REPORT_MIN_WIDTH, useIniaPanelWidth } from '@/composables/useIniaPanelWidth'
 import { useCancelExecution, isCancellableState } from '@/composables/useCancelExecution'
 import { useDeleteReport } from '@/composables/useDeleteReport'
 import { useBundleDownload } from '@/composables/useBundleDownload'
@@ -52,12 +58,21 @@ import { inFlightRefetchInterval } from '@/lib/workflowRefetch'
 import { activityViewOf } from '@/lib/workflowActivity'
 import { gridContainerClass, gridItemClass } from '@/lib/reportLayout'
 import { reportTitle } from '@/lib/reportTitle'
-import type { ReportExportFormat, ReportSection, WorkflowExecutionDocument } from '@/api/workflowReports/schema'
+import type {
+  ReportExportFormat,
+  ReportParagraph,
+  ReportParagraphSave,
+  ReportSection,
+  WorkflowExecutionDocument,
+} from '@/api/workflowReports/schema'
 import ReportFeedbackPanel from '@/components/organisms/ReportFeedback/ReportFeedbackPanel.vue'
 import ReportDataOutput from '@/components/organisms/ReportDataOutput/ReportDataOutput.vue'
 import { focusFirstConnected } from '@/utils/focus'
 import { OPEN_REPORT_FEEDBACK_KEY } from '@/components/organisms/ReportFeedback/injectionKeys'
-import { useCanReviewSignatures, useCapabilities } from '@/composables/useCapabilities'
+import { useCanReviewSignatures, useCapabilities, useHasInia } from '@/composables/useCapabilities'
+import { useIniaWorkspace } from '@/composables/useIniaWorkspace'
+import { useElementSize, useMediaQuery } from '@vueuse/core'
+import { describePlace, INIA_READY_ATTRIBUTE, OPEN_INIA_KEY, paragraphElementId, placeWhere } from '@/lib/iniaWorkspace'
 import { CAPABILITIES } from '@/constants/capabilities'
 import { useItemTitle } from '@/composables/useDocumentTitle'
 
@@ -201,6 +216,9 @@ watch(isFeedbackOpen, async open => {
 // The highlight popup in the report body opens the same panel with the highlighted text.
 const feedbackPanelAnchor = ref<HTMLElement | null>(null)
 provide(OPEN_REPORT_FEEDBACK_KEY, async (quotedText: string) => {
+  if (isIniaOpen.value) {
+    await closeInia({ returnFocus: false })
+  }
   feedbackQuotedText.value = quotedText
   isFeedbackOpen.value = true
   await nextTick()
@@ -347,24 +365,53 @@ const onFileDownload = async (doc: WorkflowExecutionDocument) => {
   }
 }
 
-const onSaveParagraph = (elData: { id: string; [key: string]: unknown }) => {
-  const { id: paragraphId, ...params } = elData
-
-  updateReportParagraph({
-    id,
-    paragraphId,
-    params,
-  })
+const onSaveParagraph = async ({ id: paragraphId, ...params }: ReportParagraphSave) => {
+  const content = params.content ? withOwnOriginAddressesRelative(params.content) : params.content
+  try {
+    await updateReportParagraph({ id, paragraphId, params: { ...params, content } })
+    return undefined
+  } catch (error) {
+    return {
+      message: extractApiErrorMessage(error, $t('shared.components.workflowElement.saveFailed')),
+      currentBase: changedParagraphBase(error),
+    }
+  }
 }
 
-const onRemoveParagraph = (paragraphId: string) => {
-  deleteReportParagraph({ id, paragraphId })
+const onRemoveParagraph = async (paragraph: ReportParagraph) => {
+  try {
+    await deleteReportParagraph({ id, paragraphId: paragraph.id, baseSha256: paragraph.baseSha256 })
+  } catch (error) {
+    toast({
+      class: 'text-sm',
+      description: extractApiErrorMessage(error, $t('shared.components.workflowElement.removeFailed')),
+      variant: 'destructive',
+    })
+  }
+}
+
+const openEditors = ref(new Map<string, { sectionId: string; paragraph: ReportParagraph; open: number }>())
+
+const onEditing = (sectionId: string, paragraph: ReportParagraph, editing: boolean) => {
+  const held = openEditors.value.get(paragraph.id) ?? { sectionId, paragraph, open: 0 }
+  held.open += editing ? 1 : -1
+  if (held.open > 0) openEditors.value.set(paragraph.id, held)
+  else openEditors.value.delete(paragraph.id)
+}
+
+const withOpenEditors = (section: ReportSection): ReportSection => {
+  const shown = section.paragraphs ?? []
+  const held = [...openEditors.value.values()]
+    .filter(editor => editor.sectionId === section.id && !shown.some(paragraph => paragraph.id === editor.paragraph.id))
+    .map(editor => editor.paragraph)
+  if (held.length === 0) return section
+  return { ...section, paragraphs: [...shown, ...held].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) }
 }
 
 const selectedSectionId = ref<string | null>(null)
 
-const sections = computed<ReportSection[]>(
-  () => (outputData.value ?? []).filter(s => (s.paragraphs?.length ?? 0) > 0),
+const sections = computed<ReportSection[]>(() =>
+  (outputData.value ?? []).map(withOpenEditors).filter(s => (s.paragraphs?.length ?? 0) > 0),
 )
 
 const detailsActivity = computed(() =>
@@ -398,6 +445,17 @@ const workflowOutput = computed(() => {
 })
 
 useItemTitle(() => workflowOutput.value?.title)
+
+const sectionNavRef = ref<HTMLElement | null>(null)
+const { width: contentWidth } = useElementSize(reportBodyRef)
+const { width: sectionNavWidth } = useElementSize(sectionNavRef, undefined, { box: 'border-box' })
+const {
+  width: iniaPanelWidth,
+  maxWidth: iniaPanelMaxWidth,
+  slotStyle: iniaSlotStyle,
+  onKeydown: onIniaHandleKeydown,
+  onPointerdown: onIniaHandlePointerdown,
+} = useIniaPanelWidth(() => contentWidth.value - sectionNavWidth.value - INIA_REPORT_MIN_WIDTH - INIA_PANEL_HANDLE_WIDTH)
 
 const dataOutputs = computed(() => dataOutputData.value ?? [])
 
@@ -443,9 +501,45 @@ const onSubsectionClick = async (sectionId: string, paragraphId: string) => {
   }
   activeParagraphId.value = paragraphId
   document
-    .getElementById(`subsection-${paragraphId}`)
+    .getElementById(paragraphElementId(paragraphId))
     ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+
+const hasInia = useHasInia()
+const canOpenInia = computed(() => {
+  const state = executionData.value?.workflowState
+  return hasInia.value && (state === WorkflowState.Draft || state === WorkflowState.Confirmed)
+})
+const {
+  isOpen: isIniaOpen,
+  place: iniaPlace,
+  draft: iniaDraft,
+  panel: iniaPanel,
+  button: iniaButton,
+  open: openInia,
+  close: closeInia,
+} = useIniaWorkspace(canOpenInia, reportBodyRef)
+const isPanelOverReport = useMediaQuery('(max-width: 767px)')
+provide(OPEN_INIA_KEY, { canOpen: canOpenInia, isOpen: isIniaOpen, open: place => void openInia(place) })
+
+const goToIniaPlace = async (paragraphId: string) => {
+  const section = sections.value.find(candidate => candidate.paragraphs?.some(paragraph => paragraph.id === paragraphId))
+  if (!section) {
+    return
+  }
+  if (isPanelOverReport.value) {
+    await closeInia({ returnFocus: false })
+  }
+  await onSubsectionClick(section.id, paragraphId)
+}
+
+const iniaPlaceLabel = computed(() => {
+  const place = iniaPlace.value
+  if (!place) {
+    return null
+  }
+  return describePlace($t, place, placeWhere(sections.value, place.paragraphId))
+})
 
 const isLoading = computed(
   () => isLoadingOutput.value || isLoadingExecution.value,
@@ -598,7 +692,7 @@ const onReRun = async () => {
 </script>
 
 <template>
-  <div class="page-view">
+  <div class="page-view" :class="{ 'inia-workspace': isIniaOpen }">
     <div v-if="isLoading" class="loading-container">
       <h1 class="sr-only">{{ $t('page.workflowDetails.title') }}</h1>
       <IniaLoader class="w-8" />
@@ -633,7 +727,13 @@ const onReRun = async () => {
     </div>
 
     <div v-else class="workflow-details-container">
-      <div class="workflow-header-section">
+      <IniaWorkspaceBar
+        v-if="isIniaOpen"
+        :title="workflowOutput?.title ?? ''"
+        :type-name="executionData?.title ? workflowOutput?.workflowTypeName : null"
+        @close="closeInia()"
+      />
+      <div v-else class="workflow-header-section">
         <div class="workflow-info">
           <div class="title-row">
             <div class="title-actions">
@@ -825,8 +925,13 @@ const onReRun = async () => {
         :quoted-text="feedbackQuotedText"
       />
 
-      <div ref="reportBodyRef" class="content-layout" v-if="activeSection || activeDataOutput">
-        <nav class="sidebar-nav" data-report-part="sections" :aria-label="$t('page.workflowDetails.sectionNav.label')">
+      <div
+        v-if="activeSection || activeDataOutput"
+        ref="reportBodyRef"
+        class="content-layout"
+        v-bind="{ [INIA_READY_ATTRIBUTE]: canOpenInia || undefined }"
+      >
+        <nav ref="sectionNavRef" class="sidebar-nav" data-report-part="sections" :aria-label="$t('page.workflowDetails.sectionNav.label')">
           <div
             class="nav-menu"
             :class="!sideMenuExpanded && collapseNeeded && 'collapsed-menu'"
@@ -915,12 +1020,12 @@ const onReRun = async () => {
         </nav>
 
         <div
-          class="w-full h-[80px] md:h-auto md:w-[80px] flex items-center justify-center"
+          class="report-divider w-full h-[80px] md:h-auto md:w-[80px] flex items-center justify-center"
         >
           <div class="w-full h-[2px] md:w-[2px] md:h-full bg-white" />
         </div>
 
-        <div class="w-full md:w-[calc(100%-336px)] pb-20">
+        <div class="report-column w-full md:w-[calc(100%-336px)] pb-20" :inert="isIniaOpen && isPanelOverReport">
           <div class="card-panel" data-report-part="body">
           <div v-if="activeDataOutput" class="data-output-panel">
             <div class="section-heading-row">
@@ -965,14 +1070,15 @@ const onReRun = async () => {
               <WorkflowElement
                 v-for="element in activeSection.paragraphs"
                 :key="activeSection.id + element?.id"
-                :id="`subsection-${element?.id}`"
+                :id="paragraphElementId(element?.id)"
                 :element="element"
                 :execution-id="id"
                 :section-id="activeSection.id"
-                :class="getElementGridStyles(element)"
+                :class="[getElementGridStyles(element), { 'inia-place': iniaPlace?.paragraphId === element?.id }]"
                 class="grid-item scroll-mt-8"
-                @save="onSaveParagraph"
-                @remove="onRemoveParagraph"
+                :on-save="onSaveParagraph"
+                @remove="onRemoveParagraph(element)"
+                @editing="(editing: boolean) => onEditing(activeSection!.id, element, editing)"
               />
             </div>
 
@@ -981,19 +1087,53 @@ const onReRun = async () => {
               <WorkflowElement
                 v-for="element in activeSection.paragraphs"
                 :key="activeSection.id + element?.id"
-                :id="`subsection-${element?.id}`"
+                :id="paragraphElementId(element?.id)"
                 :element="element"
                 :execution-id="id"
                 :section-id="activeSection.id"
+                :class="{ 'inia-place': iniaPlace?.paragraphId === element?.id }"
                 class="workflow-element-spacing scroll-mt-8"
-                @save="onSaveParagraph"
-                @remove="onRemoveParagraph"
+                :on-save="onSaveParagraph"
+                @remove="onRemoveParagraph(element)"
+                @editing="(editing: boolean) => onEditing(activeSection!.id, element, editing)"
               />
             </div>
           </div>
           </div>
         </div>
+        <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -- a focusable separator is the window splitter pattern, and the arrow keys, Home and End resize the panel -->
+        <div
+          v-if="isIniaOpen"
+          class="inia-panel-handle"
+          role="separator"
+          aria-orientation="vertical"
+          tabindex="0"
+          :aria-label="$t('shared.inia.panel.resize')"
+          :aria-valuenow="iniaPanelWidth"
+          :aria-valuemin="INIA_PANEL_MIN_WIDTH"
+          :aria-valuemax="iniaPanelMaxWidth"
+          data-testid="inia-panel-handle"
+          @keydown="onIniaHandleKeydown"
+          @pointerdown="onIniaHandlePointerdown"
+        />
+        <div v-if="isIniaOpen" class="inia-panel-slot" :style="iniaSlotStyle">
+          <IniaPanel
+            ref="iniaPanel"
+            :draft="iniaDraft"
+            :execution-id="id ?? ''"
+            :place-label="iniaPlaceLabel"
+            :report-title="workflowOutput?.title ?? null"
+            @close="closeInia()"
+            @go-to-paragraph="goToIniaPlace"
+          />
+        </div>
       </div>
+
+      <IniaButton
+        v-if="canOpenInia && !isIniaOpen"
+        ref="iniaButton"
+        @open="openInia()"
+      />
     </div>
 
     <FilePreviewDialog
@@ -1355,6 +1495,152 @@ const onReRun = async () => {
   margin-bottom: 0;
 }
 
+.inia-workspace {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 16px calc(16px + var(--corner-overlay-height, 0px));
+}
+
+.inia-workspace .workflow-details-container {
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+
+.inia-workspace .content-layout {
+  position: relative;
+  flex: 1;
+  flex-direction: row;
+  min-height: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--bg-1);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+}
+
+.inia-workspace .sidebar-nav {
+  flex: none;
+  width: 216px;
+  overflow-y: auto;
+  padding: 18px 10px;
+  border-right: 1px solid var(--stroke);
+  background: var(--bg-0);
+}
+
+.inia-workspace .collapsed-menu {
+  max-height: none;
+  overflow: visible;
+}
+
+.inia-workspace .collapsed-menu::after,
+.inia-workspace .nav-expand-toggle,
+.inia-workspace .report-divider {
+  display: none;
+}
+
+.inia-workspace .report-column {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding-bottom: 0;
+}
+
+.inia-workspace .card-panel {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 36px 44px 96px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.inia-panel-slot {
+  flex: none;
+  width: var(--inia-panel-width);
+}
+
+.inia-panel-handle {
+  position: relative;
+  flex: none;
+  width: 1px;
+  background: var(--stroke);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.inia-panel-handle::before {
+  content: '';
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.inia-panel-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -2px;
+  width: 5px;
+  height: 36px;
+  border-radius: 9999px;
+  background: var(--stroke);
+  transform: translateY(-50%);
+  transition: background-color 0.15s ease;
+}
+
+.inia-panel-handle:hover::after,
+.inia-panel-handle:active::after {
+  background: var(--presence);
+}
+
+.inia-panel-handle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.inia-panel-handle:focus-visible::after {
+  background: var(--presence);
+}
+
+.inia-place {
+  outline: 2px solid var(--presence);
+  outline-offset: 6px;
+  border-radius: var(--radius-small);
+}
+
+@media (max-width: 1099px) {
+  .inia-workspace .sidebar-nav {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .inia-workspace {
+    padding: 8px 8px calc(8px + var(--corner-overlay-height, 0px));
+  }
+
+  .inia-panel-slot {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    max-width: none;
+  }
+
+  .inia-panel-handle {
+    display: none;
+  }
+
+  .inia-workspace .card-panel {
+    padding: 20px 16px 64px;
+  }
+}
+
 /* Deep overrides for child components - exclude buttons */
 :deep(.text-white):not(button):not(button *) {
   color: var(--text-primary) !important;
@@ -1377,6 +1663,10 @@ const onReRun = async () => {
      scoped-style tree by reka-ui, so the trademark styling for the
      Signatures menu item has to live in a global block. -->
 <style>
+.main-content:has(.inia-workspace) {
+  overflow: hidden;
+}
+
 .signatures-item .signatures-item__label {
   font-family: 'Georgia', 'Times New Roman', serif;
   font-style: italic;

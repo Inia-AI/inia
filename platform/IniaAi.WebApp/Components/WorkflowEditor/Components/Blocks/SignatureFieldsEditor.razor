@@ -22,10 +22,8 @@
         <MudExpansionPanels Elevation="0" Class="mt-4">
             <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
                 <TitleContent>
-                    <MudStack Row="true"
-                              AlignItems="AlignItems.Center"
-                              Spacing="2"
-                              Class="signature-fields-header">
+                    @* A plain row: MudStack renders role="group", which hides the title from the header's accessible name. *@
+                    <div class="d-flex align-center gap-2 signature-fields-header">
                         <span class="editor-card-title">Signature fields</span>
 
                         @if (referencedNames.Count > 0)
@@ -34,7 +32,7 @@
                                 @referencedNames.Count
                             </MudChip>
                         }
-                    </MudStack>
+                    </div>
                 </TitleContent>
                 <ChildContent>
                     <MudText Typo="Typo.body2" Class="mb-2 mt-2" Style="opacity: 0.75;">

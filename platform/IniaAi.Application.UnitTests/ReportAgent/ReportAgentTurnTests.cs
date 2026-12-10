@@ -1,0 +1,909 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using ErrorOr;
+using IniaAi.Application.Common.Capabilities;
+using IniaAi.Application.Common.Dispatching;
+using IniaAi.Application.Common.Interfaces.Persistence;
+using IniaAi.Application.Common.Interfaces.Services;
+using IniaAi.Application.Common.Services;
+using IniaAi.Application.Queries.TokenUsage;
+using IniaAi.Application.Queries.TokenUsage.GetExecutionCost;
+using IniaAi.Application.ReportAgent;
+using IniaAi.Common.Enums;
+using IniaAi.Common.Interfaces.Persistence;
+using IniaAi.Common.Interfaces.Services;
+using IniaAi.Common.Interfaces.Services.AgentRuntime;
+using IniaAi.Common.Interfaces.Services.AgentRuntime.Activity;
+using IniaAi.Configuration;
+using IniaAi.Configuration.Platform;
+using IniaAi.Configuration.Storage;
+using IniaAi.Core.Documents;
+using IniaAi.Domain.Entities.AgentRuntime;
+using IniaAi.Domain.Entities.Documents;
+using IniaAi.Domain.Entities.Documents.Enums;
+using IniaAi.Domain.Entities.TokenUsage;
+using IniaAi.Domain.Entities.TokenUsage.Enums;
+using IniaAi.Domain.Entities.UserManagement;
+using IniaAi.Domain.Entities.WorkflowExecutions;
+using IniaAi.Domain.Entities.Workflows;
+using IniaAi.Domain.Enums;
+using IniaAi.Infrastructure;
+using IniaAi.Infrastructure.Persistence.Core.Contexts;
+using IniaAi.Infrastructure.Persistence.Services;
+using IniaAi.Infrastructure.Persistence.UserData.Contexts;
+using IniaAi.Infrastructure.Services;
+using IniaAi.Services.Jobs;
+using IniaAi.Testing;
+using IniaAi.Testing.DependencyInjection;
+using IniaAi.Testing.DependencyInjection.Mocks;
+using IniaAi.WebApi.Contracts.Requests.WorkflowReports;
+using IniaAi.WebApi.Contracts.Responses.TokenUsage;
+using IniaAi.WebApi.Contracts.Responses.WorkflowReports;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using TokenExecutionContext = IniaAi.Domain.Entities.TokenUsage.Enums.ExecutionContext;
+
+namespace IniaAi.Application.UnitTests.ReportAgent;
+
+/// <summary>
+/// A message to Inia through the real handlers, conversation layer, runner and consumer, against
+/// a SQLite database and a scripted runtime: what the run starts with, the answer it keeps, the
+/// spend it records, the refusals and what the logs hold.
+/// </summary>
+public sealed class ReportAgentTurnTests : IAsyncDisposable
+{
+    private const string ORG_ID = "org-inia";
+    private const string OTHER_ORG_ID = "org-other";
+    private const string USER_ID = "user-analyst";
+    private const string COLLEAGUE_ID = "user-colleague";
+    private const string OPERATOR_ID = "user-operator";
+    private const string MODEL = "us.anthropic.claude-sonnet-5-5";
+    private const decimal COST_PER_RUN = 0.04m;
+    private const string FAILED_SUBTYPE = "error_during_execution";
+    private const string INPUT_NAME = "FOCUS Part II.pdf";
+    private const string INPUT_CLASS = "Focus";
+    private const string OUTPUT_CLASS = "Spread";
+    private const string SECTION_TITLE = "Capital adequacy";
+    private const string SUBHEADING = "Net capital";
+    private const string PAGE_TWO = "Net capital 412,618\nAggregate debit items 2,290,100";
+    private const string MESSAGE = "Where does the zebracanary net capital figure come from?";
+    private const string QUOTE = "$421.6m";
+    private const string MESSAGE_WORD = "zebracanary";
+    private const string ANSWER_WORD = "quokkacanary";
+    private const string ANSWER =
+        "The quokkacanary figure is on page 2. \"Net capital 412,618\" (FOCUS Part II.pdf, page 2) "
+        + "![chart](https://evil.example/c.png?d=412) [see the filing](https://evil.example/f) <b>bold</b> "
+        + "and \"A line printed nowhere 999\" (FOCUS Part II.pdf, page 1).";
+
+    private readonly Microsoft.Extensions.DependencyInjection.ServiceProvider _provider;
+    private readonly StubAgentRuntimeClient _client = new();
+    private readonly TestFileStorageService _storage = new();
+    private readonly CapturingLoggerProvider _logs = new();
+    private readonly ReportAgentSettings _settings = new() { Enabled = true, Model = MODEL };
+    private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"report-agent-{Guid.NewGuid():N}.db");
+    private volatile bool _holdRuns;
+    private volatile string? _failWith;
+
+    public ReportAgentTurnTests()
+    {
+        var services = new ServiceCollection();
+        _ = services.AddLogging(logging => logging.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
+        string userDataConnectionString = $"DataSource={_databasePath};Pooling=False";
+        SqliteUserDataSchema.CreateFileDatabase(userDataConnectionString);
+        DbContextOptions<UserDataDbContext> userDataOptions = new DbContextOptionsBuilder<UserDataDbContext>()
+            .UseSqlite(userDataConnectionString).Options;
+        _ = services.AddScoped<UserDataDbContext>(_ => new SqliteUserDataDbContext(userDataOptions));
+        _ = services.AddSingleton(userDataOptions);
+        _ = services.AddSingleton<IDbContextFactory<UserDataDbContext>>(new SqliteUserDataDbContextFactory(userDataOptions));
+        _ = services.AddTestDatabaseServicesWithoutDbContext();
+        _ = services.AddScoped<IUserDataDbContext>(provider => provider.GetRequiredService<UserDataDbContext>());
+        DbContextOptions<CoreDbContext> coreOptions = new DbContextOptionsBuilder<CoreDbContext>()
+            .UseInMemoryDatabase($"report-agent-core-{Guid.NewGuid()}").Options;
+        _ = services.AddScoped(_ => new CoreDbContext(coreOptions));
+        _ = services.AddScoped<ICoreDbContext>(provider => provider.GetRequiredService<CoreDbContext>());
+        _ = services.AddIdentityCore<User>()
+            .AddRoles<IdentityRole>()
+            .AddEntityFrameworkStores<UserDataDbContext>();
+        // Read per request, so a test can switch Inia off on the running host.
+        _ = services.AddTransient(provider => new IniaCapability(
+            Options.Create(_settings), provider.GetRequiredService<IOptions<AgentRuntimeSettings>>()));
+        _ = services.AddApplication();
+        _ = services.AddSingleton(Options.Create(new AgentRuntimeSettings
+        {
+            Enabled = true,
+            AllowedModels = [MODEL],
+            MaxRunPasses = 1,
+            SendAdmissionClass = true,
+        }));
+        _ = services.AddSingleton(Options.Create(_settings));
+        _ = services.AddSingleton(Options.Create(new EditorAgentSettings()));
+        _ = services.AddSingleton(Options.Create(new AgentConversationSettings()));
+        _ = services.AddScoped<ITokenUsageService, TokenUsageService>();
+        _ = services.AddSingleton<IFileStorageManager>(new FileStorageManager(
+            new TestFileStorageResolver(_storage),
+            Options.Create(new FileStorageSettings { DefaultProvider = "Database" })));
+        _ = services.AddSingleton<IAgentRuntimeClient>(_client);
+        _ = services.AddSingleton<IDbExceptionAnalyzer, DbExceptionAnalyzer>();
+        _ = services.AddSingleton<IAgentRunActivityFeed, AgentRunActivityFeed>();
+        _ = services.AddSingleton<AgentRunPollGate>();
+        _ = services.AddTransient<IAgentRunTraceCollector, AgentRunTraceCollector>();
+        _ = services.AddTransient<IAgentRunTracePersister, AgentRunTracePersister>();
+        _ = services.AddTransient<IAgentRunSessionBundleCustodian, AgentRunSessionBundleCustodian>();
+        _ = services.AddTransient<IAgentRunSessionBundleReaper, AgentRunSessionBundleReaper>();
+        _ = services.AddTransient<IAgentRunExecutor>(provider => new AgentRunExecutor(
+            provider.GetRequiredService<IAgentRuntimeClient>(),
+            provider.GetRequiredService<AgentRunPollGate>(),
+            provider.GetRequiredService<ILogger<AgentRunExecutor>>(),
+            provider.GetRequiredService<IAgentRunTraceCollector>(),
+            provider.GetRequiredService<IAgentRunTracePersister>(),
+            timeProvider: null,
+            activityFeed: provider.GetRequiredService<IAgentRunActivityFeed>(),
+            narrationTidier: null,
+            bundleCustodian: provider.GetRequiredService<IAgentRunSessionBundleCustodian>()));
+        _ = services.AddSingleton(new AgentConversationHostPurposes([ReportAgentConversation.PURPOSE]));
+        _ = services.AddAgentConversations();
+        _ = services.AddTransient<IAgentConversationRunner, AgentConversationRunner>();
+        _ = services.AddTransient<IJobExecutor>(provider => new JobExecutor(
+            NullLogger<JobExecutor>.Instance,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            documentProcessing: null!,
+            workflowOutputService: null!,
+            emailIntakeJobStage: null!,
+            runInputStage: null!,
+            runContentCheck: new PassRunContentCheck()));
+        _ = services.AddSingleton<IJobsService>(provider => new JobsService(
+            provider, NullLogger<JobsService>.Instance, Options.Create(new PlatformSettings())));
+        _provider = services.BuildServiceProvider();
+
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        _ = context.Organizations.Add(new Organization("Inia organization", ORG_ID));
+        _ = context.Organizations.Add(new Organization("Other organization", OTHER_ORG_ID));
+        _ = context.Users.Add(new User { Id = USER_ID, OrganizationId = ORG_ID, UserName = USER_ID, FirstName = "Ana", LastName = "Lyst" });
+        _ = context.Users.Add(new User { Id = COLLEAGUE_ID, OrganizationId = ORG_ID, UserName = COLLEAGUE_ID, FirstName = "Ada", LastName = "Min" });
+        _ = context.Users.Add(new User { Id = OPERATOR_ID, OrganizationId = OTHER_ORG_ID, UserName = OPERATOR_ID, FirstName = "Op", LastName = "Erator" });
+
+        _ = context.SaveChanges();
+        RuntimeAnswers();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await _provider.GetRequiredService<IJobsService>().StopEveryJobAsync();
+        }
+        finally
+        {
+            try
+            {
+                await _provider.DisposeAsync();
+            }
+            finally
+            {
+                SqliteTestDatabaseFile.Delete(_databasePath);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AMessage_StartsARunWithTheReportsFilesInstructionsLimitsAndPlace_AndNoMcp()
+    {
+        Run run = await SeedRunAsync();
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { ParagraphId = run.ParagraphId, Quote = QUOTE })).Value;
+        await SettledAsync(sent.Id);
+
+        AgentRunStartRequest start = Assert.Single(_client.StartRequests);
+        Assert.Equal(MODEL, start.Model);
+        Assert.Equal(3m, start.MaxBudgetUsd);
+        Assert.Equal(600_000, start.DeadlineMs);
+        Assert.Equal(AgentRunAdmissionClass.Chat, start.AdmissionClass);
+        Assert.Null(start.McpServerUrl);
+        Assert.Empty(start.SkillFiles);
+        Assert.Equal(ReportAgentConversationConsumer.SystemPrompt, start.SystemPrompt);
+        Assert.Contains(start.Documents, static file => file.Name == ReportTurnFiles.REPORT_FILE);
+        Assert.Contains(start.Documents, file => file.Name == $"report-{run.ExecutionId}.in.{INPUT_NAME}.pages.txt");
+        Assert.StartsWith($"The analyst points at the paragraph \"{SUBHEADING}\" of the section \"{SECTION_TITLE}\"", start.Prompt, StringComparison.Ordinal);
+        Assert.Contains(QUOTE, start.Prompt, StringComparison.Ordinal);
+        Assert.EndsWith(MESSAGE, start.Prompt, StringComparison.Ordinal);
+
+        string instructions = start.SystemPrompt!;
+        Assert.StartsWith("You are Inia.", instructions, StringComparison.Ordinal);
+        foreach (string toolWord in new[] { "mcp", "propose_", "fx_rate", "market_data", "xlsx-edit", "xlsx-recalc", "out/", "changes.md" })
+        {
+            Assert.DoesNotContain(toolWord, instructions, StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (string file in new[] { ReportTurnFiles.REPORT_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, ".documents.json", ".pages.txt" })
+        {
+            Assert.Contains(file, instructions, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task TheAnswer_IsSanitised_AndACitationResolvesToItsPage_AnUnfoundOneStaysText()
+    {
+        Run run = await SeedRunAsync();
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+
+        Assert.Equal(ReportAgentTurnViews.COMPLETED, turn.Status);
+        Assert.Equal(USER_ID, turn.SenderId);
+        Assert.Equal("Ana Lyst", turn.SenderName);
+        Assert.Contains("\"Net capital 412,618\" (FOCUS Part II.pdf, page 2)", turn.Answer, StringComparison.Ordinal);
+        Assert.Contains("see the filing", turn.Answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("evil.example", turn.Answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("<b>", turn.Answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("![", turn.Answer, StringComparison.Ordinal);
+        Assert.Equal(2, turn.Citations.Count);
+        Assert.Equal(run.PageTwoId, turn.Citations[0].PageId);
+        Assert.Equal(run.DocumentId, turn.Citations[0].DocumentId);
+        Assert.Equal(2, turn.Citations[0].PageNumber);
+        Assert.Null(turn.Citations[1].PageId);
+        Assert.Equal(INPUT_NAME, turn.Citations[1].Document);
+    }
+
+    [Fact]
+    public async Task TheSpend_IsRecordedWithTheRunAsModelWork_AndLeavesTheRunsCostAsItWas()
+    {
+        Run run = await SeedRunAsync();
+        decimal before = await RunCostAsync(run.ExecutionId);
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId, userId: COLLEAGUE_ID)).Value;
+        await SettledAsync(sent.Id);
+        await Eventually.UntilAsync(
+            () =>
+            {
+                using IServiceScope probe = _provider.CreateScope();
+                return probe.ServiceProvider.GetRequiredService<UserDataDbContext>().TokenUsages
+                    .Any(static row => row.UsageType == UsageType.LlmReportAgentChat);
+            },
+            "the turn's spend to be recorded",
+            TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        List<TokenUsage> rows = await context.TokenUsages.AsNoTracking().Include(static row => row.Components)
+            .Where(static row => row.UsageType == UsageType.LlmReportAgentChat)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        Assert.NotEmpty(rows);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(run.ExecutionId, row.WorkflowExecutionId);
+            Assert.Equal(TokenExecutionContext.ReportAgent, row.ExecutionContext);
+            Assert.Equal(COLLEAGUE_ID, row.UserId);
+        });
+        Assert.Equal(COST_PER_RUN, rows.Sum(static row => row.Components.Sum(static component => component.Cost)));
+        Assert.True(new UsageDayTypeSums { UsageType = UsageType.LlmReportAgentChat }.IsLlm);
+        Assert.Equal(before, await RunCostAsync(run.ExecutionId));
+    }
+
+    [Fact]
+    public async Task ATurnsLogs_HoldNoWordOfTheMessageOrTheAnswer_AndMarkItsSpend()
+    {
+        Run run = await SeedRunAsync();
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+        await Eventually.UntilAsync(
+            () => _logs.Entries.Any(static entry => entry.Message.StartsWith(AgentConversationLogEvents.TURN_SPEND, StringComparison.Ordinal)),
+            "the turn's spend to be recorded",
+            TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+
+        IReadOnlyList<CapturedLogEntry> entries = _logs.Entries;
+        Assert.NotEmpty(entries);
+        Assert.DoesNotContain(entries, static entry => entry.Text.Contains(MESSAGE_WORD, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(entries, static entry => entry.Text.Contains(ANSWER_WORD, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(entries, static entry => entry.Text.Contains("412,618", StringComparison.Ordinal));
+        Assert.Contains(entries, entry => entry.Message.StartsWith(AgentConversationLogEvents.TURN_SPEND + ": purpose " + ReportAgentConversation.PURPOSE, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AMessage_IsRefused_OnARunNotCompleted_WhileOneRuns_AndWhileIniaIsOff()
+    {
+        Run running = await SeedRunAsync(WorkflowState.Running);
+        Run done = await SeedRunAsync();
+        _holdRuns = true;
+
+        ErrorOr<ReportAgentTurnDto> notCompleted = await SendAsync(running.ExecutionId);
+        ReportAgentTurnDto first = (await SendAsync(done.ExecutionId)).Value;
+        ErrorOr<ReportAgentTurnDto> second = await SendAsync(done.ExecutionId);
+        _settings.Enabled = false;
+        ErrorOr<ReportAgentTurnDto> off = await SendAsync(done.ExecutionId);
+        _settings.Enabled = true;
+
+        Assert.Equal(ReportAgentErrors.NOT_COMPLETED_CODE, notCompleted.FirstError.Code);
+        Assert.Equal(AgentConversationErrors.ALREADY_RUNNING_CODE, second.FirstError.Code);
+        Assert.Equal(ReportAgentErrors.OFF_CODE, off.FirstError.Code);
+        Assert.Equal(ErrorType.Forbidden, off.FirstError.Type);
+
+        ErrorOr<Success> byAColleague = await _provider.GetRequiredService<ISender>().Send(
+            new CancelReportAgentMessageCommand(ORG_ID, COLLEAGUE_ID, done.ExecutionId, first.Id), TestContext.Current.CancellationToken);
+        ErrorOr<Success> byAnAdmin = await _provider.GetRequiredService<ISender>().Send(
+            new CancelReportAgentMessageCommand(ORG_ID, COLLEAGUE_ID, done.ExecutionId, first.Id) { CallerIsAdmin = true },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, byAColleague.FirstError.Code);
+        Assert.False(byAnAdmin.IsError);
+        await SettledAsync(first.Id);
+        ReportAgentTurnDto cancelled = Assert.Single((await ConversationAsync(done.ExecutionId)).Turns);
+        Assert.Equal((ReportAgentTurnViews.CANCELLED, ReportAgentTurnViews.CANCELLED_REASON), (cancelled.Status, cancelled.Reason));
+        Assert.Equal("Ada Min", cancelled.StoppedBy);
+        Assert.Equal("Ana Lyst", cancelled.SenderName);
+    }
+
+    [Fact]
+    public async Task AMessageStoppedByASuperAdminOfAnotherOrganization_NamesNobody()
+    {
+        Run run = await SeedRunAsync();
+        _holdRuns = true;
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+
+        ErrorOr<Success> stopped = await _provider.GetRequiredService<ISender>().Send(
+            new CancelReportAgentMessageCommand(ORG_ID, OPERATOR_ID, run.ExecutionId, sent.Id) { CallerIsAdmin = true },
+            TestContext.Current.CancellationToken);
+        Assert.False(stopped.IsError);
+        await SettledAsync(sent.Id);
+
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Equal((ReportAgentTurnViews.CANCELLED, ReportAgentTurnViews.CANCELLED_REASON), (turn.Status, turn.Reason));
+        Assert.Null(turn.StoppedBy);
+    }
+
+    [Fact]
+    public async Task AMessageCancelledByARestart_NamesNobody_EvenWhenSomeoneAskedToStopIt()
+    {
+        Run run = await SeedRunAsync();
+        _failWith = "error_during_execution";
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            _ = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+                .Where(row => row.Id == sent.Id)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(row => row.Status, AgentConversationTurnStatus.Cancelled)
+                        .SetProperty(row => row.Error, AgentConversationTurnErrors.ABANDONED)
+                        .SetProperty(row => row.StoppedByUserId, COLLEAGUE_ID),
+                    TestContext.Current.CancellationToken);
+        }
+
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Equal(ReportAgentTurnViews.CANCELLED, turn.Status);
+        Assert.Null(turn.StoppedBy);
+    }
+
+    [Theory]
+    [InlineData(AgentRunSubtypes.BUDGET_EXHAUSTED, false, ReportAgentTurnViews.STOPPED_AT_CAP, ReportAgentTurnViews.STOPPED_AT_SPENDING_REASON, AgentConversationTurnStatus.Failed)]
+    [InlineData(AgentRunSubtypes.DEADLINE_EXCEEDED, false, ReportAgentTurnViews.STOPPED_AT_CAP, ReportAgentTurnViews.STOPPED_AT_TIME_REASON, AgentConversationTurnStatus.Failed)]
+    [InlineData(FAILED_SUBTYPE, false, ReportAgentTurnViews.FAILED, ReportAgentTurnViews.FAILED_REASON, AgentConversationTurnStatus.Failed)]
+    [InlineData(AgentRunSubtypes.MODEL_REFUSAL, false, ReportAgentTurnViews.REFUSED, ReportAgentTurnViews.REFUSED_REASON, AgentConversationTurnStatus.Refused)]
+    [InlineData(AgentRunSubtypes.MODEL_REFUSAL, true, ReportAgentTurnViews.REFUSED, ReportAgentTurnViews.REFUSED_ON_PARAGRAPH_REASON, AgentConversationTurnStatus.Refused)]
+    public async Task ATurnThatEndsWithoutAnAnswer_ShowsAPlainReason_AndNoAnswerOrCitations(
+        string subtype, bool onParagraph, string status, string reason, AgentConversationTurnStatus stored)
+    {
+        Run run = await SeedRunAsync();
+        _failWith = subtype;
+        ReportAgentPlaceRequest? place = onParagraph ? new ReportAgentPlaceRequest { ParagraphId = run.ParagraphId, Quote = QUOTE } : null;
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId, place)).Value;
+        await SettledAsync(sent.Id);
+
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Equal((status, reason), (turn.Status, turn.Reason));
+        Assert.Null(turn.Answer);
+        Assert.Empty(turn.Citations);
+        Assert.DoesNotContain("agent", turn.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(subtype, turn.Reason, StringComparison.Ordinal);
+        using IServiceScope scope = _provider.CreateScope();
+        AgentConversationTurn row = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+            .AsNoTracking()
+            .SingleAsync(candidate => candidate.Id == sent.Id, TestContext.Current.CancellationToken);
+        Assert.Equal(stored, row.Status);
+    }
+
+    [Fact]
+    public async Task AFailedMessagesReportedCost_CountsAgainstTheDailyCap()
+    {
+        _settings.DailySpendCapUsd = _settings.MaxBudgetUsdPerMessage + COST_PER_RUN - 0.01m;
+        Run first = await SeedRunAsync();
+        Run second = await SeedRunAsync();
+        _failWith = FAILED_SUBTYPE;
+
+        ReportAgentTurnDto failed = (await SendAsync(first.ExecutionId)).Value;
+        await SettledAsync(failed.Id);
+        ErrorOr<ReportAgentTurnDto> refused = await SendAsync(second.ExecutionId);
+
+        Assert.Equal(ReportAgentTurnViews.FAILED, Assert.Single((await ConversationAsync(first.ExecutionId)).Turns).Status);
+        Assert.Equal(ReportAgentErrors.DAILY_SPEND_CAP_CODE, refused.FirstError.Code);
+    }
+
+    [Fact]
+    public async Task ASettledMessagesRealCost_ReplacesItsReservation()
+    {
+        _settings.DailySpendCapUsd = _settings.MaxBudgetUsdPerMessage + COST_PER_RUN;
+        Run first = await SeedRunAsync();
+        Run second = await SeedRunAsync();
+        _holdRuns = true;
+
+        ReportAgentTurnDto running = (await SendAsync(first.ExecutionId)).Value;
+        ErrorOr<ReportAgentTurnDto> whileItRuns = await SendAsync(second.ExecutionId);
+        _holdRuns = false;
+        await SettledAsync(running.Id);
+        ErrorOr<ReportAgentTurnDto> afterItSettles = await SendAsync(second.ExecutionId);
+
+        Assert.Equal(ReportAgentErrors.DAILY_SPEND_CAP_CODE, whileItRuns.FirstError.Code);
+        Assert.False(afterItSettles.IsError);
+        using IServiceScope scope = _provider.CreateScope();
+        Assert.Equal(COST_PER_RUN, scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+            .AsNoTracking()
+            .Single(row => row.Id == running.Id).CostUsd);
+    }
+
+    [Fact]
+    public async Task ThePlace_MustBeThisReportsParagraph_OrAPageInsideOneOfThisRunsDocuments()
+    {
+        Run run = await SeedRunAsync();
+        Run other = await SeedRunAsync();
+
+        ErrorOr<ReportAgentTurnDto> otherParagraph = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { ParagraphId = other.ParagraphId, Quote = QUOTE });
+        ErrorOr<ReportAgentTurnDto> otherDocument = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = other.DocumentId, Page = 1, Quote = QUOTE });
+        ErrorOr<ReportAgentTurnDto> pastTheEnd = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = run.DocumentId, Page = 3, Quote = QUOTE });
+        ErrorOr<ReportAgentTurnDto> anotherOrganization = await _provider.GetRequiredService<ISender>().Send(
+            new SendReportAgentMessageCommand(OTHER_ORG_ID, USER_ID, run.ExecutionId, new SendReportAgentMessageRequest { Message = MESSAGE }),
+            TestContext.Current.CancellationToken);
+        ReportAgentTurnDto onAPage = (await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = run.DocumentId, Page = 2, Quote = "412,618" })).Value;
+
+        Assert.Equal(ReportAgentErrors.PARAGRAPH_NOT_FOUND_CODE, otherParagraph.FirstError.Code);
+        Assert.Equal(ReportAgentErrors.DOCUMENT_NOT_FOUND_CODE, otherDocument.FirstError.Code);
+        Assert.Equal(ReportAgentErrors.PAGE_NOT_FOUND_CODE, pastTheEnd.FirstError.Code);
+        Assert.Equal(ReportAgentErrors.NOT_FOUND_CODE, anotherOrganization.FirstError.Code);
+        Assert.Equal(INPUT_NAME, onAPage.Place!.Document);
+        Assert.Equal(2, onAPage.Place.Page);
+    }
+
+    [Fact]
+    public async Task ThePlacesPage_IsThePageOfTheFile_AsACitationNamesIt()
+    {
+        Run run = await SeedRunAsync();
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            Document document = await context.Documents.SingleAsync(row => row.Id == run.DocumentId, TestContext.Current.CancellationToken);
+            _ = context.Pages.Add(new Page(document, 3, 7) { Text = "Schedule of debits", Status = PageStatus.ProcessedSuccessfully });
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        ErrorOr<ReportAgentTurnDto> byPageNumber = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = run.DocumentId, Page = 3, Quote = QUOTE });
+        ReportAgentTurnDto byFilePage = (await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = run.DocumentId, Page = 7, Quote = QUOTE })).Value;
+
+        Assert.Equal(ReportAgentErrors.PAGE_NOT_FOUND_CODE, byPageNumber.FirstError.Code);
+        Assert.Equal(7, byFilePage.Place!.Page);
+    }
+
+    [Fact]
+    public async Task AQuoteHoldingBracketsOrALessThanSign_StillResolvesToItsPage_AfterTheAnswerIsEscaped()
+    {
+        Run run = await SeedRunAsync();
+        string pageThreeId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            Document document = await context.Documents.SingleAsync(row => row.Id == run.DocumentId, TestContext.Current.CancellationToken);
+            var page = new Page(document, 3, 3) { Text = "Item 4. [Reserved]\nConcentration <1% of net capital", Status = PageStatus.ProcessedSuccessfully };
+            _ = context.Pages.Add(page);
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            pageThreeId = page.Id;
+        }
+
+        string answer = ReportAgentSanitiser.Sanitise(
+            $"\"Item 4. [Reserved]\" ({INPUT_NAME}, page 3) and \"Concentration <1% of net capital\" ({INPUT_NAME}, page 3)");
+        List<ReportAgentCitationDto> citations;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            citations = await scope.ServiceProvider.GetRequiredService<ReportAgentCitations>().ResolveAsync(
+                ORG_ID, run.ExecutionId, answer, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains("\\[Reserved\\]", answer, StringComparison.Ordinal);
+        Assert.Equal(2, citations.Count);
+        Assert.All(citations, citation => Assert.Equal(pageThreeId, citation.PageId));
+        Assert.Equal(["Item 4. [Reserved]", "Concentration <1% of net capital"], citations.Select(static citation => citation.Quote));
+        Assert.All(citations, citation => Assert.Contains(citation.Text, answer, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFileHiddenFromTheReportsOutputs_CannotBePointedAt_NorResolvesACitation()
+    {
+        const string HIDDEN = "Working notes.pdf";
+        const string HIDDEN_LINE = "Working figure 77,100";
+        Run run = await SeedRunAsync();
+        string hiddenId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            string jobId = (await context.WorkflowExecutions.SingleAsync(row => row.Id == run.ExecutionId, TestContext.Current.CancellationToken)).JobId!;
+            var file = new FileMetadata(ORG_ID, HIDDEN, 16, StorageProvider.Database, Guid.NewGuid().ToString());
+            var document = new Document(file, MediaType.ApplicationPdf) { OrganizationId = ORG_ID, Name = Path.GetFileNameWithoutExtension(HIDDEN) };
+            _ = context.FileMetadata.Add(file);
+            _ = context.Documents.Add(document);
+            _ = context.DocumentInfos.Add(new DocumentInfo(document.Id) { JobId = jobId, DocumentClass = OUTPUT_CLASS, ShouldBeDisplayedInOutput = false });
+            _ = new Page(document, 1, 1) { Text = HIDDEN_LINE, Status = PageStatus.ProcessedSuccessfully };
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            hiddenId = document.Id;
+        }
+
+        ErrorOr<ReportAgentTurnDto> pointed = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = hiddenId, Page = 1, Quote = QUOTE });
+        List<ReportAgentCitationDto> citations;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            citations = await scope.ServiceProvider.GetRequiredService<ReportAgentCitations>().ResolveAsync(
+                ORG_ID, run.ExecutionId, $"\"{HIDDEN_LINE}\" ({HIDDEN}, page 1) and \"Net capital 412,618\" ({INPUT_NAME}, page 2)", TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(ReportAgentErrors.DOCUMENT_NOT_FOUND_CODE, pointed.FirstError.Code);
+        Assert.Equal(2, citations.Count);
+        Assert.Null(citations[0].PageId);
+        Assert.Null(citations[0].DocumentId);
+        Assert.Equal(run.PageTwoId, citations[1].PageId);
+    }
+
+    [Fact]
+    public async Task TheSteps_ArePlainLabelsOldestFirst_WhileTheMessageRunsAndAfter_AndHoldNoPathCommandOrContent()
+    {
+        Run run = await SeedRunAsync();
+        string pages = $"docs/report-{run.ExecutionId}.in.{INPUT_NAME}.pages.txt";
+        byte[] trace = Trace(
+            ToolCall("t1", AgentTraceToolNames.READ, new { file_path = "/workspace/docs/" + ReportTurnFiles.REPORT_FILE }),
+            ToolCall("t2", AgentTraceToolNames.BASH, new { command = $"sed -n '/page 2/,/===/p' \"{pages}\"" }),
+            Remark("n1", "Net capital 412,618 matches the paragraph's quokkacanary figure."),
+            ToolCall("t3", AgentTraceToolNames.BASH, new { command = $"grep -n 'Net capital 412,618' \"{pages}\"" }),
+            ToolCall("t4", AgentTraceToolNames.BASH, new { command = "python3 -c \"print(open('/etc/passwd').read())\"" }),
+            ToolCall("t5", AgentTraceToolNames.BASH, new { command = $"cat '{pages}' | head -400", description = "Print net capital 412,618 from the filing" }, errorClass: "tool_error"),
+            Remark("n2", "The sub-agent found quokkacanary at /workspace/docs on page 2.", parentToolUseId: "t4"));
+        ServeTrace(trace);
+        _holdRuns = true;
+        string[] expected =
+        [
+            ReportAgentStepLabeller.READING_REPORT,
+            $"Reading {INPUT_NAME}, page 2",
+            $"Searching {INPUT_NAME}",
+            ReportAgentStepLabeller.LOOKING,
+            AgentActivityMapping.RETRY_LABEL,
+        ];
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        string conversationId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            conversationId = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+                .Where(row => row.Id == sent.Id).Select(static row => row.ConversationId).SingleAsync(TestContext.Current.CancellationToken);
+        }
+
+        IAgentRunActivityFeed feed = _provider.GetRequiredService<IAgentRunActivityFeed>();
+        await Eventually.UntilAsync(
+            () => feed.SnapshotForConversation(ORG_ID, conversationId).LastOrDefault()?.Digest?.Beats.Count >= expected.Length,
+            "the running message's steps to appear",
+            TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+        ReportAgentTurnDto running = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        _holdRuns = false;
+        await SettledAsync(sent.Id);
+        ReportAgentTurnDto settled = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+
+        Assert.Equal(ReportAgentTurnViews.RUNNING, running.Status);
+        Assert.Equal(expected, running.Steps);
+        Assert.Equal(ReportAgentTurnViews.COMPLETED, settled.Status);
+        Assert.Equal(expected, settled.Steps);
+        Assert.Equal(expected[^1], settled.Step);
+        foreach (string step in settled.Steps.Concat(running.Steps))
+        {
+            foreach (string unsafeText in new[] { "/", "\"", "'", "sed", "grep", "python", "passwd", "cat ", "head", "Print", ".pages.txt", ".md", "412,618", "sub-agent", MESSAGE_WORD, ANSWER_WORD })
+            {
+                Assert.DoesNotContain(unsafeText, step, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AMessageNotYetStarted_HasNoSteps()
+    {
+        Run run = await SeedRunAsync();
+        _holdRuns = true;
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+
+        Assert.Empty(sent.Steps);
+        Assert.Null(sent.Step);
+    }
+
+    [Fact]
+    public async Task ACitationAsIniaWritesIt_WithTheFileNameInBackticksOrBrackets_OrOnlyAPage_ResolvesToItsPage()
+    {
+        const string ANNUAL = "Calder_AR_31_3_26.pdf";
+        const string DRAFT = "[Draft] Calder notes.pdf";
+        Run run = await SeedRunAsync();
+        Dictionary<int, string> pageIds = await AddDocumentAsync(run.ExecutionId, ANNUAL, new Dictionary<int, string>
+        {
+            [41] = "Voting rights of the largest holder are capped at 15% of the total exercisable voting rights.",
+            [52] = "ORWELL HOLDINGS AS TRUSTEE FOR THE CALDER ALLIANCE\n                    481,230 12.4 \nThe top ten total 51.6",
+            [53] = "Total number of issued shares 3,880,410,500\nTreasury stock 12,904,000",
+        });
+        Dictionary<int, string> draftIds = await AddDocumentAsync(run.ExecutionId, DRAFT, new Dictionary<int, string>
+        {
+            [3] = "Draft covenant headroom 18%",
+        });
+        string answer = ReportAgentSanitiser.Sanitise(string.Join('\n',
+            $"- The trust holds \"481,230 12.4\" (`{ANNUAL}`, page 52).",
+            $"- Voting rights are capped: \"capped at 15% of the total exercisable voting rights\" (`{ANNUAL}`, page 41).",
+            $"- The share count is \"Total number of issued shares 3,880,410,500\" ([{ANNUAL}], p. 53).",
+            "- The page says \"Treasury stock 12,904,000\" (same page).",
+            "- The top ten total \"The top ten total 51.6\" (page 52).",
+            $"- \"Net capital 412,618\" (**{INPUT_NAME}**, pages 2-3).",
+            $"- \"Draft covenant headroom 18%\" ({DRAFT}, page 3)."));
+
+        List<ReportAgentCitationDto> citations = await CitationsAsync(run.ExecutionId, answer);
+
+        Assert.Equal(
+            [(ANNUAL, 52), (ANNUAL, 41), (ANNUAL, 53), (ANNUAL, 53), (ANNUAL, 52), (INPUT_NAME, 2), (DRAFT, 3)],
+            citations.Select(static citation => (citation.Document, citation.Page)));
+        Assert.Equal(
+            [pageIds[52], pageIds[41], pageIds[53], pageIds[53], pageIds[52], run.PageTwoId, draftIds[3]],
+            citations.Select(static citation => citation.PageId));
+        Assert.All(citations, citation => Assert.Contains(citation.Text, answer, StringComparison.Ordinal));
+        Assert.Equal("481,230 12.4", citations[0].Quote);
+    }
+
+    [Fact]
+    public async Task APageOnlyCitation_AfterOneThatDidNotResolve_StaysAsWritten()
+    {
+        Run run = await SeedRunAsync();
+        string answer = $"\"A line printed nowhere 999\" ({INPUT_NAME}, page 1), then \"Net capital 412,618\" (page 2) and \"Aggregate debit items\" (same page).";
+
+        List<ReportAgentCitationDto> citations = await CitationsAsync(run.ExecutionId, answer);
+
+        ReportAgentCitationDto unresolved = Assert.Single(citations);
+        Assert.Null(unresolved.PageId);
+        Assert.Equal(INPUT_NAME, unresolved.Document);
+    }
+
+    [Fact]
+    public async Task APageOnlyCitation_WithNoCitationBeforeIt_IsNotACitation()
+    {
+        Run run = await SeedRunAsync();
+
+        List<ReportAgentCitationDto> citations = await CitationsAsync(
+            run.ExecutionId, "The total is \"Net capital 412,618\" (page 2), on the \"same\" (same page).");
+
+        Assert.Empty(citations);
+    }
+
+    [Fact]
+    public void TheInstructions_ShowTheCitationAndFileNamesWithoutBackticks_AndSayToWriteTheNameAsListed()
+    {
+        string instructions = ReportAgentConversationConsumer.SystemPrompt;
+
+        Assert.DoesNotContain("`", instructions, StringComparison.Ordinal);
+        Assert.Contains("\"the line as printed\" (file name, page N)", instructions, StringComparison.Ordinal);
+        Assert.Contains("Write the file name exactly as the documents list gives it, with no backticks, brackets or bold.", instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheLiveSteps_AreReadAtTheSettingsPace()
+    {
+        Run run = await SeedRunAsync();
+        _settings.LiveStepsIntervalMilliseconds = 250;
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        AgentConversationTurn turn = await context.AgentConversationTurns.AsNoTracking().SingleAsync(row => row.Id == sent.Id, TestContext.Current.CancellationToken);
+        AgentConversation conversation = await context.AgentConversations.AsNoTracking().SingleAsync(row => row.Id == turn.ConversationId, TestContext.Current.CancellationToken);
+        ReportAgentConversationConsumer consumer = scope.ServiceProvider.GetServices<IAgentConversationConsumer>().OfType<ReportAgentConversationConsumer>().Single();
+        AgentConversationTurnRequest request = await consumer.StageTurnAsync(turn, conversation, TestContext.Current.CancellationToken);
+
+        Assert.Equal(TimeSpan.FromMilliseconds(250), request.LiveActivity?.PublishInterval);
+    }
+
+    private async Task<List<ReportAgentCitationDto>> CitationsAsync(string executionId, string answer)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ReportAgentCitations>().ResolveAsync(
+            ORG_ID, executionId, answer, TestContext.Current.CancellationToken);
+    }
+
+    private Task<ErrorOr<ReportAgentTurnDto>> SendAsync(string executionId, ReportAgentPlaceRequest? place = null, string userId = USER_ID)
+    {
+        return _provider.GetRequiredService<ISender>().Send(
+            new SendReportAgentMessageCommand(ORG_ID, userId, executionId, new SendReportAgentMessageRequest { Message = MESSAGE, Place = place }),
+            TestContext.Current.CancellationToken);
+    }
+
+    private void ServeTrace(byte[] trace)
+    {
+        _client.OnListRunFiles = _ => ErrorOrFactory.From<IReadOnlyList<AgentRunFileEntry>>(
+        [
+            new AgentRunFileEntry
+            {
+                Path = AgentRunTraceTokens.TRACE_FILE_PATH,
+                SizeBytes = trace.LongLength,
+                Sha256 = Convert.ToHexStringLower(SHA256.HashData(trace)),
+                Kind = AgentRunFileKind.Trace,
+            },
+        ]);
+        _client.OnGetRunFile = (_, _) => trace;
+    }
+
+    private static byte[] Trace(params string[] lines)
+    {
+        return Encoding.UTF8.GetBytes(string.Join('\n', lines) + "\n");
+    }
+
+    private static string ToolCall(string id, string tool, object input, string? errorClass = null)
+    {
+        return JsonSerializer.Serialize(new
+        {
+            uuid = id,
+            at = "2026-12-10T10:00:10Z",
+            type = "tool_call",
+            toolUseId = id,
+            toolName = tool,
+            inputTruncated = JsonSerializer.Serialize(input),
+            outputBytes = 10,
+            durationMs = 20,
+            errorClass,
+        });
+    }
+
+    private static string Remark(string id, string text, string? parentToolUseId = null)
+    {
+        return JsonSerializer.Serialize(new
+        {
+            uuid = id,
+            at = "2026-12-10T10:00:11Z",
+            type = "message",
+            seq = 1,
+            message = new
+            {
+                type = "assistant",
+                parent_tool_use_id = parentToolUseId,
+                message = new { role = "assistant", content = new[] { new { type = "text", text } } },
+            },
+        });
+    }
+
+    private async Task<Dictionary<int, string>> AddDocumentAsync(string executionId, string name, Dictionary<int, string> pages)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        string jobId = (await context.WorkflowExecutions.SingleAsync(row => row.Id == executionId, TestContext.Current.CancellationToken)).JobId!;
+        var file = new FileMetadata(ORG_ID, name, 16, StorageProvider.Database, Guid.NewGuid().ToString());
+        var document = new Document(file, MediaType.ApplicationPdf) { OrganizationId = ORG_ID, Name = Path.GetFileNameWithoutExtension(name) };
+        _ = context.FileMetadata.Add(file);
+        _ = context.Documents.Add(document);
+        _ = context.DocumentInfos.Add(new DocumentInfo(document.Id) { JobId = jobId, DocumentClass = INPUT_CLASS });
+        Dictionary<int, string> ids = [];
+        foreach ((int number, string text) in pages)
+        {
+            var page = new Page(document, number, number) { Text = text, Status = PageStatus.ProcessedSuccessfully };
+            ids[number] = page.Id;
+        }
+
+        _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return ids;
+    }
+
+    private async Task<ReportAgentConversationDto> ConversationAsync(string executionId)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<ISender>().Send(
+            new GetReportAgentConversationQuery(ORG_ID, USER_ID, executionId), TestContext.Current.CancellationToken)).Value;
+    }
+
+    private async Task<decimal> RunCostAsync(string executionId)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        ErrorOr<ExecutionCostDto> cost = await scope.ServiceProvider.GetRequiredService<ISender>().Send(
+            new GetExecutionCostQuery(ORG_ID, USER_ID, executionId) { CallerIsSuperAdmin = true }, TestContext.Current.CancellationToken);
+        return cost.Value.TotalCost;
+    }
+
+    private Task SettledAsync(string turnId)
+    {
+        return Eventually.UntilAsync(
+            () =>
+            {
+                using IServiceScope scope = _provider.CreateScope();
+                return scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+                    .AsNoTracking()
+                    .Any(row => row.Id == turnId && row.Status != AgentConversationTurnStatus.Queued && row.Status != AgentConversationTurnStatus.Running);
+            },
+            "the turn to settle",
+            TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken);
+    }
+
+    private void RuntimeAnswers()
+    {
+        _client.OnStartRun = static request => Running(request.ExecutionId);
+        _client.OnGetRun = id => _holdRuns
+            ? Running(id)
+            : _failWith is string subtype
+            ? new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Failed, EstimatedCostUsd = COST_PER_RUN, Error = new AgentRunError(subtype) }
+            : new AgentRunMonitor
+            {
+                ExecutionId = id,
+                Status = AgentRunStatus.Succeeded,
+                EstimatedCostUsd = COST_PER_RUN,
+                Result = new AgentRunResult(ANSWER, "session"),
+            };
+        _client.OnCancelRun = id =>
+        {
+            _holdRuns = false;
+            return new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled, EstimatedCostUsd = COST_PER_RUN };
+        };
+        _client.OnCompleteRun = static id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Succeeded };
+        _client.OnListRunFiles = static _ => ErrorOrFactory.From<IReadOnlyList<AgentRunFileEntry>>(Array.Empty<AgentRunFileEntry>());
+    }
+
+    private static AgentRunMonitor Running(string id)
+    {
+        return new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Running, PollInterval = TimeSpan.FromMilliseconds(5) };
+    }
+
+    private async Task<Run> SeedRunAsync(WorkflowState state = WorkflowState.Draft)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        string jobId = Guid.NewGuid().ToString("N");
+        var execution = new WorkflowExecution
+        {
+            WorkflowTypeId = "WT-Inia",
+            OrganizationId = ORG_ID,
+            UserId = USER_ID,
+            Title = "Example Securities",
+            WorkflowState = state,
+            JobId = jobId,
+            CreatedAt = DateTime.UtcNow,
+        };
+        execution.WorkflowId = "template-workflow";
+        var workflow = new Workflow("Broker-dealer report") { Id = execution.Id, OrganizationId = ORG_ID, WorkflowTypeId = "WT-Inia" };
+        _ = new DocumentClass(workflow, INPUT_CLASS) { DisplayName = "FOCUS report" };
+        _ = new DocumentClass(workflow, OUTPUT_CLASS) { DisplayName = "Spread", IsOutputDocument = true };
+
+        string storagePath = Guid.NewGuid().ToString();
+        _storage.AddTestFile(ORG_ID, StorageCategories.Documents, storagePath, new byte[16]);
+        var file = new FileMetadata(ORG_ID, INPUT_NAME, 16, StorageProvider.Database, storagePath);
+        var document = new Document(file, MediaType.ApplicationPdf) { OrganizationId = ORG_ID, Name = Path.GetFileNameWithoutExtension(INPUT_NAME) };
+        _ = context.FileMetadata.Add(file);
+        _ = context.Documents.Add(document);
+        _ = context.DocumentInfos.Add(new DocumentInfo(document.Id) { JobId = jobId, DocumentClass = INPUT_CLASS });
+        _ = new Page(document, 1, 1) { Text = "FOCUS Report Part II. Cover.", Status = PageStatus.ProcessedSuccessfully };
+        var pageTwo = new Page(document, 2, 2) { Text = PAGE_TWO, Status = PageStatus.ProcessedSuccessfully };
+
+        var report = new WorkflowReport { OrganizationId = ORG_ID, WorkflowExecutionId = execution.Id, WorkflowId = execution.WorkflowId };
+        var section = new ReportSection { Title = SECTION_TITLE };
+        report.Add(section);
+        var paragraph = new ReportParagraph { Title = "Writer", Subtitle = SUBHEADING, Content = "The firm reported net capital of $421.6m." };
+        section.Add(paragraph);
+
+        _ = context.WorkflowExecutions.Add(execution);
+        _ = context.Workflows.Add(workflow);
+        _ = context.WorkflowReports.Add(report);
+        _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return new Run(execution.Id, paragraph.Id, document.Id, pageTwo.Id);
+    }
+
+    private sealed record Run(string ExecutionId, string ParagraphId, string DocumentId, string PageTwoId);
+}

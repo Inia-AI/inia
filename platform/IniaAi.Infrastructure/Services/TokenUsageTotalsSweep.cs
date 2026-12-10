@@ -152,7 +152,7 @@ public sealed class TokenUsageTotalsSweep
     private async Task AddToExecutionTotalsAsync(List<LedgerRow> rows, CancellationToken cancellationToken)
     {
         List<IGrouping<string, LedgerRow>> groups = [.. rows
-            .Where(r => r.WorkflowExecutionId is not null)
+            .Where(r => r.WorkflowExecutionId is not null && UsageTypes.CountsTowardRun(r.UsageType))
             .GroupBy(r => r.WorkflowExecutionId!, StringComparer.OrdinalIgnoreCase)];
         if (groups.Count == 0)
         {

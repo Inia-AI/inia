@@ -279,7 +279,7 @@
 
     private string NameFor(string action)
     {
-        return ActionName.For(action, string.IsNullOrWhiteSpace(Section.Title) ? $"section {Section.Order}" : Section.Title);
+        return ActionName.For(action, ActionName.SubjectOf(Section));
     }
 
     private int HiddenEntryCount =>

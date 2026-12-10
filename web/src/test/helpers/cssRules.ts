@@ -4,6 +4,7 @@ export interface CssRule {
   selector: string
   declarations: Map<string, string>
   line: number
+  media?: string
 }
 
 export const STATE_SELECTOR =
@@ -43,6 +44,7 @@ export const cssRules = (css: string, firstLine = 1): CssRule[] => {
         selector: raw.startsWith('@') ? (parent?.selector ?? '') : nestedSelector(raw, parent?.selector ?? ''),
         declarations: new Map(),
         line: firstLine + lineOf(text, bufferStart) - 1,
+        media: raw.startsWith('@media') ? raw.slice('@media'.length).trim() : parent?.media,
         skip: (parent?.skip ?? false) || /^@(keyframes|font-face|theme)/.test(raw),
       })
     } else if (char === ';') {

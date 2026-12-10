@@ -13,7 +13,7 @@ import { replaceSpecialElements, restoreSpecialElements } from '@/utils/htmlPres
 import { vSafeHtml } from '@/lib/safeHtml'
 import ChatInput from './ChatInput.vue'
 import { appendPairWithWindow } from './historyWindow'
-import { useCapabilities } from '@/composables/useCapabilities'
+import { useListedCapabilities } from '@/composables/useCapabilities'
 import { CAPABILITIES } from '@/constants/capabilities'
 
 const { t: $t } = useI18n()
@@ -49,7 +49,7 @@ const emit = defineEmits<{
   (e: 'accept', refinedContent: string): void
 }>()
 
-const has = useCapabilities()
+const has = useListedCapabilities()
 const canExplore = computed(() => has(CAPABILITIES.EXPLORE))
 const canRefine = computed(() => has(CAPABILITIES.REFINE))
 const openingTab = () => (canRefine.value && (props.initialTab === 'refine' || !canExplore.value) ? 'refine' : 'explore')

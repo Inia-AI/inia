@@ -18,7 +18,7 @@ namespace IniaAi.Migrations.Mssql.UserData
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("UserData")
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -475,6 +475,10 @@ namespace IniaAi.Migrations.Mssql.UserData
 
                     b.HasIndex("OrganizationId", "IsDeleted");
 
+                    b.HasIndex("OrganizationId", "FundId", "ReportingDate")
+                        .IsUnique()
+                        .HasFilter("[FundId] IS NOT NULL AND [ReportingDate] IS NOT NULL AND [ErrorMessage] IS NULL AND [IsDeleted] = 0");
+
                     b.ToTable("PrivateEquityMonitoringObservations", "UserData");
                 });
 
@@ -517,6 +521,49 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.HasIndex("PrivateEquityMonitoringObservationId");
 
                     b.ToTable("PrivateEquityMonitoringObservationAudits", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservationJob", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DeletedByUserId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("JobId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("PrivateEquityMonitoringObservationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedByUserId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobId");
+
+                    b.HasIndex("PrivateEquityMonitoringObservationId", "JobId")
+                        .IsUnique();
+
+                    b.ToTable("PrivateEquityMonitoringObservationJobs", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", b =>
@@ -569,6 +616,8 @@ namespace IniaAi.Migrations.Mssql.UserData
 
                     b.HasIndex("LastActivityAt");
 
+                    b.HasIndex("OrganizationId", "Purpose", "SubjectId");
+
                     b.HasIndex("UserId", "Purpose", "SubjectId");
 
                     b.ToTable("AgentConversations", "UserData");
@@ -620,6 +669,9 @@ namespace IniaAi.Migrations.Mssql.UserData
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)");
 
+                    b.Property<int?>("LimitReached")
+                        .HasColumnType("int");
+
                     b.Property<string>("ModelId")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -627,6 +679,9 @@ namespace IniaAi.Migrations.Mssql.UserData
 
                     b.Property<int>("Number")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("PrunedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<bool>("ResumedSession")
                         .HasColumnType("bit");
@@ -644,6 +699,10 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.Property<int>("Status")
                         .IsConcurrencyToken()
                         .HasColumnType("int");
+
+                    b.Property<string>("StoppedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
 
                     b.Property<string>("UserId")
                         .IsRequired()
@@ -1556,6 +1615,33 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.HasIndex("EmbeddingVectorId");
 
                     b.ToTable("Pages", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportAgentTurn", b =>
+                {
+                    b.Property<string>("TurnId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("CitationsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ConversationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PlaceJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("TurnId");
+
+                    b.HasIndex("ConversationId");
+
+                    b.ToTable("ReportAgentTurns", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.ReportFeedback.ReportFeedbackItem", b =>
@@ -3632,6 +3718,17 @@ namespace IniaAi.Migrations.Mssql.UserData
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<DateTime?>("ReportAgentMonthlySpendCapSetAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ReportAgentMonthlySpendCapSetByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<decimal?>("ReportAgentMonthlySpendCapUsd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<int>("SignatureReviewThreshold")
                         .HasColumnType("int");
 
@@ -4768,6 +4865,86 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.HasIndex("SectionId");
 
                     b.ToTable("ReportParagraphs", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.WorkflowExecutions.ReportParagraphRevision", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Explanation")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FigureSources")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("NewContent")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("NewSubtitle")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("NewTitle")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OldContent")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OldSubtitle")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OldTitle")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OrganizationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("Origin")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProposalSetId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ReportParagraphId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Request")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SeenSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("TurnId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("WorkflowExecutionId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReportParagraphId");
+
+                    b.HasIndex("OrganizationId", "WorkflowExecutionId");
+
+                    b.ToTable("ReportParagraphRevisions", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.WorkflowExecutions.ReportSection", b =>
@@ -6480,6 +6657,17 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.Navigation("PrivateEquityMonitoringObservation");
                 });
 
+            modelBuilder.Entity("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservationJob", b =>
+                {
+                    b.HasOne("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservation", "Observation")
+                        .WithMany("ContributingJobs")
+                        .HasForeignKey("PrivateEquityMonitoringObservationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Observation");
+                });
+
             modelBuilder.Entity("IniaAi.Domain.Entities.AgentRuntime.AgentConversationTurn", b =>
                 {
                     b.HasOne("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", "Conversation")
@@ -6642,6 +6830,17 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.Navigation("Document");
 
                     b.Navigation("EmbeddingVector");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportAgentTurn", b =>
+                {
+                    b.HasOne("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.SelfServe.CreditEntry", b =>
@@ -7177,6 +7376,8 @@ namespace IniaAi.Migrations.Mssql.UserData
             modelBuilder.Entity("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservation", b =>
                 {
                     b.Navigation("Allocations");
+
+                    b.Navigation("ContributingJobs");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", b =>

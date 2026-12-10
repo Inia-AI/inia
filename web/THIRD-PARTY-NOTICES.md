@@ -424,7 +424,6 @@ writes this list, and CI fails when it is out of date or a licence is outside th
 | prosemirror-transform | MIT |
 | prosemirror-view | MIT |
 | proto-list | ISC |
-| proxy-from-env | MIT |
 | punycode | MIT |
 | quansync | MIT |
 | queue-microtask | MIT |

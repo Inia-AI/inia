@@ -6,13 +6,17 @@ import api from '@/api'
 import { EN } from '@/assets/locales/en'
 import { axiosError } from '@/test/helpers/axiosError'
 import PagePreviewDialog from './PagePreviewDialog.vue'
+import { INIA_ASK_EVENT, type IniaAskEventDetail } from '@/lib/iniaWorkspace'
+import type { IniaPageSource } from '@/utils/pagePreviewEvents'
 
 let wrapper: VueWrapper | null = null
 let opener: HTMLButtonElement
 
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')
 
-async function openPreview(page: { blob: Blob; contentType: string } | Error) {
+const SOURCE_PAGE = { documentId: 'doc-1', documentName: 'Annual Report.pdf', page: 81 }
+
+async function openPreview(page: { blob: Blob; contentType: string } | Error, inia?: IniaPageSource) {
   const getPageImage = vi.spyOn(api.Pages.service, 'getPageImage')
   if (page instanceof Error) {
     getPageImage.mockRejectedValue(page)
@@ -31,6 +35,7 @@ async function openPreview(page: { blob: Blob; contentType: string } | Error) {
       pageId: 'page-81',
       title: 'Annual Report.pdf - page 81',
       opener,
+      inia,
       'onUpdate:open': (open: boolean) => wrapper!.setProps({ open }),
     },
     global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false })] },
@@ -128,6 +133,65 @@ describe('PagePreviewDialog', () => {
     await flushPromises()
 
     expect(document.activeElement).toBe(fallback)
+  })
+})
+
+describe('PagePreviewDialog and Inia', () => {
+  const textPage = { blob: new Blob(['page text'], { type: 'text/plain' }), contentType: 'text/plain' }
+  const factIn = (ready: boolean) => {
+    const report = document.body.appendChild(document.createElement('div'))
+    if (ready) {
+      report.setAttribute('data-inia-ready', '')
+    }
+    const fact = report.appendChild(document.createElement('fact'))
+    fact.textContent = '$421.6m'
+    return fact
+  }
+  const ask = () => [...dialog()!.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Ask Inia about this')
+
+  it('offers Ask Inia about this for a figure in a report Inia can open, and keeps focus on Close as it opens', async () => {
+    await openPreview(textPage, { fact: factIn(true), page: SOURCE_PAGE })
+
+    expect(ask()).toBeDefined()
+    expect(document.activeElement?.textContent?.trim()).toBe('Close')
+  })
+
+  it.each([
+    ['a report Inia cannot open', () => ({ fact: factIn(false), page: SOURCE_PAGE })],
+    ['no figure or no document the citation names', () => undefined],
+  ])('offers no Ask Inia about this for %s', async (_, inia) => {
+    await openPreview(textPage, inia())
+
+    expect(ask()).toBeUndefined()
+  })
+
+  it('closes and hands the figure and the page to Inia, without taking focus back to the opener', async () => {
+    const fact = factIn(true)
+    const asked: IniaAskEventDetail[] = []
+    const listener = (event: Event) => {
+      asked.push((event as CustomEvent<IniaAskEventDetail>).detail)
+      event.preventDefault()
+    }
+    window.addEventListener(INIA_ASK_EVENT, listener)
+    await openPreview(textPage, { fact, page: SOURCE_PAGE })
+
+    ask()!.click()
+    await flushPromises()
+
+    expect(dialog()).toBeNull()
+    expect(asked).toEqual([{ fact, page: SOURCE_PAGE }])
+    expect(document.activeElement).not.toBe(opener)
+    window.removeEventListener(INIA_ASK_EVENT, listener)
+  })
+
+  it('takes focus back to the opener when nothing takes the hand-over', async () => {
+    await openPreview(textPage, { fact: factIn(true), page: SOURCE_PAGE })
+
+    ask()!.click()
+    await flushPromises()
+
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(opener)
   })
 })
 

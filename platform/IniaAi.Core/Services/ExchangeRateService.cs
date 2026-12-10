@@ -37,7 +37,7 @@ public class ExchangeRateService : IExchangeRateService
                 onRetry: (result, timeSpan, retryCount, context) =>
                 {
                     _logger.LogWarning(result.Exception,
-                        "Retry {RetryCount} after {Delay}ms due to {ExceptionType}: {Message}",
+                        "Retry {RetryCount} after {Delay}ms due to {ExceptionType}: {ErrorMessage}",
                         retryCount, timeSpan.TotalMilliseconds, result.Exception?.GetType().Name, result.Exception?.Message);
                 });
     }

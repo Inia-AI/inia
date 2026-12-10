@@ -5,8 +5,7 @@ NGINX_CONF="${1:-/etc/nginx/conf.d/default.conf}"
 INDEX_HTML="${2:-/usr/share/nginx/html/index.html}"
 GOOGLE_ANALYTICS_ID="${GOOGLE_ANALYTICS_ID:-}"
 TAG_SOURCE="https://www.googletagmanager.com"
-COLLECTION_SOURCES="$TAG_SOURCE https://*.google-analytics.com"
-CONNECT_SOURCES="$COLLECTION_SOURCES https://*.google.com"
+CONNECT_SOURCES="$TAG_SOURCE https://*.google-analytics.com https://*.google.com"
 
 rewrite() {
     sed -e "$1" "$2" > "$2.ga"
@@ -15,7 +14,7 @@ rewrite() {
 }
 
 if [ -z "$GOOGLE_ANALYTICS_ID" ]; then
-    rewrite "s| GOOGLE_ANALYTICS_SCRIPT_SRC_PLACEHOLDER||g; s| GOOGLE_ANALYTICS_IMG_SRC_PLACEHOLDER||g; s| GOOGLE_ANALYTICS_CONNECT_SRC_PLACEHOLDER||g" "$NGINX_CONF"
+    rewrite "s| GOOGLE_ANALYTICS_SCRIPT_SRC_PLACEHOLDER||g; s| GOOGLE_ANALYTICS_CONNECT_SRC_PLACEHOLDER||g" "$NGINX_CONF"
     exit 0
 fi
 
@@ -25,7 +24,7 @@ if [ "$(printf '%s' "$GOOGLE_ANALYTICS_ID" | wc -l)" -ne 0 ] \
     exit 1
 fi
 
-rewrite "s| GOOGLE_ANALYTICS_SCRIPT_SRC_PLACEHOLDER| $TAG_SOURCE|g; s| GOOGLE_ANALYTICS_IMG_SRC_PLACEHOLDER| $COLLECTION_SOURCES|g; s| GOOGLE_ANALYTICS_CONNECT_SRC_PLACEHOLDER| $CONNECT_SOURCES|g" "$NGINX_CONF"
+rewrite "s| GOOGLE_ANALYTICS_SCRIPT_SRC_PLACEHOLDER| $TAG_SOURCE|g; s| GOOGLE_ANALYTICS_CONNECT_SRC_PLACEHOLDER| $CONNECT_SOURCES|g" "$NGINX_CONF"
 # A restart runs the script again on the page it already changed.
 if ! grep -q 'name="google-analytics-id"' "$INDEX_HTML"; then
     rewrite "s|</head>|<meta name=\"google-analytics-id\" content=\"$GOOGLE_ANALYTICS_ID\"></head>|" "$INDEX_HTML"

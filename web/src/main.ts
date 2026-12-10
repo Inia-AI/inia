@@ -13,7 +13,7 @@ import App from './App.vue'
 import { isOidcPopupCallback } from '@/lib/oidcPopup'
 import { reloadOnStaleChunk } from '@/lib/staleChunkReload'
 import { measurePage, startGoogleAnalyticsIfAccepted } from '@/lib/analytics/googleAnalytics'
-import { analyticsPage } from '@/lib/analytics/page'
+import { analyticsPage, isNewPage } from '@/lib/analytics/page'
 
 reloadOnStaleChunk()
 
@@ -26,7 +26,11 @@ if (isOidcPopupCallback()) {
   const app = createApp(App)
 
   registerModules(router)
-  router.afterEach(to => measurePage(analyticsPage(to, key => i18n.global.t(key))))
+  router.afterEach((to, from) => {
+    if (isNewPage(to, from)) {
+      measurePage(analyticsPage(to, key => i18n.global.t(key)))
+    }
+  })
   app.use(createPinia())
   app.use(router)
   app.use(i18n)

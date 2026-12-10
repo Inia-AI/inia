@@ -1,6 +1,6 @@
 import { BaseService } from '../base'
 import type { ServiceParams } from '../schema'
-import type { GraphQueryRequest, GraphQueryResponse, ValidateTargetResponse } from './schema'
+import type { GraphQueryRequest, GraphQueryResponse } from './schema'
 
 export default class GraphRagService extends BaseService {
   constructor(params?: ServiceParams) {
@@ -20,22 +20,6 @@ export default class GraphRagService extends BaseService {
     const { data } = await this.instance.post<GraphQueryResponse>(
       this.getApiPath(`workflow-executions/${runId}/graph/query`),
       request
-    )
-    return data
-  }
-
-  /**
-   * Validates that a target tag exists in the workflow execution graph
-   * @param runId - Workflow execution ID
-   * @param targetTag - ReplacementTag to validate
-   * @returns Validation result
-   */
-  async validateTarget(
-    runId: string,
-    targetTag: string
-  ): Promise<ValidateTargetResponse> {
-    const { data } = await this.instance.get<ValidateTargetResponse>(
-      this.getApiPath(`workflow-executions/${runId}/graph/validate/${targetTag}`)
     )
     return data
   }

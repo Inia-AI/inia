@@ -1,5 +1,6 @@
 using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Application.Common.Services;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common;
 using IniaAi.Configuration.Storage;
@@ -178,6 +179,90 @@ public class SoftDeleteCleanupServiceExecutionTreeTests
         await AssertTreeIntactAsync(harness, tree, ct);
     }
 
+    [Fact]
+    public async Task PurgeExecutionTrees_EndsTheReportsConversationInItsOrganization_AndCancelsItsWaitingTurn()
+    {
+        using var harness = new TreeFixture();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        SeededTree purged = SeedTree(harness, ORG_A, JOB, withAgentEvidence: false);
+        SeededTree neighbour = SeedTree(harness, ORG_A, OTHER_JOB, withAgentEvidence: false);
+        AgentConversation ofPurged = AddReportConversation(harness, purged.Execution.Id);
+        AgentConversation ofNeighbour = AddReportConversation(harness, neighbour.Execution.Id);
+        AgentConversation ofAnotherOrganization = AddReportConversation(harness, purged.Execution.Id, ORG_B);
+        _ = await harness.Context.SaveChangesAsync(ct);
+        harness.Context.ChangeTracker.Clear();
+
+        CleanupResult result = await harness.Service.PurgeExecutionTreesAsync(ORG_A, [purged.Execution.Id], ct);
+
+        Assert.Empty(result.Errors);
+        AgentConversation ended = await harness.Context.AgentConversations.Include(c => c.Turns).SingleAsync(c => c.Id == ofPurged.Id, ct);
+        Assert.NotNull(ended.EndedAt);
+        AgentConversationTurn waiting = Assert.Single(ended.Turns);
+        Assert.Equal(AgentConversationTurnStatus.Cancelled, waiting.Status);
+        Assert.Equal(AgentConversationTurnErrors.CONVERSATION_ENDED, waiting.Error);
+
+        AgentConversation kept = await harness.Context.AgentConversations.Include(c => c.Turns).SingleAsync(c => c.Id == ofNeighbour.Id, ct);
+        Assert.Null(kept.EndedAt);
+        Assert.Equal(AgentConversationTurnStatus.Queued, Assert.Single(kept.Turns).Status);
+        Assert.Null((await harness.Context.AgentConversations.SingleAsync(c => c.Id == ofAnotherOrganization.Id, ct)).EndedAt);
+    }
+
+    private static AgentConversation AddReportConversation(TreeFixture harness, string executionId, string organizationId = ORG_A)
+    {
+        var conversation = new AgentConversation
+        {
+            OrganizationId = organizationId,
+            UserId = "analyst",
+            Purpose = ReportAgentConversation.PURPOSE,
+            SubjectId = executionId,
+            ModelId = "claude-sonnet-5-5",
+        };
+        conversation.Turns.Add(new AgentConversationTurn
+        {
+            ConversationId = conversation.Id,
+            UserId = "analyst",
+            Number = 1,
+            UserMessage = "Why is the fee 2%?",
+            ModelId = conversation.ModelId,
+        });
+        _ = harness.Context.AgentConversations.Add(conversation);
+
+        return conversation;
+    }
+
+    [Fact]
+    public async Task APurgedParagraphRemovedOnItsOwn_KeepsItsRevisions_AndARunPurgeLeavesAnotherOrganizationsRevisions()
+    {
+        using var harness = new TreeFixture();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        SeededTree tree = SeedTree(harness, ORG_A, JOB, withAgentEvidence: false);
+        _ = await harness.Context.SaveChangesAsync(ct);
+        tree.Paragraph.IsDeleted = true;
+        tree.Paragraph.DeletedAt = DateTime.UtcNow.AddDays(-30);
+        _ = harness.Context.ReportParagraphRevisions.Add(new ReportParagraphRevision
+        {
+            OrganizationId = ORG_B,
+            WorkflowExecutionId = tree.Execution.Id,
+            ReportParagraphId = "another-organizations-paragraph",
+            UserId = "analyst",
+        });
+        _ = await harness.Context.SaveChangesAsync(ct);
+        harness.Context.ChangeTracker.Clear();
+
+        CleanupResult cleanup = await harness.Service.CleanupAsync(ORG_A, retentionDays: 7, ct);
+
+        Assert.Empty(cleanup.Errors);
+        Assert.Equal(0, await harness.Context.ReportParagraphs.IgnoreQueryFilters().CountAsync(p => p.Id == tree.Paragraph.Id, ct));
+        Assert.Equal(1, await harness.Context.ReportParagraphRevisions.CountAsync(r => r.ReportParagraphId == tree.Paragraph.Id, ct));
+
+        CleanupResult purge = await harness.Service.PurgeExecutionTreesAsync(ORG_A, [tree.Execution.Id], ct);
+
+        Assert.Empty(purge.Errors);
+        Assert.Equal(0, await harness.Context.ReportParagraphRevisions.CountAsync(r => r.OrganizationId == ORG_A, ct));
+        Assert.Equal(1, await harness.Context.ReportParagraphRevisions.CountAsync(r => r.OrganizationId == ORG_B, ct));
+    }
+
     private static async Task AssertTreeGoneAsync(TreeFixture harness, SeededTree tree, CancellationToken ct)
     {
         UserDataDbContext db = harness.Context;
@@ -197,6 +282,7 @@ public class SoftDeleteCleanupServiceExecutionTreeTests
         Assert.Equal(0, await db.WorkflowReports.IgnoreQueryFilters().CountAsync(r => r.WorkflowExecutionId == tree.Execution.Id, ct));
         Assert.Equal(0, await db.ReportSections.IgnoreQueryFilters().CountAsync(s => s.WorkflowReportId == tree.Report.Id, ct));
         Assert.Equal(0, await db.ReportParagraphs.IgnoreQueryFilters().CountAsync(p => p.Id == tree.Paragraph.Id, ct));
+        Assert.Equal(0, await db.ReportParagraphRevisions.IgnoreQueryFilters().CountAsync(r => r.ReportParagraphId == tree.Paragraph.Id, ct));
         Assert.Equal(0, await db.DocumentInfos.IgnoreQueryFilters().CountAsync(di => di.JobId == tree.Execution.JobId, ct));
         Assert.Equal(0, await db.Documents.IgnoreQueryFilters().CountAsync(d => d.Id == tree.OutputDocument.Id, ct));
         Assert.Equal(0, await db.Pages.IgnoreQueryFilters().CountAsync(p => p.DocumentId == tree.OutputDocument.Id, ct));
@@ -220,6 +306,7 @@ public class SoftDeleteCleanupServiceExecutionTreeTests
         Assert.Equal(1, await db.WorkflowExecutionLogs.IgnoreQueryFilters().CountAsync(l => l.WorkflowExecutionId == tree.Execution.Id, ct));
         Assert.Equal(1, await db.WorkflowReports.IgnoreQueryFilters().CountAsync(r => r.WorkflowExecutionId == tree.Execution.Id, ct));
         Assert.Equal(1, await db.ReportParagraphs.IgnoreQueryFilters().CountAsync(p => p.Id == tree.Paragraph.Id, ct));
+        Assert.Equal(1, await db.ReportParagraphRevisions.IgnoreQueryFilters().CountAsync(r => r.ReportParagraphId == tree.Paragraph.Id, ct));
         Assert.Equal(1, await db.DocumentInfos.IgnoreQueryFilters().CountAsync(di => di.JobId == tree.Execution.JobId && di.DocumentId == tree.OutputDocument.Id, ct));
         Assert.Equal(1, await db.Documents.IgnoreQueryFilters().CountAsync(d => d.Id == tree.OutputDocument.Id, ct));
         Assert.Equal(1, await db.Pages.IgnoreQueryFilters().CountAsync(p => p.DocumentId == tree.OutputDocument.Id, ct));
@@ -284,6 +371,15 @@ public class SoftDeleteCleanupServiceExecutionTreeTests
         reportSection.Add(paragraph);
         report.Sections.Add(reportSection);
         _ = db.WorkflowReports.Add(report);
+        _ = db.ReportParagraphRevisions.Add(new ReportParagraphRevision
+        {
+            OrganizationId = organizationId,
+            WorkflowExecutionId = execution.Id,
+            ReportParagraphId = paragraph.Id,
+            UserId = "analyst",
+            OldContent = "Management fee: 1.4%",
+            NewContent = paragraph.Content,
+        });
 
         var log = new WorkflowExecutionLog
         {

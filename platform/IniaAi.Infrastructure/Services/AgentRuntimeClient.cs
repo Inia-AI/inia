@@ -64,13 +64,14 @@ public partial class AgentRuntimeClient : IAgentRuntimeClient
     private const string ADMISSION_BODY_SHUTTING_DOWN = "shutting down";
     private const string ADMISSION_BODY_CAPACITY = "capacity";
     private const int ADMISSION_REASON_MAX_CHARS = 200;
+    private const int START_BODY_SKELETON_BYTES = 16_384;
     private const double RETRY_AFTER_JITTER_RATIO = 0.2;
 
     // The runtime clamps its own advertisement at 300 s (admission-queue.ts MAX_RETRY_AFTER_SECONDS),
     // so anything past this is out of contract rather than a saturated pool talking.
     private static readonly TimeSpan _retryAfterCap = TimeSpan.FromSeconds(300);
 
-    private static readonly ConditionalWeakTable<AgentRunStartRequest, ArrayBufferWriter<byte>> _serializedStartBodies = new();
+    private static readonly ConditionalWeakTable<AgentRunStartRequest, AgentRunStartContent> _serializedStartBodies = new();
 
     // Mirrors the runtime's admission rules (run-documents.ts): staged-input names share one
     // pattern and one namespace across documents and skill files, "manifest.json" is the skills
@@ -117,16 +118,16 @@ public partial class AgentRuntimeClient : IAgentRuntimeClient
             return invalid;
         }
 
-        ArrayBufferWriter<byte> serializedBody = _serializedStartBodies.GetValue(request, SerializeStartBody);
+        AgentRunStartContent serializedBody = _serializedStartBodies.GetValue(request, SerializeStartBody);
 
         ErrorOr<(AgentRunMonitor Monitor, HttpStatusCode StatusCode)> response = await SendAsync(
-            () => _httpClient.PostAsync(RUNS_PATH, MeasuredContent(serializedBody), cancellationToken),
+            () => _httpClient.PostAsync(RUNS_PATH, serializedBody, cancellationToken),
             request.ExecutionId,
             cancellationToken);
 
         // Only an admission refusal re-posts this instance, so any other outcome is the last
-        // use of the cached body — dropping it now releases what can be ~85 MiB of base64 for
-        // a continuation start instead of pinning it for as long as the caller polls the run.
+        // use of the cached body, so dropping it now releases the body's skeleton and its hold on
+        // the files' bytes instead of pinning them for as long as the caller polls the run.
         if (!response.IsError || !AgentRunAdmissionErrors.IsAdmissionRefusal(response.FirstError.Code))
         {
             _ = _serializedStartBodies.Remove(request);
@@ -137,19 +138,14 @@ public partial class AgentRuntimeClient : IAgentRuntimeClient
 
     /// <summary>
     /// The caller's admission patience re-posts the same request instance until a slot frees, and
-    /// each attempt would otherwise rebuild the whole body — re-base64-ing every skill file and
-    /// re-copying every document. Keyed by instance, so a retry pass, which builds its own
-    /// request, still serializes fresh.
+    /// each attempt would otherwise rebuild the body's skeleton and re-base64 every skill file.
+    /// Keyed by instance, so a retry pass, which builds its own request, still serializes fresh.
+    /// The files' bytes are encoded into the request stream as it is sent
+    /// (<see cref="AgentRunStartContent"/>), so the body is never held whole.
     /// </summary>
-    private static ArrayBufferWriter<byte> SerializeStartBody(AgentRunStartRequest request)
+    private static AgentRunStartContent SerializeStartBody(AgentRunStartRequest request)
     {
-        // Sized up front: the body is dominated by base64 (4/3 of the decoded bytes), and the
-        // default empty buffer would double its way up through LOH copies to reach it.
-        long decodedBytes = AgentRunInputCapacity.StartRequestBytes(request)
-            + (request.Continuation?.SessionBundle.Length ?? 0);
-        int sizeHint = (int)Math.Min(int.MaxValue - 1024, (decodedBytes * 4 / 3) + 16_384);
-
-        return SerializeToBuffer(sizeHint, new StartRunRequestBody(
+        return AgentRunStartContent.Build(() => SerializeToBuffer(START_BODY_SKELETON_BYTES, new StartRunRequestBody(
             request.ExecutionId,
             request.Prompt,
             request.RunToken,
@@ -186,7 +182,7 @@ public partial class AgentRuntimeClient : IAgentRuntimeClient
                         file.Path,
                         file.Content,
                         file.Sha256)).ToList()),
-            AdmissionClassOf(request.AdmissionClass)));
+            AdmissionClassOf(request.AdmissionClass))).WrittenMemory);
     }
 
     private static string? AdmissionClassOf(AgentRunAdmissionClass? admissionClass)
@@ -976,8 +972,8 @@ public partial class AgentRuntimeClient : IAgentRuntimeClient
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DocumentClass);
 
     /// <summary>
-    /// Streams raw bytes into the wire's base64 string without materializing the intermediate
-    /// .NET string — at the 200 MiB document budget that string alone would be ~533 MiB.
+    /// A file's bytes as the wire's base64 string. In a run start the bytes are encoded into the
+    /// request stream as it is sent (<see cref="AgentRunStartContent"/>), never into a .NET string.
     /// </summary>
     private sealed class Base64ContentJsonConverter : JsonConverter<ReadOnlyMemory<byte>>
     {
@@ -988,7 +984,7 @@ public partial class AgentRuntimeClient : IAgentRuntimeClient
 
         public override void Write(Utf8JsonWriter writer, ReadOnlyMemory<byte> value, JsonSerializerOptions options)
         {
-            writer.WriteBase64StringValue(value.Span);
+            AgentRunStartContent.Write(writer, value);
         }
     }
 

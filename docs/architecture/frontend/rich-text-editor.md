@@ -6,7 +6,7 @@ description: "Documents the TipTap v3 rich-text editor of report paragraphs: whe
 
 # Rich Text Editing (TipTap)
 
-**On this page:** Where it is used · Contract · Extensions · Saved markup · Toolbar · Relationship to `KeyValueEditor` · See also
+**On this page:** Where it is used · Contract · Saving and a refused save · Extensions · Saved markup · Toolbar · Relationship to `KeyValueEditor` · See also
 
 The frontend embeds a single rich-text editor built on [TipTap](https://tiptap.dev) v3 (ProseMirror). It lives at `src/components/organisms/TiptapEditor/TiptapEditor.vue` and is used to edit workflow content blocks inline. The editor reads and writes **HTML** — it is not a Markdown editor.
 
@@ -34,7 +34,7 @@ The `useEditor` prop on `WorkflowContent` defaults to `true`, so the rich editor
 A keyboard user can reach every action that a pointer user can reach on a report paragraph:
 
 - `WorkflowElementWrapper`'s action strip (**Explore Analysis**, **Edit paragraph**, **Copy paragraph**, **Remove paragraph**) is made of native buttons, in Tab order, shown while focus is anywhere inside the paragraph. The wrapper itself is not clickable and no longer shows a pointer cursor.
-- **Explore Analysis** asks about the passage selected in its own paragraph, the same question the highlight popup's **Explore** asks, so a selection made without the mouse reaches it too. A selection elsewhere on the page is ignored. Feedback on a selection is in the report's **Actions** menu, which quotes the selection ([Report feedback](../../features/report-feedback.md#where-it-happens)).
+- **Explore Analysis** shows only while the organization can explore or refine; where Inia is on it has neither, so the strip is **Edit paragraph**, **Copy paragraph** and **Remove paragraph**. **Explore Analysis** asks about the passage selected in its own paragraph, the same question the highlight popup's **Explore** asks, so a selection made without the mouse reaches it too. A selection elsewhere on the page is ignored. Feedback on a selection is in the report's **Actions** menu, which quotes the selection ([Report feedback](../../features/report-feedback.md#where-it-happens)).
 - The sources count beside a paragraph is a button named for its count, such as **2 sources**, with a 24px target. Its tooltip lists the sources on focus as it does on hover.
 - The confidence bar shows while focus is inside the paragraph, as it does on hover, and its accessible name gives the figure.
 
@@ -54,6 +54,19 @@ The editing surface carries `role="textbox"`, `aria-label` and `aria-multiline="
 TipTap normalizes a document as soon as any transaction runs, even one that only moves focus: StarterKit's trailing-node plugin appends an empty paragraph when the last block is not a paragraph, such as a table or a list. `onUpdate` emits only when the root transaction changed the document, so opening the editor and pressing **Save** without an edit saves none of that normalization. The first real edit saves the editor's HTML in the shape [Saved markup](#saved-markup) describes.
 
 External updates are reconciled in a `watch` on `modelValue`: when the incoming value differs from the HTML the editor last emitted or was given, it calls `setContent(markTextRuns(newValue), { emitUpdate: false })`, so applying a fresh value does not re-trigger `update:modelValue` and loop. The comparison is with that remembered value, not with `editor.getHTML()`, because the emitted value is reshaped: comparing with `getHTML()` would reload the content, and move the caret, on every keystroke.
+
+## Saving and a refused save
+
+The report read gives each paragraph a `baseSha256`, the hash of its content as read ([Report Paragraph](../../reference/api/reports.md#report-paragraph-reportparagraphdto)). The editor keeps the base it opened on, from **Edit paragraph**, **Edit heading** or an accepted refinement, and **Save** sends that copy with the text, even when the report is read again while the editor is open. `WorkflowDetails` binds its save handler to `WorkflowElement` as the `onSave` prop (`:on-save`) rather than an event, so `WorkflowContent` waits for the answer:
+
+- **Written.** The editor closes, and the report's sections are read again.
+- **Refused.** The platform refuses a save from a stale base with `409` when the paragraph changed after the editor opened, for example in another window. The editor stays open with the typed text and the platform's message shows under it, in an alert region that is in place from the moment the editor opens. The sections are read again, and the editor takes the paragraph's current base from the refusal (`baseSha256` in its body), so a second **Save** replaces the newer text. Any other failure keeps the base it had. **Cancel** shows the paragraph as it is now. With no message from the platform the editor says the edit was not saved and to save again.
+- **Removed elsewhere.** A paragraph whose editor is open stays on the page until the editor closes, also when someone else removed it and the sections no longer hold it: `WorkflowDetails` keeps it by id while `WorkflowContent` reports its editor open, and an editor that leaves the page, for example when the analyst opens another section, reports itself closed. Its **Save** shows "This paragraph was removed, so your edit was not saved. Copy your text before you close the editor."
+- **Remove.** **Remove paragraph** sends the base the paragraph was last read with, as a query value. A refused **Remove paragraph** leaves the paragraph in place and shows the platform's message as a toast; the sections are read again.
+
+While no editor is open, a paragraph follows the report as it is read again, so it shows the text that another window saved.
+
+Before a save, an image address on the page's own origin becomes relative (`withOwnOriginAddressesRelative`), because the platform cannot see the page's origin and keeps only relative and inline pictures. The platform stores what a save sends as the viewer shows it: every tag outside the allowlist that `renderContent` applies is stored as escaped text, script-like names included, and the text is otherwise stored as sent when nothing goes ([Update Report Paragraph](../../reference/api/reports.md#update-report-paragraph)). Both apps test that allowlist against the same cases, `report-html-allowlist.json`, kept identical in `src/lib/fixtures/` here and in `platform/IniaAi.Application.UnitTests/ReportAgent/Fixtures/` of the platform. The platform also drops a numerical citation whose `<fact id>` marker the edit removed.
 
 ## Extensions
 
@@ -110,7 +123,7 @@ A citation's id is looked up among the citations of its own paragraph, so a cita
 
 **Display.** `renderContent` (`src/lib/renderContent.ts`) allow-lists `caption`, `colgroup`, `col` and `tfoot` beside the other table and layout tags, and DOMPurify keeps `class`, `style` and `title`, so the report shows the saved markup as it was saved.
 
-**Citations after a save.** An edit sends only the paragraph's content: the platform's paragraph update replaces the content and leaves the paragraph's citation list as it was. Each saved `<fact>` keeps its id, so the report page decorates it again and its popover and source chain reach the same passages ([Source chain and citations](source-chain-and-citations.md)). The Word and Markdown exports strip the citation tags with `FactTags.Strip`, as they do for a section never edited.
+**Citations after a save.** An edit sends only the paragraph's content: the platform's paragraph update replaces the content and keeps every citation whose marker is still in it, with every broad citation. Each saved `<fact>` keeps its id, so the report page decorates it again and its popover and source chain reach the same passages ([Source chain and citations](source-chain-and-citations.md)). The Word and Markdown exports strip the citation tags with `FactTags.Strip`, as they do for a section never edited.
 
 What an edit still changes:
 

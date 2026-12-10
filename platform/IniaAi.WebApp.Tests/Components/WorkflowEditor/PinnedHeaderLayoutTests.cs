@@ -7,6 +7,8 @@ using IniaAi.Testing;
 using IniaAi.WebApi.Contracts.Responses.WorkflowVersions;
 using IniaAi.WebApp.Components.WorkflowEditor.Components;
 using IniaAi.WebApp.Components.WorkflowEditor.State;
+using IniaAi.WebApp.Services;
+using Microsoft.Extensions.DependencyInjection;
 using MudBlazor.Services;
 using MudPopoverProvider = MudBlazor.MudPopoverProvider;
 using Block = IniaAi.Domain.Entities.Workflows.Blocks.Block;
@@ -23,6 +25,8 @@ public partial class PinnedHeaderLayoutTests : BunitContext
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         _ = Services.AddMudServices();
+        _ = Services.AddSingleton(TimeProvider.System);
+        _ = Services.AddScoped<AgeClock>();
         _ = Render<MudPopoverProvider>();
     }
 

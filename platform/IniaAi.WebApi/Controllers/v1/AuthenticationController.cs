@@ -875,7 +875,7 @@ public class AuthenticationController : ApiController
         }
         catch (InvalidJwtException ex)
         {
-            _logger.LogWarning("Google token validation failed: {Message}", ex.Message);
+            _logger.LogWarning("Google token validation failed: {ErrorMessage}", ex.Message);
             return (null, BadRequest(new { error = "invalid_token", error_description = "Invalid Google credential." }));
         }
 

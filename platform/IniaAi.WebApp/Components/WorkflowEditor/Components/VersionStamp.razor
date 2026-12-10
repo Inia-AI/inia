@@ -1,9 +1,13 @@
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
+@implements IDisposable
+@inject AgeClock AgeClock
+
 @* Shared, theme-aware "who / when / version" byline used by the editor header chip, the
    per-block last-changed strip, and the saved-versions list, so all three read identically. *@
 
 <span class="d-inline-flex align-center flex-wrap mud-text-secondary @Class" style="gap: 2px 8px; line-height: 1.5;">
     <MudIcon Icon="@Icon" Color="Color.Inherit" Size="Size.Small" Style="font-size: 1.05rem;" />
-    <MudText Typo="Typo.caption" Color="Color.Inherit" Class="ma-0">@LabelText</MudText>
+    <MudText Typo="Typo.caption" Color="Color.Inherit" Class="ma-0">@_label</MudText>
     @if (HasCode)
     {
         <MudTooltip Text="Version fingerprint — the same content carries this code on every deployment.">
@@ -20,6 +24,8 @@
 </span>
 
 @code {
+    private string _label = string.Empty;
+
     [Parameter, EditorRequired]
     public DateTime When { get; set; }
 
@@ -46,39 +52,37 @@
     {
         get
         {
-            string when = Relative(When);
+            string when = AgeWords.Of(When, AgeClock.NowUtc);
             string head = string.IsNullOrEmpty(Verb) ? when : $"{Verb} {when}";
             return HasAuthor ? $"{head} by {Author}" : head;
         }
     }
 
-    private static string Relative(DateTime utc)
+    protected override void OnInitialized()
     {
-        TimeSpan elapsed = DateTime.UtcNow - utc;
+        AgeClock.MovedOn += ReadTheAgeAgain;
+    }
 
-        if (elapsed.TotalMinutes < 1)
+    protected override void OnParametersSet()
+    {
+        _label = LabelText;
+    }
+
+    private void ReadTheAgeAgain()
+    {
+        _ = InvokeAsync(() =>
         {
-            return "just now";
-        }
+            string label = LabelText;
+            if (label != _label)
+            {
+                _label = label;
+                StateHasChanged();
+            }
+        });
+    }
 
-        if (elapsed.TotalMinutes < 60)
-        {
-            int minutes = (int)elapsed.TotalMinutes;
-            return minutes == 1 ? "1 minute ago" : $"{minutes} minutes ago";
-        }
-
-        if (elapsed.TotalHours < 24)
-        {
-            int hours = (int)elapsed.TotalHours;
-            return hours == 1 ? "1 hour ago" : $"{hours} hours ago";
-        }
-
-        if (elapsed.TotalDays < 7)
-        {
-            int days = (int)elapsed.TotalDays;
-            return days == 1 ? "yesterday" : $"{days} days ago";
-        }
-
-        return utc.ToString("d MMM yyyy") + " UTC";
+    public void Dispose()
+    {
+        AgeClock.MovedOn -= ReadTheAgeAgain;
     }
 }

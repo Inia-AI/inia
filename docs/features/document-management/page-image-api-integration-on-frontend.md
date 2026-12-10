@@ -33,9 +33,11 @@ It revokes the object URL when `active` turns false, before it loads another pag
 `PagePreviewDialog` (`src/components/organisms/PagePreviewDialog/PagePreviewDialog.vue`) shows one cited page. It is built on the shared `ui/dialog`. `SourceChainPanel.vue`, which `App.vue` mounts once, hosts the one instance and opens it:
 
 - from the panel's own document rows, and
-- from a fact tooltip's page button: `useFactTooltip` dispatches `PAGE_PREVIEW_EVENT` (`page-preview:open`, `src/utils/pagePreviewEvents.ts`) with the page id, the title, the button that opened it, and the fact as a fallback.
+- from a fact tooltip's page button: `useFactTooltip` dispatches `PAGE_PREVIEW_EVENT` (`page-preview:open`, `src/utils/pagePreviewEvents.ts`) with the page id, the title, the button that opened it, and the fact, both as a fallback for focus and as the figure Inia can be asked about.
 
 The dialog's title is the document name and page, and also the image's alt text. While the request runs it shows **Loading...**; then the image, the page's text in a `<pre>`, or the error. Focus moves into the dialog and stays there. Escape or **Close** returns focus to the opener, or to the fallback when the opener is gone. A fact tooltip stays open under the dialog: while `isPagePreviewOpen()` holds, the tooltip ignores Escape and clicks.
+
+When the fact sits in a report whose Inia workspace can open, the dialog also offers **Ask Inia about this** under its title, and focus still opens on **Close**. Choosing it closes the dialog and opens the workspace with the figure and the page as the place, instead of returning focus to the opener ([Inia Workspace](../../architecture/frontend/inia-workspace.md#opening-the-workspace)).
 
 ## The page reader's original panel
 

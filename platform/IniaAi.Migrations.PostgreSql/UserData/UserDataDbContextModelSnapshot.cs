@@ -19,7 +19,7 @@ namespace IniaAi.Migrations.PostgreSql.UserData
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("UserData")
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -476,6 +476,10 @@ namespace IniaAi.Migrations.PostgreSql.UserData
 
                     b.HasIndex("OrganizationId", "IsDeleted");
 
+                    b.HasIndex("OrganizationId", "FundId", "ReportingDate")
+                        .IsUnique()
+                        .HasFilter("\"FundId\" IS NOT NULL AND \"ReportingDate\" IS NOT NULL AND \"ErrorMessage\" IS NULL AND \"IsDeleted\" = false");
+
                     b.ToTable("PrivateEquityMonitoringObservations", "UserData");
                 });
 
@@ -518,6 +522,49 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.HasIndex("PrivateEquityMonitoringObservationId");
 
                     b.ToTable("PrivateEquityMonitoringObservationAudits", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservationJob", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeletedByUserId")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("JobId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("PrivateEquityMonitoringObservationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedByUserId")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobId");
+
+                    b.HasIndex("PrivateEquityMonitoringObservationId", "JobId")
+                        .IsUnique();
+
+                    b.ToTable("PrivateEquityMonitoringObservationJobs", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", b =>
@@ -570,6 +617,8 @@ namespace IniaAi.Migrations.PostgreSql.UserData
 
                     b.HasIndex("LastActivityAt");
 
+                    b.HasIndex("OrganizationId", "Purpose", "SubjectId");
+
                     b.HasIndex("UserId", "Purpose", "SubjectId");
 
                     b.ToTable("AgentConversations", "UserData");
@@ -621,6 +670,9 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int?>("LimitReached")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ModelId")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -628,6 +680,9 @@ namespace IniaAi.Migrations.PostgreSql.UserData
 
                     b.Property<int>("Number")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PrunedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("ResumedSession")
                         .HasColumnType("boolean");
@@ -645,6 +700,10 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Property<int>("Status")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
+
+                    b.Property<string>("StoppedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
 
                     b.Property<string>("UserId")
                         .IsRequired()
@@ -1555,6 +1614,33 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.HasIndex("EmbeddingVectorId");
 
                     b.ToTable("Pages", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportAgentTurn", b =>
+                {
+                    b.Property<string>("TurnId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("CitationsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ConversationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PlaceJson")
+                        .HasColumnType("text");
+
+                    b.HasKey("TurnId");
+
+                    b.HasIndex("ConversationId");
+
+                    b.ToTable("ReportAgentTurns", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.ReportFeedback.ReportFeedbackItem", b =>
@@ -3628,6 +3714,17 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
+                    b.Property<DateTime?>("ReportAgentMonthlySpendCapSetAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReportAgentMonthlySpendCapSetByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<decimal?>("ReportAgentMonthlySpendCapUsd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<int>("SignatureReviewThreshold")
                         .HasColumnType("integer");
 
@@ -4761,6 +4858,86 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.HasIndex("SectionId");
 
                     b.ToTable("ReportParagraphs", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.WorkflowExecutions.ReportParagraphRevision", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Explanation")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FigureSources")
+                        .HasColumnType("text");
+
+                    b.Property<string>("NewContent")
+                        .HasColumnType("text");
+
+                    b.Property<string>("NewSubtitle")
+                        .HasColumnType("text");
+
+                    b.Property<string>("NewTitle")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OldContent")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OldSubtitle")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OldTitle")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OrganizationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("Origin")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProposalSetId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("ReportParagraphId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Request")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SeenSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("TurnId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("WorkflowExecutionId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReportParagraphId");
+
+                    b.HasIndex("OrganizationId", "WorkflowExecutionId");
+
+                    b.ToTable("ReportParagraphRevisions", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.WorkflowExecutions.ReportSection", b =>
@@ -6470,6 +6647,17 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Navigation("PrivateEquityMonitoringObservation");
                 });
 
+            modelBuilder.Entity("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservationJob", b =>
+                {
+                    b.HasOne("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservation", "Observation")
+                        .WithMany("ContributingJobs")
+                        .HasForeignKey("PrivateEquityMonitoringObservationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Observation");
+                });
+
             modelBuilder.Entity("IniaAi.Domain.Entities.AgentRuntime.AgentConversationTurn", b =>
                 {
                     b.HasOne("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", "Conversation")
@@ -6632,6 +6820,17 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Navigation("Document");
 
                     b.Navigation("EmbeddingVector");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportAgentTurn", b =>
+                {
+                    b.HasOne("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", "Conversation")
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.SelfServe.CreditEntry", b =>
@@ -7167,6 +7366,8 @@ namespace IniaAi.Migrations.PostgreSql.UserData
             modelBuilder.Entity("IniaAi.Domain.Business.Reporting.PrivateEquityMonitoringObservation", b =>
                 {
                     b.Navigation("Allocations");
+
+                    b.Navigation("ContributingJobs");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.AgentRuntime.AgentConversation", b =>

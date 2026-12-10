@@ -11,6 +11,7 @@
 @using IniaAi.Domain.Entities.Counterparties
 @using IniaAi.Domain.Specifications.Counterparties
 @using IniaAi.Services.Jobs
+@using Microsoft.AspNetCore.Components.Sections
 
 @inject AppState AppState
 @inject ILogger<WorkflowDesignerPage> Logger
@@ -21,7 +22,9 @@
 @inject IJobsService JobService
 @inject IServiceProvider ServiceProvider;
 
-<PageTitle>Inia AI - Workflow Editor</PageTitle>
+<PageTitle>@DesignerPages.Title(DesignerPages.GENERIC_PAGE_NAME)</PageTitle>
+
+<SectionOutlet SectionName="@DesignerPages.HEADING_SECTION" />
 
 <MudGrid Justify="Justify.FlexStart"
          Spacing="2"

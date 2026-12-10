@@ -119,4 +119,16 @@ describe('DefaultLayout version line', () => {
     expect(text).toContain('Frontend Version:')
     expect(text).toContain('2.3.4')
   })
+
+  it('ends the page with the overlays, so the room an overlay keeps at the foot of the page lies below the version lines', async () => {
+    vi.stubEnv('VITE_VERSION', '2.3.4')
+    vi.resetModules()
+    const [{ default: BuiltLayout }, { extensionPoints }] = await Promise.all([import('./DefaultLayout.vue'), import('@/modules/extensionPoints')])
+    extensionPoints.overlays.push(defineComponent({ render: () => h('div', { 'data-testid': 'overlay-room' }) }))
+
+    const main = mount(BuiltLayout, { global: { stubs: { IniaIcon: true, ThemeToggle: true } } }).get('main').element
+
+    expect(main.lastElementChild?.getAttribute('data-testid')).toBe('overlay-room')
+    expect(main.querySelector('.version-info')).not.toBeNull()
+  })
 })

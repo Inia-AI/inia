@@ -198,7 +198,7 @@ All tokens are CSS custom properties defined twice in `src/assets/main.css`: onc
 | Layer backgrounds | `--bg-0`, `--bg-1`, `--bg-2` | `#f6f2ec / #ffffff / #ebe7e0` → `#112434 / #1a3850 / #244c6d` |
 | Strokes | `--stroke`, `--stroke-hover`, `--divider` | translucent slate and `#a5b4c0` → translucent navy and `#43627c` |
 | Text | `--text-primary`, `--text-secondary`, `--text-muted` (`--text-tertiary` is an alias of it) | `#1a3850 / #47657d / #546878` → `#f6f2ec / #b4c3cf / #b0bdc8` |
-| Live agent mark | `--presence` | `#1565b8` → `#6ea8dc` |
+| Live agent mark | `--presence`, and `--presence-ink` for a mark drawn on it | `#1565b8 / #ffffff` → `#6ea8dc / #112434` |
 | Brand pair | `--accent-indigo-from`, `--accent-indigo-to` | `#1a3850 / #015294` → `#c0d5ea / #f6f2ec` |
 | Radii | `--radius-panel` 14px, `--radius-card` 12px, `--radius-button` 10px, `--radius-small` 8px | same both modes |
 | Spacing (8px scale) | `--spacing-xs` 8 / `-sm` 16 / `-md` 24 / `-lg` 32 / `-xl` 48 px | same both modes |

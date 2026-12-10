@@ -7,10 +7,15 @@ namespace IniaAi.Configuration.Platform;
 /// <see cref="Enabled"/> is set and the agent runtime is enabled too
 /// (<see cref="AgentRuntimeSettings.Enabled"/>); either off hides it.
 /// </summary>
-public class EditorAgentSettings
+public class EditorAgentSettings : AgentMessageSettings
 {
     public const string SECTION_NAME = "PlatformSettings:EditorAgent";
     public const string DEFAULT_EXPERT_MODEL = "us.anthropic.claude-opus-5-5";
+
+    public EditorAgentSettings()
+    {
+        DeadlineMinutesPerMessage = 15;
+    }
 
     public bool Enabled { get; set; } = false;
 
@@ -57,13 +62,6 @@ public class EditorAgentSettings
     public int MaxReportDocumentMegabytes { get; set; } = 50;
 
     /// <summary>
-    /// Per-message fuses. Each is clamped to the runtime's ceiling when the runtime has published
-    /// one, so a deployment with a lower ceiling never sees a refused start.
-    /// </summary>
-    [Range(typeof(decimal), "0.01", "1000")]
-    public decimal MaxBudgetUsdPerMessage { get; set; } = 3m;
-
-    /// <summary>
     /// An organization's daily batch of agent spend, in USD, when its own
     /// <c>Organization.EditorAgentDailySpendBatchUsd</c> is unset. Once the organization's
     /// spend today (UTC) reaches its batches, the next message warns, and the user may unlock
@@ -72,19 +70,9 @@ public class EditorAgentSettings
     [Range(typeof(decimal), "0.01", "100000")]
     public decimal DailySpendBatchUsd { get; set; } = 50m;
 
+    /// <summary>The most agent turns one message may take, held under the runtime's ceiling.</summary>
     [Range(1, 1000)]
     public int MaxTurnsPerMessage { get; set; } = 60;
-
-    [Range(1, 240)]
-    public int DeadlineMinutesPerMessage { get; set; } = 15;
-
-    /// <summary>How long a message waits for a free runtime slot before it fails.</summary>
-    [Range(0, 3600)]
-    public int AdmissionPatienceSeconds { get; set; } = 120;
-
-    /// <summary>The reasoning effort every message runs at.</summary>
-    [Required]
-    public string Effort { get; set; } = "medium";
 
     /// <summary>
     /// Used only when the runtime allowlist holds neither the platform's advanced nor its basic

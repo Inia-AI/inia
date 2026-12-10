@@ -19,6 +19,23 @@ public static class ContractFixture
     public const string EDITABLE_WORKBOOK = "Templates/editable-workbook.xlsx";
     public const string PRINT_SCALED_WORKBOOK = "Excel/print-scaled.xlsx";
     public const string NO_VISIBLE_SHEET_WORKBOOK = "Excel/no-visible-sheet.xlsx";
+
+    /// <summary>
+    /// A workbook as an agent leaves it after an edit in the run sandbox. Sheet1 holds the inline text
+    /// "Net capital" in A1, 412618 in B1, <c>=B1*2</c> in C1 with its stored result 825236, and
+    /// <c>=_xlfn.BITAND(1023,768)</c> in D1 with its stored result 768: LibreOffice calculates BITAND and
+    /// ClosedXML does not, so a ClosedXML reader shows 768 only by reading the stored result. A2 keeps the
+    /// shared string "Total assets" of the base. ClosedXML 0.105.1 saved the base, with "Total assets" in A2
+    /// and 1000 in B2; then, in the agent runtime image v0.4.9,
+    /// <c>xlsx-edit in.xlsx edited.xlsx --text "Sheet1!A1" "Net capital" --set "Sheet1!B1" 412618 --set "Sheet1!C1" "=B1*2" --set "Sheet1!D1" "=_xlfn.BITAND(1023,768)"</c>
+    /// and <c>xlsx-recalc edited.xlsx --baseline in.xlsx --write-back out.xlsx</c>.
+    /// </summary>
+    public const string EDITED_IN_PLACE_WORKBOOK = "Excel/edited-in-place.xlsx";
+    public const string EDITED_IN_PLACE_TEXT = "Net capital";
+    public const string EDITED_IN_PLACE_SHARED_TEXT = "Total assets";
+    public const int EDITED_IN_PLACE_NUMBER = 412618;
+    public const int EDITED_IN_PLACE_FORMULA_RESULT = 825236;
+    public const int EDITED_IN_PLACE_STORED_ONLY_RESULT = 768;
     public const string FILLABLE_WORD_DOCUMENT = "Templates/fillable-document.docx";
     public const string FILLABLE_MACRO_WORD_DOCUMENT = "Templates/fillable-document.docm";
     public const string PROTECTED_WORKBOOK = "Excel/encrypted.xlsx";

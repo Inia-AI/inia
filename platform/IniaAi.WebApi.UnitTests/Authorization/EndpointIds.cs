@@ -27,6 +27,7 @@ public enum IdKind
     Token,
     NotAnId,
     Other,
+    ReportMessage,
 }
 
 /// <param name="Kind">The kind of object the parameter names.</param>
@@ -116,6 +117,8 @@ public static class EndpointIds
         ["WorkflowExecutionsGraph.QueryProvenance:runId"] = new(IdKind.Report, "run's organization compared with the caller's, GraphQueryService.cs:124"),
         ["WorkflowExecutionsGraph.ValidateTarget:runId"] = new(IdKind.Report, "run's organization compared with the caller's, GraphQueryService.cs:124"),
         ["WorkflowExecutionsGraph.ValidateTarget:targetTag"] = new(IdKind.NotAnId, "a block tag looked up inside the run already checked, GraphQueryService.cs:150"),
+        ["WorkflowReports.CancelReportAgentMessage:id"] = new(IdKind.Report, "the report's conversation read by run and organization, AgentConversationTurns.cs:167"),
+        ["WorkflowReports.CancelReportAgentMessage:messageId"] = new(IdKind.ReportMessage, "a message of the report's conversation, read by id within it; another sender's only for an admin, CancelReportAgentMessageCommandHandler.cs:27"),
         ["WorkflowReports.CreateFeedback:reportId"] = new(IdKind.Report, "execution read by id and organization before the feedback is written, CreateReportFeedbackCommandHandler.cs:40"),
         ["WorkflowReports.DeleteById:id"] = new(IdKind.Report, "execution read by id and organization, WorkflowExecutionByIdAndOrganizationSpec.cs:15"),
         ["WorkflowReports.DeleteFeedback:feedbackId"] = new(IdKind.Feedback, "feedback read by id, execution and organization, ReportFeedbackByIdTrackedSpec.cs:17"),
@@ -128,9 +131,11 @@ public static class EndpointIds
         ["WorkflowReports.Export:id"] = new(IdKind.Report, "execution's organization compared with the caller's, ExportWorkflowExecutionCommandHandler.cs:76"),
         ["WorkflowReports.GetById:id"] = new(IdKind.Report, "execution read by id and organization, GetWorkflowExecutionQueryHandler.cs:67"),
         ["WorkflowReports.GetCost:id"] = new(IdKind.Report, "run resolved by id and organization, RunEvidenceAccess.cs:34"),
+        ["WorkflowReports.GetReportAgentConversation:id"] = new(IdKind.Report, "report read by execution and organization, GetReportAgentConversationQueryHandler.cs:37"),
         ["WorkflowReports.GetReportDataOutputs:id"] = new(IdKind.Report, "report read by execution and organization, WorkflowReportWithDataOutputsSpec.cs:12"),
-        ["WorkflowReports.GetReportSections:id"] = new(IdKind.Report, "report read by execution and organization, WorkflowReportWithDetailsSpec.cs:12"),
+        ["WorkflowReports.GetReportSections:id"] = new(IdKind.Report, "report read by execution and organization, WorkflowReportWithDetailsSpec.cs:14"),
         ["WorkflowReports.ListFeedback:reportId"] = new(IdKind.Report, "feedback rows filtered by execution and organization, the report itself is not read, ReportFeedbackByExecutionSpec.cs:16"),
+        ["WorkflowReports.SendReportAgentMessage:id"] = new(IdKind.Report, "execution read by id and organization, SendReportAgentMessageCommandHandler.cs:65"),
         ["WorkflowReports.UpdateFeedbackStatus:feedbackId"] = new(IdKind.Feedback, "feedback read by id, execution and organization, ReportFeedbackByIdTrackedSpec.cs:17"),
         ["WorkflowReports.UpdateFeedbackStatus:reportId"] = new(IdKind.Report, "feedback read by id, execution and organization, ReportFeedbackByIdTrackedSpec.cs:17"),
         ["WorkflowReports.UpdateReportParagraph:id"] = new(IdKind.Report, "paragraph read through its report's organization, ReportParagraphByIdSpec.cs:13"),

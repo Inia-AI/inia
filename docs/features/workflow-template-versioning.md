@@ -231,7 +231,7 @@ There is no restore route. To restore, read the old version's `workflow` from `.
 The editor surfaces versioning through MudBlazor components in `platform/IniaAi.WebApp/Components/WorkflowEditor/`:
 
 - **`WorkflowHistoryDrawer.razor`** — the "Saved versions" panel listing every save, with actions to open an earlier version back into the editor or compare two versions.
-- **`VersionStamp.razor`** — inline version-code / last-touched stamps.
+- **`VersionStamp.razor`** — inline version-code / last-touched stamps, such as "Saved 2 hours ago by …". Every age in the admin app follows one rule, `AgeWords.Of` (`Common/AgeWords.cs`): under a minute "just now", then whole minutes, hours and days ("1 day ago", never "yesterday") up to 7 days, then the date in UTC, such as "3 Nov 2026 UTC". The analyst app's `formatAge` follows the same rule (see [Ages](../architecture/frontend/api-layer.md#ages)). Ages are measured from a per-tab `AgeClock` (`platform/IniaAi.WebApp/Services/AgeClock.cs`, one per Blazor circuit) that moves on every 10 seconds, so two stamps of one moment always agree and a stamp left on screen moves on without a reload.
 
 Opening an earlier version loads its snapshot back into the editor; re-saving then appends a **new** head version. Because history is append-only, there is no destructive "restore" that rewrites or deletes existing versions.
 

@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, ref } from 'vue'
+import { OPEN_INIA_KEY, type IniaEntry } from '@/lib/iniaWorkspace'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { EN } from '@/assets/locales/en'
@@ -9,33 +10,101 @@ import bankStatementCards from '@/components/organisms/TiptapEditor/fixtures/ban
 import type { Citation } from '@/api/workflows/schema'
 import type { Editor } from '@tiptap/vue-3'
 import { replaceWords } from '@/test/helpers/tiptapEditor'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { answerCapabilities, answerTenants, EVERY_CAPABILITY, resetCapabilities, WITH_INIA } from '@/test/helpers/capabilities'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false, fallbackWarn: false })
+const queries = () => [VueQueryPlugin, { queryClient: new QueryClient() }] as const
+
+beforeEach(() => {
+  answerTenants(EVERY_CAPABILITY)
+})
+
+afterEach(resetCapabilities)
+
+describe('WorkflowContent selection popup and the open workspace', () => {
+  afterEach(() => {
+    resetCapabilities()
+    document.body.innerHTML = ''
+  })
+
+  it('hides the popup when the workspace opens another way, such as from the shortcut', async () => {
+    answerCapabilities(WITH_INIA)
+    const isOpen = ref(false)
+    const wrapper = mount(WorkflowContent, {
+      props: { elementId: 'p1', workflowId: 'run-1', content: '<p>Revenue was 12m</p>' },
+      global: {
+        plugins: [i18n, queries()],
+        stubs: { AiPanel: true, TiptapEditor: true },
+        provide: { [OPEN_INIA_KEY as symbol]: { canOpen: ref(true), isOpen, open: vi.fn() } satisfies IniaEntry },
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const range = document.createRange()
+    range.selectNodeContents(wrapper.get('.workflow-content-text').element)
+    range.getBoundingClientRect = () => ({ top: 100, left: 10, width: 50 }) as DOMRect
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    await nextTick()
+    const popup = () => document.querySelector('.selection-explore-button')
+    expect(popup()).not.toBeNull()
+
+    isOpen.value = true
+    await nextTick()
+
+    expect(popup()).toBeNull()
+    wrapper.unmount()
+  })
+})
 
 describe('WorkflowContent applied refinement', () => {
-  it('shows a refined text saved without edits without its scripts or event handlers, and saves it as returned', async () => {
+  it('shows a refined text saved without edits without its scripts or event handlers, and saves it without them', async () => {
     const refined = '<p>Refined</p><img src=x onerror=alert(1)><script>alert(1)</script>'
+    const onSave = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(WorkflowContent, {
-      props: { elementId: 'p1', workflowId: 'run-1', content: '<p>Original</p>' },
-      global: { plugins: [i18n], stubs: { AiPanel: true, TiptapEditor: true } },
+      props: { elementId: 'p1', workflowId: 'run-1', content: '<p>Original</p>', onSave },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true } },
     })
 
+    await flushPromises()
     wrapper.findComponent({ name: 'AiPanel' }).vm.$emit('accept', refined)
     await nextTick()
     await wrapper.findAll('button').find(button => button.text() === 'Save')!.trigger('click')
+    await flushPromises()
 
     const shown = wrapper.get('.workflow-content-text')
     expect(shown.text()).toContain('Refined')
     expect(shown.find('[onerror]').exists()).toBe(false)
     expect(shown.find('script').exists()).toBe(false)
-    expect(wrapper.emitted('save')![0]![0]).toEqual({ id: 'p1', content: refined })
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ id: 'p1', content: '<p>Refined</p><img src="x">&lt;script&gt;alert(1)&lt;/script&gt;' })
+  })
+
+  it('puts an accepted refinement into the paragraph editor without an image from another site', async () => {
+    const wrapper = mount(WorkflowContent, {
+      props: { elementId: 'p1', workflowId: 'run-1', content: '<p>Original</p>', actions: ['edit'] },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
+      attachTo: document.body,
+    })
+
+    await flushPromises()
+    wrapper.findComponent({ name: 'AiPanel' }).vm.$emit('accept', '<p>Refined</p><img src="https://outside.example/pixel.png?revenue=12m">')
+    await flushPromises()
+
+    const editor = (wrapper.findComponent({ name: 'TiptapEditor' }).vm as unknown as { editor: Editor }).editor
+    expect(editor.getText()).toContain('Refined')
+    expect(editor.getHTML()).not.toContain('outside.example')
+    expect(document.querySelector('img[src*="outside.example"]')).toBeNull()
+    wrapper.unmount()
   })
 
   it('copies an applied refinement without putting its event handlers into the page', async () => {
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'p1', workflowId: 'run-1', content: '<p>Original</p>', actions: ['copy'] },
-      global: { plugins: [i18n], stubs: { AiPanel: true, TiptapEditor: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true } },
     })
+    await flushPromises()
     wrapper.findComponent({ name: 'AiPanel' }).vm.$emit('accept', '<p>Refined</p><img src=x onerror=alert(1)>')
     await nextTick()
     await wrapper.findAll('button').find(button => button.text() === 'Save')!.trigger('click')
@@ -66,7 +135,7 @@ describe('WorkflowContent editor from the keyboard', () => {
   const openEditor = async ({ actions, useEditor, editLabel }: (typeof editors)[number]) => {
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'p1', workflowId: 'run-1', content: '<p>Revenue was 12m</p>', actions, useEditor },
-      global: { plugins: [i18n], stubs: { AiPanel: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
       attachTo: document.body,
     })
     const edit = wrapper.get(`button[aria-label="${editLabel}"]`).element as HTMLButtonElement
@@ -85,9 +154,18 @@ describe('WorkflowContent editor from the keyboard', () => {
   })
 
   it('offers a heading for editing as its plain text, without the markup it is shown with', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(WorkflowContent, {
-      props: { elementId: 'h1', workflowId: 'run-1', content: 'Revenue and margin', actions: ['editHeading'], useEditor: false },
-      global: { plugins: [i18n], stubs: { AiPanel: true } },
+      props: {
+        elementId: 'h1',
+        workflowId: 'run-1',
+        content: 'Revenue and margin',
+        actions: ['editHeading'],
+        useEditor: false,
+        baseSha256: 'base-1',
+        onSave,
+      },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
       attachTo: document.body,
     })
 
@@ -96,7 +174,7 @@ describe('WorkflowContent editor from the keyboard', () => {
     expect((textField('Heading text') as HTMLInputElement).value).toBe('Revenue and margin')
 
     wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
-    expect(wrapper.emitted('save')![0]![0]).toEqual({ id: 'h1', content: 'Revenue and margin' })
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ id: 'h1', content: 'Revenue and margin', baseSha256: 'base-1' })
   })
 
   it('offers a cited heading as its words, without the passage its citation carries', async () => {
@@ -104,7 +182,7 @@ describe('WorkflowContent editor from the keyboard', () => {
       'Revenue of <fact>12m<fact_source label="Annual report" page-id="p-3"><cited-text>Revenue 12,000,000</cited-text></fact_source></fact>'
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'h1', workflowId: 'run-1', content, actions: ['editHeading'], useEditor: false },
-      global: { plugins: [i18n], stubs: { AiPanel: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
       attachTo: document.body,
     })
 
@@ -118,10 +196,11 @@ describe('WorkflowContent editor from the keyboard', () => {
   it('opens a heading as its named text field with focus inside it when a refinement is accepted', async () => {
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'h1', workflowId: 'run-1', content: 'Revenue', actions: ['editHeading'], useEditor: false },
-      global: { plugins: [i18n], stubs: { AiPanel: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
       attachTo: document.body,
     })
 
+    await flushPromises()
     wrapper.findComponent({ name: 'AiPanel' }).vm.$emit('accept', 'Revenue and margin')
     await flushPromises()
 
@@ -146,9 +225,10 @@ describe('WorkflowContent citations through an edit', () => {
   it('saves every citation of a section as stored, and shows them as working citations after the save', async () => {
     const citationIds = [...bankStatementCards.matchAll(/<fact id="(c\d+)">/g)].map(match => match[1]!)
     const citations = citationIds.map(id => ({ id, sources: [{ type: 'Document' }] })) as unknown as Citation[]
+    const onSave = vi.fn().mockResolvedValue(undefined)
     const wrapper = mount(WorkflowContent, {
-      props: { elementId: 'p1', workflowId: 'run-1', content: bankStatementCards, actions: ['edit'], citations },
-      global: { plugins: [i18n], stubs: { AiPanel: true } },
+      props: { elementId: 'p1', workflowId: 'run-1', content: bankStatementCards, actions: ['edit'], citations, onSave },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
       attachTo: document.body,
     })
     ;(wrapper.get('button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
@@ -160,7 +240,7 @@ describe('WorkflowContent citations through an edit', () => {
     wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
     await flushPromises()
 
-    const saved = (wrapper.emitted('save')![0]![0] as { content: string }).content
+    const saved = (onSave.mock.calls[0]![0] as { content: string }).content
     expect(saved).toBe(bankStatementCards.trim().replace('Period credits', 'Period inflows'))
     const shownCitations = [...wrapper.get('.workflow-content-text').element.querySelectorAll('fact')]
     expect(shownCitations.map(fact => fact.id)).toEqual(citationIds)
@@ -173,7 +253,7 @@ describe('WorkflowContent paragraph facts', () => {
   it('offers the paragraph sources as a control a keyboard user can reach', () => {
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'p1', content: '<p>Revenue was 12m</p>', sources: ['Annual report', 'Q3 filing'] },
-      global: { plugins: [i18n], stubs: { AiPanel: true, TiptapEditor: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true } },
     })
 
     const counter = wrapper.get('button[aria-label="2 sources"]')
@@ -189,6 +269,7 @@ describe('WorkflowContent highlight popup', () => {
   })
 
   const highlight = async (wrapper: ReturnType<typeof mount>) => {
+    await flushPromises()
     const text = wrapper.get('.workflow-content-text').element
     const range = document.createRange()
     range.selectNodeContents(text)
@@ -204,7 +285,7 @@ describe('WorkflowContent highlight popup', () => {
     const openFeedback = vi.fn()
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'p1', workflowId: 'run-1', replacementTag: 'summary', content: '<p>Revenue was 12m</p>' },
-      global: { plugins: [i18n], stubs: { AiPanel: true, TiptapEditor: true }, provide: { [OPEN_REPORT_FEEDBACK_KEY as symbol]: openFeedback } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true }, provide: { [OPEN_REPORT_FEEDBACK_KEY as symbol]: openFeedback } },
       attachTo: document.body,
     })
 
@@ -223,9 +304,10 @@ describe('WorkflowContent highlight popup', () => {
     )
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'p1', workflowId: 'run-1', replacementTag: 'summary', content: '<p>Revenue was 12m</p>' },
-      global: { plugins: [i18n], stubs: { AiPanel: true, TiptapEditor: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true } },
       attachTo: document.body,
     })
+    await flushPromises()
     const range = document.createRange()
     range.selectNodeContents(document.querySelector(selected)!)
     window.getSelection()!.removeAllRanges()
@@ -250,7 +332,7 @@ describe('WorkflowContent highlight popup', () => {
   it('offers no Feedback where the report page does not provide it', async () => {
     const wrapper = mount(WorkflowContent, {
       props: { elementId: 'p1', workflowId: 'run-1', replacementTag: 'summary', content: '<p>Revenue was 12m</p>' },
-      global: { plugins: [i18n], stubs: { AiPanel: true, TiptapEditor: true } },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true } },
       attachTo: document.body,
     })
 
@@ -260,4 +342,190 @@ describe('WorkflowContent highlight popup', () => {
     expect(document.querySelector('[data-testid="selection-feedback-button"]')).toBeNull()
     wrapper.unmount()
   })
+})
+
+describe('WorkflowContent selection popup and Inia', () => {
+  afterEach(() => {
+    resetCapabilities()
+    document.body.innerHTML = ''
+  })
+
+  const highlightFor = async (capabilities: readonly string[], inia?: IniaEntry, selected?: string) => {
+    answerCapabilities(capabilities)
+    const wrapper = mount(WorkflowContent, {
+      props: { elementId: 'p1', workflowId: 'run-1', replacementTag: 'summary', content: '<p>Revenue was 12m</p>', actions: ['trace', 'edit'] },
+      global: {
+        plugins: [i18n, queries()],
+        stubs: { AiPanel: true, TiptapEditor: true },
+        provide: { [OPEN_REPORT_FEEDBACK_KEY as symbol]: vi.fn(), ...(inia ? { [OPEN_INIA_KEY as symbol]: inia } : {}) },
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const range = document.createRange()
+    range.selectNodeContents(selected ? document.querySelector(selected)! : wrapper.get('.workflow-content-text').element)
+    range.getBoundingClientRect = () => ({ top: 100, left: 10, width: 50 }) as DOMRect
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    document.dispatchEvent(new MouseEvent('mouseup'))
+    await nextTick()
+    return wrapper
+  }
+
+  const popupButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.selection-explore-button button')]
+
+  it('offers only Feedback on a selection, and never opens the Explore and Refine panel, where the organization has Inia', async () => {
+    const wrapper = await highlightFor(WITH_INIA)
+
+    expect(popupButtons().map(button => button.textContent?.trim())).toEqual(['Feedback'])
+    expect(wrapper.find('button[aria-label="Explore Analysis"]').exists()).toBe(false)
+    popupButtons().forEach(button => button.click())
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'AiPanel' }).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('offers Inia beside Feedback on a completed report, and opens the workspace with the selected words and their paragraph', async () => {
+    const open = vi.fn()
+    const wrapper = await highlightFor(WITH_INIA, { canOpen: ref(true), isOpen: ref(false), open })
+
+    expect(popupButtons().map(button => button.textContent?.trim())).toEqual(['Inia', 'Feedback'])
+    ;(document.querySelector('[data-testid="selection-inia-button"]') as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect(open).toHaveBeenCalledWith({ quote: 'Revenue was 12m', paragraphId: 'p1' })
+    expect(wrapper.findComponent({ name: 'AiPanel' }).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('offers no Inia on a report Inia cannot open yet', async () => {
+    const wrapper = await highlightFor(WITH_INIA, { canOpen: ref(false), isOpen: ref(false), open: vi.fn() })
+
+    expect(popupButtons().map(button => button.textContent?.trim())).toEqual(['Feedback'])
+    wrapper.unmount()
+  })
+
+  it('offers nothing for words selected outside the report body', async () => {
+    const outside = document.body.appendChild(Object.assign(document.createElement('p'), { className: 'outside-paragraph', textContent: 'Unrelated' }))
+    const wrapper = await highlightFor(WITH_INIA, { canOpen: ref(true), isOpen: ref(false), open: vi.fn() }, '.outside-paragraph')
+
+    expect(popupButtons()).toEqual([])
+    wrapper.unmount()
+    outside.remove()
+  })
+
+  it('offers Explore beside Feedback on a selection, and opens the panel with it, where the organization can explore and refine', async () => {
+    const wrapper = await highlightFor(EVERY_CAPABILITY)
+
+    expect(popupButtons().map(button => button.textContent?.trim())).toEqual(['Explore', 'Feedback'])
+    popupButtons()[0]!.click()
+    await nextTick()
+    expect(wrapper.findComponent({ name: 'AiPanel' }).props('isOpen')).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('WorkflowContent paragraph writes', () => {
+  const CHANGED = 'This paragraph changed after you opened it, so your edit was not saved. Save again to replace the newer text, or cancel to read it first.'
+
+  const openParagraphEditor = async (onSave: ReturnType<typeof vi.fn>) => {
+    const wrapper = mount(WorkflowContent, {
+      props: { elementId: 'p1', workflowId: 'run-1', content: 'Revenue', actions: ['edit', 'remove'], useEditor: false, baseSha256: 'base-1', onSave },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true } },
+      attachTo: document.body,
+    })
+    ;(wrapper.get('button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('sends the base it was opened on with the typed text', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const wrapper = await openParagraphEditor(onSave)
+    await wrapper.get('input[aria-label="Paragraph text"]').setValue('Revenue grew')
+
+    wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
+    await flushPromises()
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ id: 'p1', content: 'Revenue grew', baseSha256: 'base-1' })
+    expect(wrapper.find('input[aria-label="Paragraph text"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the typed text in the open editor and shows why when the save is refused', async () => {
+    const onSave = vi.fn().mockResolvedValue({ message: CHANGED })
+    const wrapper = await openParagraphEditor(onSave)
+    await wrapper.get('input[aria-label="Paragraph text"]').setValue('My careful rewrite')
+
+    wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
+    await flushPromises()
+
+    expect((wrapper.get('input[aria-label="Paragraph text"]').element as HTMLInputElement).value).toBe('My careful rewrite')
+    expect(wrapper.get('[role="alert"]').text()).toBe(CHANGED)
+    wrapper.unmount()
+  })
+
+  it('shows the paragraph as the report is read again, and leaves an open editor alone', async () => {
+    const wrapper = await openParagraphEditor(vi.fn().mockResolvedValue({ message: CHANGED }))
+    await wrapper.get('input[aria-label="Paragraph text"]').setValue('My careful rewrite')
+
+    await wrapper.setProps({ content: 'Revenue grew in the other window' })
+    expect((wrapper.get('input[aria-label="Paragraph text"]').element as HTMLInputElement).value).toBe('My careful rewrite')
+
+    wrapper.findAll('button').find(button => button.text() === 'Cancel')!.element.click()
+    await flushPromises()
+    expect(wrapper.get('.workflow-content-text').text()).toBe('Revenue grew in the other window')
+    wrapper.unmount()
+  })
+
+  it('sends the base it was opened on, though the report is read again while the editor is open', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const wrapper = await openParagraphEditor(onSave)
+    await wrapper.setProps({ baseSha256: 'base-2' })
+
+    wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
+    await flushPromises()
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ baseSha256: 'base-1' }))
+    wrapper.unmount()
+  })
+
+  it('takes the newer base a refusal gives, so a second Save replaces the newer text', async () => {
+    const onSave = vi.fn().mockResolvedValueOnce({ message: CHANGED, currentBase: 'base-2' }).mockResolvedValueOnce(undefined)
+    const wrapper = await openParagraphEditor(onSave)
+
+    wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
+    await flushPromises()
+    wrapper.findAll('button').find(button => button.text() === 'Save')!.element.click()
+    await flushPromises()
+
+    expect(onSave.mock.calls.map(([save]) => (save as { baseSha256: string }).baseSha256)).toEqual(['base-1', 'base-2'])
+    wrapper.unmount()
+  })
+
+  it('has its alert in place before any message, so a reader hears the refusal', async () => {
+    const wrapper = await openParagraphEditor(vi.fn())
+
+    expect(wrapper.get('[role="alert"]').text()).toBe('')
+    wrapper.unmount()
+  })
+
+  it('tells its paragraph the editor closed when it leaves the page while open', async () => {
+    const wrapper = await openParagraphEditor(vi.fn())
+
+    wrapper.unmount()
+
+    expect(wrapper.emitted('editing')?.at(-1)).toEqual([false])
+  })
+
+  it('tells its paragraph when the editor opens and closes', async () => {
+    const wrapper = await openParagraphEditor(vi.fn())
+
+    wrapper.findAll('button').find(button => button.text() === 'Cancel')!.element.click()
+    await flushPromises()
+
+    expect(wrapper.emitted('editing')).toEqual([[true], [false]])
+    wrapper.unmount()
+  })
+
 })

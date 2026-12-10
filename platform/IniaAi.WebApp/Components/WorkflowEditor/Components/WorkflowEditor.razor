@@ -52,6 +52,7 @@
 @using IniaAi.Common.Interfaces.Persistence
 @using Microsoft.EntityFrameworkCore
 @using Microsoft.Extensions.Options
+@using ExecutedWorkflowsPage = IniaAi.WebApp.Components.UserWorkflows.Pages.Workflows
 
 @inject IServiceScopeFactory ServiceScopeFactory
 @inject ILogger<WorkflowEditor> Logger
@@ -71,7 +72,7 @@
     .floating-button-bundle-export,
     .floating-button-db-save {
         position: fixed;
-        bottom: 20px;
+        bottom: var(--editor-fab-bottom);
         z-index: 1000;
         box-shadow: var(--mud-elevation-4);
         border-radius: 50%;
@@ -97,6 +98,12 @@
         right: 180px;
     }
 </style>
+
+<PageTitle>@DesignerPages.Title(PageName, WorkflowHeading)</PageTitle>
+
+<SectionContent SectionName="@DesignerPages.HEADING_SECTION">
+    <MudText Typo="Typo.h5" HtmlTag="h1" Class="mt-4 mb-1">@WorkflowHeading</MudText>
+</SectionContent>
 
 @if (!string.IsNullOrWhiteSpace(EditorContext.WorkflowTypeId))
 {
@@ -170,6 +177,8 @@
                        Class="editor-soft-button"
                        Color="Color.Secondary"
                        StartIcon="@Icons.Material.Outlined.History"
+                       aria-expanded="@(_showHistory ? "true" : "false")"
+                       aria-controls="@(_showHistory ? SAVED_VERSIONS_PANEL_ID : null)"
                        OnClick="ToggleHistoryDrawer">
                 Version history
             </MudButton>
@@ -183,6 +192,8 @@
                            Color="Color.Secondary"
                            StartIcon="@Icons.Material.Outlined.LibraryBooks"
                            Disabled="@(_restoredVersion is not null)"
+                           aria-expanded="@(_showReconcile ? "true" : "false")"
+                           aria-controls="@(_showReconcile ? LIBRARY_SYNC_PANEL_ID : null)"
                            OnClick="ToggleReconcileDrawer">
                     Library sync
                 </MudButton>
@@ -287,7 +298,7 @@
                           Variant="Variant.Text"
                           Margin="Margin.Dense"
                           Underline="false"
-                          Placeholder="Description (shown for each run on the Executed Workflows page)"
+                          Placeholder="@_descriptionPlaceholder"
                           aria-label="Workflow description"
                           Class="editor-report-description" />
 
@@ -325,25 +336,29 @@
 {
     @* Keyed on the head version so a save while the drawer is open recreates it with a
        fresh list; otherwise it keeps showing the pre-save history and the wrong Current marker. *@
-    <WorkflowHistoryDrawer @key="@(_headVersion?.Id ?? string.Empty)"
-                           OrganizationId="@_user.OrganizationId"
-                           WorkflowTypeId="@EditorContext.WorkflowTypeId"
-                           OnLoadVersion="HandleRestoreVersion"
-                           OnClose="@(() => _showHistory = false)" />
+    <div id="@SAVED_VERSIONS_PANEL_ID">
+        <WorkflowHistoryDrawer @key="@(_headVersion?.Id ?? string.Empty)"
+                               OrganizationId="@_user.OrganizationId"
+                               WorkflowTypeId="@EditorContext.WorkflowTypeId"
+                               OnLoadVersion="HandleRestoreVersion"
+                               OnClose="@(() => _showHistory = false)" />
+    </div>
 }
 
 @if (_showReconcile && !string.IsNullOrWhiteSpace(EditorContext.WorkflowTypeId))
 {
     @* Keyed on the head version for the same reason as the history drawer: a save while it is
        open would otherwise leave it holding stale decision tokens. *@
-    <LibraryReconcileDrawer @key="@(_headVersion?.Id ?? string.Empty)"
-                            OrganizationId="@_user.OrganizationId"
-                            UserId="@_user.Id"
-                            WorkflowTypeId="@EditorContext.WorkflowTypeId"
-                            Workflow="@EditorContext.Workflow"
-                            HasUnsavedEditorChanges="IsEditorDirtyAgainstHead"
-                            OnApplied="HandleReconcileAppliedAsync"
-                            OnClose="@(() => _showReconcile = false)" />
+    <div id="@LIBRARY_SYNC_PANEL_ID">
+        <LibraryReconcileDrawer @key="@(_headVersion?.Id ?? string.Empty)"
+                                OrganizationId="@_user.OrganizationId"
+                                UserId="@_user.Id"
+                                WorkflowTypeId="@EditorContext.WorkflowTypeId"
+                                Workflow="@EditorContext.Workflow"
+                                HasUnsavedEditorChanges="IsEditorDirtyAgainstHead"
+                                OnApplied="HandleReconcileAppliedAsync"
+                                OnClose="@(() => _showReconcile = false)" />
+    </div>
 }
 
 @if (!_brokenLinkNoticeDismissed && BrokenLibraryLinkCount > 0)
@@ -534,6 +549,11 @@
     private const string EDIT_ACTIVITY_MODULE_PATH = "js/edit-activity.js";
     private const string SET_EVERY_BLOCK_TO_STOP_THE_RUN = "Set every block to stop the run";
     private const string SAVE_TO_KEEP_THE_CHANGE = "Save the workflow to keep the change.";
+    private const string SAVED_VERSIONS_PANEL_ID = "editor-saved-versions";
+    private const string LIBRARY_SYNC_PANEL_ID = "editor-library-sync";
+    private const string UNTITLED_WORKFLOW = "Untitled workflow";
+    private const string DESCRIPTION_PLACEHOLDER = "Description (shown with each run of this workflow)";
+    private const string DESCRIPTION_PLACEHOLDER_FOR_OPERATORS = "Description (shown for each run on the Executed Workflows page)";
 
     private static readonly DialogOptions _smallDialogOptions = new()
     {
@@ -563,6 +583,7 @@
     private LibraryLinkIndex? _linkIndex;
     private bool _showHistory;
     private bool _showReconcile;
+    private string _descriptionPlaceholder = DESCRIPTION_PLACEHOLDER;
     private bool _brokenLinkNoticeDismissed;
     private bool _gitSaving;
     private bool _isSavingCore;
@@ -595,12 +616,17 @@
     [Parameter]
     public EventCallback VariablesChangedCallback { get; set; }
 
+    /// <summary>The designer page's own name, which the browser title carries after the workflow's name.</summary>
+    [Parameter]
+    public string PageName { get; set; } = DesignerPages.GENERIC_PAGE_NAME;
+
     protected override async Task OnInitializedAsync()
     {
         ArgumentNullException.ThrowIfNull(AppState.User, nameof(AppState.User));
 
         _user = AppState.User;
         _agentVersionNote = new EditorAgentVersionNote(AgentService, _user.OrganizationId, _user.Id);
+        _descriptionPlaceholder = await CanOpenExecutedWorkflowsAsync() ? DESCRIPTION_PLACEHOLDER_FOR_OPERATORS : DESCRIPTION_PLACEHOLDER;
 
         await RefreshVersionInfoAsync();
         _baseVersionId = _headVersion?.Id;
@@ -2813,6 +2839,15 @@
         }
 
         StateHasChanged();
+    }
+
+    private string WorkflowHeading =>
+        string.IsNullOrWhiteSpace(EditorContext.Workflow.Name) ? UNTITLED_WORKFLOW : EditorContext.Workflow.Name;
+
+    private async Task<bool> CanOpenExecutedWorkflowsAsync()
+    {
+        AuthenticationState? authentication = AuthenticationStateTask is null ? null : await AuthenticationStateTask;
+        return authentication is not null && Roles.HeldBy(authentication.User, ExecutedWorkflowsPage.ROLES);
     }
 
     private async Task<bool> CanUseAgentAsync()

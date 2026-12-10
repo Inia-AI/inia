@@ -61,6 +61,7 @@ public class DocumentProcessingService : IDocumentProcessingService
     private readonly IFileStorageManager _fileStorageManager;
     private readonly TenantModelFamilyResolver _tenantModelFamilyResolver;
     private readonly ITokenUsageService _tokenUsageService;
+    private readonly TimeProvider _timeProvider;
 
     // Current workflow execution context for token usage tracking
     private string? _currentWorkflowTypeId;
@@ -93,7 +94,8 @@ public class DocumentProcessingService : IDocumentProcessingService
         OcrTranscriptionService ocrTranscriptionService,
         IFileStorageManager fileStorageManager,
         TenantModelFamilyResolver tenantModelFamilyResolver,
-        ITokenUsageService tokenUsageService)
+        ITokenUsageService tokenUsageService,
+        TimeProvider? timeProvider = null)
     {
         _platformSettings = platformSettings;
         _logger = logger;
@@ -108,6 +110,7 @@ public class DocumentProcessingService : IDocumentProcessingService
         _fileStorageManager = fileStorageManager;
         _tenantModelFamilyResolver = tenantModelFamilyResolver;
         _tokenUsageService = tokenUsageService;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -132,7 +135,8 @@ public class DocumentProcessingService : IDocumentProcessingService
         OcrTranscriptionService ocrTranscriptionService,
         IFileStorageManager fileStorageManager,
         TenantModelFamilyResolver tenantModelFamilyResolver,
-        ITokenUsageService tokenUsageService) : this(
+        ITokenUsageService tokenUsageService,
+        TimeProvider? timeProvider = null) : this(
             options.Value,
             logger,
             pdfExtractor,
@@ -145,7 +149,8 @@ public class DocumentProcessingService : IDocumentProcessingService
             ocrTranscriptionService,
             fileStorageManager,
             tenantModelFamilyResolver,
-            tokenUsageService)
+            tokenUsageService,
+            timeProvider)
     {
     }
 
@@ -205,6 +210,8 @@ public class DocumentProcessingService : IDocumentProcessingService
             DocumentClass? documentClass = workflow?.DocumentClasses
                 .FirstOrDefault(dc => dc.Key == documentInfo.DocumentClass);
 
+            await using IAsyncDisposable claim = await ClaimAsync(userDataUnitOfWork, documentInfo.Document, cancellationToken);
+
             await ProcessPagesAsync(
                 documentInfo.Document,
                 userDataUnitOfWork,
@@ -214,7 +221,7 @@ public class DocumentProcessingService : IDocumentProcessingService
                 shouldUseOcr: documentInfo.ShouldUseOcr,
                 cancellationToken: cancellationToken);
 
-            documentInfo.Document.RecordProcessed(DateTime.UtcNow);
+            documentInfo.Document.RecordProcessed(_timeProvider.GetUtcNow().UtcDateTime);
 
             // Quick fix. ideally this will come in workflowhandler on the block
             // itself so we also load only what is needed from the classes
@@ -304,6 +311,30 @@ public class DocumentProcessingService : IDocumentProcessingService
     #endregion
 
     #region Private methods
+
+    /// <summary>
+    /// The claim on the document, waited for no longer than
+    /// <see cref="Configuration.Platform.IniaAiSettings.DocumentProcessingWaitMinutes"/>.
+    /// </summary>
+    private async Task<IAsyncDisposable> ClaimAsync(
+        IUserDataUnitOfWork userDataUnitOfWork,
+        Document document,
+        CancellationToken cancellationToken)
+    {
+        int waitMinutes = _platformSettings.IniaAi.DocumentProcessingWaitMinutes;
+        TimeSpan limit = waitMinutes > 0 ? TimeSpan.FromMinutes(waitMinutes) : Timeout.InfiniteTimeSpan;
+        using var waitLimit = new CancellationTokenSource(limit, _timeProvider);
+        using var waitOrCancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, waitLimit.Token);
+
+        try
+        {
+            return await userDataUnitOfWork.Documents.ClaimForProcessingAsync(document, waitOrCancel.Token);
+        }
+        catch (OperationCanceledException) when (waitLimit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new DocumentProcessingWaitExceededException(document.FileName, limit);
+        }
+    }
 
     private static bool WorkflowUsesToc(Workflow workflow)
     {

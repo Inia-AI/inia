@@ -31,6 +31,12 @@ public class DocumentCitationSourceDto : CitationSourceDto
     public override string Type => "Document";
 
     /// <summary>
+    /// Gets or sets the identifier of the cited document, which a message to Inia names with the
+    /// file page to point at that page.
+    /// </summary>
+    public string DocumentId { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the unique identifier of the document page.
     /// </summary>
     public string PageId { get; set; } = string.Empty;

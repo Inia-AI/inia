@@ -39,6 +39,7 @@ export const PAIRED_INKS: Record<string, string[]> = {
   '--destructive-foreground': ['--destructive'],
   '--nav-ink': ['--nav-bg', '--nav-active', '--nav-hover'],
   '--nav-ink-muted': ['--nav-bg'],
+  '--presence-ink': ['--presence'],
   '--text-info': ['--bg-info'],
   '--accent-success': ['--accent-success-light'],
   '--accent-warning': ['--accent-warning-light'],

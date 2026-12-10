@@ -420,7 +420,7 @@ public class JobExecutor : IJobExecutor
         Job job,
         Exception e)
     {
-        _logger.LogError(e, "Error processing job: {Message}", e.Message);
+        _logger.LogError(e, "Error processing job: {ErrorMessage}", e.Message);
 
         // A job that already finished (e.g. cancelled mid-failure) keeps its state; SetState
         // would throw and take the execution's Failed mark down with it.
@@ -445,7 +445,7 @@ public class JobExecutor : IJobExecutor
             classifiedFailure?.FailureKind,
             classifiedFailure?.FailureDetail);
 
-        if (e is DocumentPasswordProtectedException passwordProtected)
+        if ((e as DocumentPasswordProtectedException ?? e.InnerException as DocumentPasswordProtectedException) is { } passwordProtected)
         {
             await _workflowOutputService.AppendDocumentIntakeErrorLogAsync(
                 executionId,
@@ -512,30 +512,69 @@ public class JobExecutor : IJobExecutor
             WorkflowState.ProcessingDocuments,
             userDataUnitOfWork);
 
-        await _documentProcessing.ProcessDocumentsAsync(
-            [.. documentInfos],
-            userDataUnitOfWork,
-            job.Workflow,
-            workflowTypeId: job.Workflow.WorkflowTypeId,
-            workflowExecutionId: job.WorkflowExecutionId,
-            userId: job.UserId,
-            cancellationToken: cancellationToken);
-
-        await _documentProcessing.LoadContextToWorkflowAsync(
-            [.. documentInfos],
-            job.Workflow,
-            _workflowHandler.AllPages,
-            onDocumentProcessed: async documentId =>
-            {
-                _logger.LogInformation("Saving document {DocumentId} after loading to workflow", documentId);
-                _ = await userDataUnitOfWork.CompleteAsync();
-            },
-            cancellationToken: cancellationToken);
+        await ProcessRunDocumentsAsync(job, documentInfos, userDataUnitOfWork, _workflowHandler.AllPages, cancellationToken);
 
         await RecordRefusedPagesAsync(ResolveExecutionId(job), documentInfos);
 
         _ = await userDataUnitOfWork.CompleteAsync(cancellationToken);
         return documentInfos;
+    }
+
+    /// <summary>
+    /// Processes the run's documents one at a time and loads their pages into the workflow. An error
+    /// on the way stops the run as documents not processed, naming the document it stopped on, or
+    /// every document when loading them into the workflow failed.
+    /// </summary>
+    internal async Task ProcessRunDocumentsAsync(
+        Job job,
+        IReadOnlyList<DocumentInfo> documentInfos,
+        IUserDataUnitOfWork userDataUnitOfWork,
+        List<Page> allPages,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(job.Workflow, nameof(job.Workflow));
+
+        foreach (DocumentInfo documentInfo in documentInfos)
+        {
+            try
+            {
+                await _documentProcessing.ProcessDocumentsAsync(
+                    [documentInfo],
+                    userDataUnitOfWork,
+                    job.Workflow,
+                    workflowTypeId: job.Workflow.WorkflowTypeId,
+                    workflowExecutionId: job.WorkflowExecutionId,
+                    userId: job.UserId,
+                    cancellationToken: cancellationToken);
+            }
+            catch (Exception e) when (DocumentsNotProcessedException.Classifies(e, cancellationToken))
+            {
+                throw new DocumentsNotProcessedException([FileNameOf(documentInfo)], e);
+            }
+        }
+
+        try
+        {
+            await _documentProcessing.LoadContextToWorkflowAsync(
+                [.. documentInfos],
+                job.Workflow,
+                allPages,
+                onDocumentProcessed: async documentId =>
+                {
+                    _logger.LogInformation("Saving document {DocumentId} after loading to workflow", documentId);
+                    _ = await userDataUnitOfWork.CompleteAsync();
+                },
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception e) when (DocumentsNotProcessedException.Classifies(e, cancellationToken))
+        {
+            throw new DocumentsNotProcessedException([.. documentInfos.Select(FileNameOf)], e);
+        }
+    }
+
+    private static string FileNameOf(DocumentInfo documentInfo)
+    {
+        return documentInfo.Document?.FileName ?? documentInfo.DocumentId;
     }
 
     /// <summary>

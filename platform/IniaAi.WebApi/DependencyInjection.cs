@@ -1,4 +1,5 @@
 using IniaAi.Application.Common.Services;
+using IniaAi.Application.ReportAgent;
 using IniaAi.Configuration;
 using IniaAi.Configuration.Storage;
 using IniaAi.Infrastructure.Hosting;
@@ -68,6 +69,7 @@ public static class DependencyInjection
         _ = services.AddHostedService<TokenUsageTotalsSweepService>();
         _ = services.AddHostedService<AgentRunSessionBundleReaperService>();
         _ = services.AddHostedService<AgentConversationRetentionService>();
+        _ = services.AddAgentConversationHost(ReportAgentConversation.PURPOSE);
         _ = services.AddHostedService<WorkflowVersionPayloadTrimBackgroundService>();
         _ = services.AddHostedService<JobQueueShutdownService>();
 

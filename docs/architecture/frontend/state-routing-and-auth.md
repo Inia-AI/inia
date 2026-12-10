@@ -19,7 +19,7 @@ State is intentionally thin — most server data is fetched on demand by the API
 | `login` | `src/store/login.ts` | A single `creds` ref (`{}`). Minimal scratch slot. | In-memory |
 | `theme` | `src/store/theme.ts` | `theme` (`'light' \| 'dark'`, default `'dark'`); `toggleTheme` / `setTheme`. Applies `.dark` class to `document.documentElement`. | `localStorage['theme']` |
 | `createWorkflowPrefill` | `src/store/createWorkflowPrefill.ts` | A single-shot hand-off slot (`pending: CreateWorkflowPrefill \| null`) between a report ("edit inputs first" on a re-run, changed documents, or an extension piece that opens the next workflow) and the `/workflows/create` page. | In-memory |
-| `agentActivity` | `src/store/agentActivity.ts` | The desk's live activity: one entry per agent block leg (run, block, round) with its activity digest and whether it has settled, the section progress of each running run, and which entry's panel is open. A run can have both, and the desk then shows its section progress and its agents together. `railEntries` shows the newest round of each block; `prune` drops an entry not seen for 15 minutes. | In-memory |
+| `agentActivity` | `src/store/agentActivity.ts` | The desk's live activity: one entry per agent block leg (run, block, round) with its activity digest and whether it has settled, the section progress of each running run, and which entry's panel is open. A run can have both, and the desk then shows its section progress and its agents together. `railEntries` shows the newest round of each block; `prune` drops an entry not seen for 15 minutes. The store forgets every entry and closes the panel when the sign-in ends (`whenSignInEnds`, see [Ending and starting a sign-in](#ending-and-starting-a-sign-in)). | In-memory |
 
 > [!NOTE]
 > **Single-shot hand-off**
@@ -28,7 +28,7 @@ State is intentionally thin — most server data is fetched on demand by the API
 >
 > A re-run also sets the prefill when **Restart with same inputs** finds the workflow changed. `planRestart` and `planEdit` (`src/lib/workflowReRunPlan.ts`) call [`GET /workflow-executions/{id}/rerun-inputs`](../../reference/api/workflow-executions.md#check-re-run-inputs) and, through `withReRunInputs` (`src/lib/workflowReRunPrefill.ts`), keep only the values the check still submits, under the current tags, set `startStep` to the first step with something to fill in, and carry the check's changes as `reRunChanges`. The create page keeps `reRunChanges` after it consumes the prefill, so its note and the marks on the fields to fill stay while the user moves between steps.
 >
-> The create page also keeps its own form across a full page load, such as the way to a payment page and back. On `pagehide` it writes the chosen type, the uploaded documents (by their file ids: the files stay on the server), the company, the peer companies, the variables and the current step to session storage (`src/lib/createWorkflowDraft.ts`), shaped as a prefill. With no prefill in the store, the next mount reads that draft once and forgets it, so the form opens on the step it was left on. A form with no report type chosen keeps nothing, and a draft is never a re-run: it carries no `reRunChanges`.
+> The create page also keeps its own form across a full page load, such as the way to a payment page and back. On `pagehide` it writes the chosen type, the uploaded documents (by their file ids: the files stay on the server), the company, the peer companies, the variables and the current step to session storage (`src/lib/createWorkflowDraft.ts`), shaped as a prefill. With no prefill in the store, the next mount reads that draft once and forgets it, so the form opens on the step it was left on. A form with no report type chosen keeps nothing, and a draft is never a re-run: it carries no `reRunChanges`. Every sign-out and every new sign-in forgets the draft (`forgetCreateWorkflowDraft`, called by `clearSignIn`), so the next account signed in on the tab never opens the last one's form.
 
 ## Vue Router
 
@@ -143,7 +143,7 @@ There is no httpOnly cookie session; the SPA stores tokens in `localStorage` and
 |---|---|
 | `accessToken` | The JWT access token |
 | `refreshToken` | The refresh token (when issued) |
-| `expiration` | Absolute expiry as epoch **milliseconds** (computed as `Date.now() + expires_in * 1000`) |
+| `expiration` | Absolute expiry as epoch **milliseconds** (computed as `Date.now() + expires_in * 1000`, with 3600 seconds when the answer gives no `expires_in`) |
 
 Token helpers live in `src/lib/utils.ts`:
 
@@ -165,7 +165,7 @@ const diffInMs = Math.floor(expiration.getTime() - currentTime.getTime())
 const expiryTime = diffInMs - 60 * 1000
 ```
 
-When it fires, it POSTs `grant_type=refresh_token` (via the authentication service), rewrites `accessToken` / `refreshToken` / `expiration`, and re-arms itself. It is invoked after every successful login and external sign-in, and once when `App.vue` starts, so a reloaded tab with a stored session schedules its refresh too. The timer is module-level and is cleared before each (re)schedule.
+When it fires, it POSTs `grant_type=refresh_token` (via the authentication service), stores the answer with `storeTokens` (`accessToken` / `refreshToken` / `expiration`), and re-arms itself. It keeps the answer only while the refresh token it sent is still the stored one: a sign-out or another sign-in while the request is out ends that sign-in, so the answer, or its failure, is dropped and nothing is stored or signed out. It is invoked after every successful login and external sign-in, and once when `App.vue` starts, so a reloaded tab with a stored session schedules its refresh too. The timer is module-level and is cleared before each (re)schedule.
 
 **When the session ends.** The API ends a session in three ways, and the app sends the person to `/login?reason=session-ended` for each, with `redirect` set to the page they were on, where the sign-in screen says "Your session has ended. Sign in again." above the methods:
 
@@ -173,7 +173,14 @@ When it fires, it POSTs `grant_type=refresh_token` (via the authentication servi
 - A refresh answered `400 invalid_grant` (a refresh token that was revoked, or a session past a limit that was shortened) signs the browser out at once. Any other failed refresh, such as a network error, leaves the session as it is.
 - A `401` on any request that is not a sign-in step, while the browser holds a token, means the API revoked the session, for example when a customer's first sign-in by a second method ends their other sessions. The base service (`src/api/base/index.ts`) signs out the same way. Other requests of that session refused in the next 10 seconds do not replace the reason (`sessionJustEnded`, `src/lib/sessionEnded.ts`). A `401` with no token held goes to `/login` with no reason.
 
-**When the user leaves on purpose.** `leaveForSignIn(router, reason)` (`src/lib/sessionEnded.ts`) forgets the sign-in, opens `/login?reason=<reason>` with no `redirect`, and marks the session ended, so a request of that session refused in the next 10 seconds does not replace the reason. The profile page uses it, with no reason, after a password change. The self-serve module uses it after **Delete account** (`account-deleted`) and **Sign out everywhere** (`signed-out-everywhere`), and clears the query cache after it (`useLeaveForSignIn`).
+**When the user leaves on purpose.** `leaveForSignIn(router, reason)` (`src/lib/sessionEnded.ts`) forgets the sign-in, opens `/login?reason=<reason>` with no `redirect`, and marks the session ended, so a request of that session refused in the next 10 seconds does not replace the reason. The profile page uses it, with no reason, after a password change.
+
+
+### Ending and starting a sign-in
+
+Every way a sign-in ends goes through `clearSignIn` (`src/lib/utils.ts`): **Sign out** (`signOut`, `src/lib/signOut.ts`), an ended session and a leave on purpose (`src/lib/sessionEnded.ts`), a `401` with no session to end (`src/api/base/index.ts`) and the router guard on an expired token. `clearSignIn` removes `accessToken`, `refreshToken`, `expiration` and the picked organization (`selectedOrgId`), forgets the create form's draft (`forgetCreateWorkflowDraft`), clears the TanStack Query cache (`queryClient.clear()`), and then runs every listener added with `whenSignInEnds(listener)`, which returns a function that removes the listener. A store that holds an account's data subscribes there, as the `agentActivity` store does, so the next account signed in on the tab sees nothing of the last one.
+
+Every sign-in starts with `storeSignIn(tokens)`: the password sign-in and the external sign-ins (`LoginView.vue`) and the 2FA step (`TwoFactorVerifyView.vue`). It runs `clearSignIn` first, even when the last sign-in never signed out, and then stores the tokens with `storeTokens`, the same helper the scheduled refresh uses.
 
 ## Login and 2FA flow
 
@@ -183,19 +190,19 @@ The login view (`src/views/LoginView.vue`) calls the authentication service (`sr
 validateStatus: status => status === 200 || status === 202
 ```
 
-- **`200` — authenticated.** The view stores `access_token` / `refresh_token` / `expiration`, starts the refresh timer, and navigates to the `redirect` query param or `Home` (`destinationAfterSignIn`, `src/lib/signInDestination.ts`). The `redirect` counts only as a path inside the app: one that does not start with `/`, that starts with `//` or `/\`, which a browser reads as another site, or that holds a space or a control character, goes to `Home`.
+- **`200` — authenticated.** The view starts a new sign-in with `storeSignIn`, which forgets what the last sign-in left and stores `access_token` / `refresh_token` / `expiration` ([Ending and starting a sign-in](#ending-and-starting-a-sign-in)), starts the refresh timer, and navigates to the `redirect` query param or `Home` (`destinationAfterSignIn`, `src/lib/signInDestination.ts`). The `redirect` counts only as a path inside the app: one that does not start with `/`, that starts with `//` or `/\`, which a browser reads as another site, or that holds a space or a control character, goes to `Home`.
 - **`202` — MFA required.** The response carries an MFA token (tolerating both `mfaToken`/`MfaToken` casing), `availableMethods`, and an optional `maskedEmail`. The view stashes `mfaToken`, `mfaAvailableMethods`, and `mfaEmail` in **`sessionStorage`** and routes to `/2fa-verify`.
 
 ```mermaid
 flowchart TD
     A[LoginView submit] --> B[POST connect/token]
-    B -->|200| C[Store tokens in localStorage]
+    B -->|200| C[storeSignIn: forget the last sign-in, store tokens]
     C --> D[setRefreshTokenTimer]
     D --> E[redirect query or Home]
     B -->|202 MFA required| F[Store mfaToken in sessionStorage]
     F --> G[/2fa-verify/]
     G --> H[POST connect/token/mfa]
-    H --> I[Store tokens, then Home]
+    H --> I[storeSignIn, then Home]
 ```
 
 ### MFA verification methods
@@ -216,7 +223,7 @@ Google signs in through Google Identity Services in-page; the OIDC provider flow
 
 The platform names what an organization may use as capabilities, such as `run` or `run-logs` ([Authorization](../../features/user-management/authorization.md#capabilities)); `src/constants/capabilities.ts` holds the same names. The server refuses an endpoint whose capability is missing. The app only hides, so a customer never sees a control the server would refuse.
 
-**When the app reads them.** Every organization has every capability unless a closed module takes some away, so the app reads the list only where a module says capabilities can vary on this deployment (the `capabilitiesVary` extension point in `src/modules/extensionPoints.ts`). Anywhere else nothing reads the list, nothing is hidden, and the app sends the same requests as before.
+**When the app reads them.** Every organization has every capability unless a closed module takes some away, so the app reads the list only where a module says capabilities can vary on this deployment (the `capabilitiesVary` extension point in `src/modules/extensionPoints.ts`). Anywhere else nothing reads the list and nothing is hidden, except where Inia matters: `useListedCapabilities()` always reads it, because where Inia is on every organization has `inia` in place of `explore` and `refine` on every deployment. `useCanAskAi()` (whether a report offers Explore and Refine), `useHasInia()` (whether a finished report offers the [Inia workspace](inia-workspace.md)) and the AI panel's Refine presets read the list through it. They share the same cached query.
 
 **How.** `useCapabilities()` returns a `has(capability)` check. It reads the active organization's `capabilities` from `GET /users/me/tenants` (the same query as the organization switcher, kept for 60 seconds) and follows the switch: a module that says capabilities vary later in the visit changes every piece on screen. Until the list arrives nothing gated shows, so a feature the organization lacks never flashes up. When the read gives no list, every feature shows: the server refuses what is missing either way. `withCapability(capability, component)` wraps a module's piece so it renders, and asks the API, only while the organization has the capability. A route or a loader that runs before any screen asks `hasCapability(capability)` (`src/lib/capabilityCheck.ts`), which shares the screens' read.
 
@@ -251,7 +258,7 @@ config.headers['X-Tenant-Id'] = activeOrganizationId()
 config.headers.Authorization = `Bearer ${localStorage.getItem('accessToken')}`
 ```
 
-The active tenant, `activeOrganizationId()` in `src/lib/utils.ts`, is an explicitly selected org (`localStorage['selectedOrgId']`) falling back to the `organization_id` JWT claim. `hasMultipleTenants()` parses the `tenant_ids` claim (a JSON-array **string**) and returns true when more than one org is present — the signal that drives the org-switcher UI. The backend consumes this header for tenant resolution; see [API architecture](../multi-tenant/api-architecture.md).
+The active tenant, `activeOrganizationId()` in `src/lib/utils.ts`, is an explicitly selected org (`localStorage['selectedOrgId']`) falling back to the `organization_id` JWT claim. `clearSignIn` removes `selectedOrgId` at every sign-out and sign-in, so the next user on the browser never sends the last user's tenant header. `hasMultipleTenants()` parses the `tenant_ids` claim (a JSON-array **string**) and returns true when more than one org is present — the signal that drives the org-switcher UI. The backend consumes this header for tenant resolution; see [API architecture](../multi-tenant/api-architecture.md).
 
 ## Views and screens
 

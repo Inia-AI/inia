@@ -29,6 +29,24 @@ public sealed record AgentActivityDigest
     public IReadOnlyList<AgentActivityBeat> Beats { get; init; } = [];
 
     public AgentActivityReceipt Receipt { get; init; } = new();
+
+    /// <summary>A digest stored as JSON on a settled turn or run; null when there is none or it does not read.</summary>
+    public static AgentActivityDigest? TryParse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<AgentActivityDigest>(json, System.Text.Json.JsonSerializerOptions.Web);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>

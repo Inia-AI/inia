@@ -23,6 +23,12 @@ public sealed class LiveNarrationTidyState
     /// </summary>
     public IReadOnlyDictionary<string, string?> SettledNarration => _settled;
 
+    /// <summary>
+    /// The length of the trace the live feed last published from. A trace that has not grown since
+    /// holds nothing new, so the next refresh skips reading and projecting it again.
+    /// </summary>
+    public int? PublishedTraceLength { get; set; }
+
     public async Task ApplyAsync(
         IReadOnlyList<AgentNarrationLine> lines,
         IAgentNarrationTidier? tidier,

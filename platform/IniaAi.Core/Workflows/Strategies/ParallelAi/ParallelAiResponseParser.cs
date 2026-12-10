@@ -2,11 +2,22 @@ using IniaAi.Core.Workflows.Annotations;
 using IniaAi.Domain.Entities.Citations.Sources;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Stj = System.Text.Json;
 
 namespace IniaAi.Core.Workflows.Strategies.ParallelAi;
 
 public static class ParallelAiResponseParser
 {
+    /// <summary>Whether <paramref name="root"/> is a Parallel task result: an output with its content.</summary>
+    public static bool IsAnswer(Stj.JsonElement root)
+    {
+        return root.ValueKind == Stj.JsonValueKind.Object
+            && root.TryGetProperty("output", out Stj.JsonElement output)
+            && output.ValueKind == Stj.JsonValueKind.Object
+            && output.TryGetProperty("content", out Stj.JsonElement content)
+            && content.ValueKind != Stj.JsonValueKind.Null;
+    }
+
     public static bool TryParse(string? body, out ParallelAiParseResult result)
     {
         result = new ParallelAiParseResult();

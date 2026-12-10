@@ -11,7 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import type { MfaVerifyRequest } from '@/api/authentication/schema'
 import { signInFailure } from '@/lib/signInFailure'
-import { storeRefreshToken } from '@/lib/utils'
+import { storeSignIn } from '@/lib/utils'
 
 const router = useRouter()
 const { toast } = useToast()
@@ -123,13 +123,7 @@ const handleVerify = async () => {
     const response = await verifyMfa(params)
 
     clearSecondFactorStep()
-
-    // Store tokens
-    localStorage.setItem('accessToken', response?.access_token)
-    storeRefreshToken(response?.refresh_token)
-    const expiry = response?.expires_in * 1000
-    localStorage.setItem('expiration', (Date.now() + expiry).toString())
-
+    storeSignIn(response)
     setRefreshTokenTimer()
 
     router.push({ name: 'Home' })

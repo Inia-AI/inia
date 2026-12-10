@@ -18,8 +18,19 @@ public sealed class RoleGateHost : IAsyncLifetime
 {
     private const string USER_ID = "role-gate-user";
 
+    private readonly Action<IServiceCollection> _configure;
     private WebApplication? _app;
     private HttpClient _client = null!;
+
+    public RoleGateHost()
+        : this(_ => { })
+    {
+    }
+
+    private RoleGateHost(Action<IServiceCollection> configure)
+    {
+        _configure = configure;
+    }
 
     public IServiceProvider Services => _app!.Services;
 
@@ -31,6 +42,7 @@ public sealed class RoleGateHost : IAsyncLifetime
         _ = builder.Services.AddControllers().AddApplicationPart(typeof(ApiController).Assembly);
         _ = builder.Services.AddAuthentication(TestHeaderAuthentication.SCHEME).AddScheme<AuthenticationSchemeOptions, TestHeaderAuthentication>(TestHeaderAuthentication.SCHEME, _ => { });
         _ = builder.Services.AddAuthorization();
+        _configure(builder.Services);
 
         _app = builder.Build();
         _ = _app.UseRouting();
@@ -41,14 +53,28 @@ public sealed class RoleGateHost : IAsyncLifetime
         _client = _app.GetTestClient();
     }
 
+    /// <summary>A started host with the services an endpoint needs past its role gate.</summary>
+    public static async Task<RoleGateHost> StartAsync(Action<IServiceCollection> configure)
+    {
+        var host = new RoleGateHost(configure);
+        await host.InitializeAsync();
+        return host;
+    }
+
     /// <summary>The status a signed-in caller who holds only <paramref name="role"/> gets back.</summary>
     public async Task<HttpStatusCode> SendAsAsync(HttpMethod method, string path, string role)
+    {
+        using HttpResponseMessage response = await SendAsync(method, path, role);
+        return response.StatusCode;
+    }
+
+    /// <summary>The response a signed-in caller who holds only <paramref name="role"/> gets back.</summary>
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string role)
     {
         using var request = new HttpRequestMessage(method, path);
         request.Headers.Add(TestHeaderAuthentication.USER_HEADER, USER_ID);
         request.Headers.Add(TestHeaderAuthentication.ROLE_HEADER, role);
-        using HttpResponseMessage response = await _client.SendAsync(request, TestContext.Current.CancellationToken);
-        return response.StatusCode;
+        return await _client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
     public async ValueTask DisposeAsync()

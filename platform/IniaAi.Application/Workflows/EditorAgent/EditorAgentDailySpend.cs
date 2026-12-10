@@ -1,5 +1,5 @@
 using System.Globalization;
-using IniaAi.Domain.Entities.AgentRuntime;
+using IniaAi.Application.Common.AgentConversations;
 using IniaAi.Domain.Entities.TokenUsage.Enums;
 using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.Domain.Entities.Workflows;
@@ -31,7 +31,6 @@ public sealed record EditorAgentDailySpend(decimal SpentUsd, decimal CommittedUs
         CancellationToken cancellationToken)
     {
         DateOnly today = DateOnly.FromDateTime(nowUtc);
-        DateTime dayStart = today.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 
         decimal? batchUsd = await userData.Repository<Organization>()
             .GetAll()
@@ -46,23 +45,9 @@ public sealed record EditorAgentDailySpend(decimal SpentUsd, decimal CommittedUs
             .Where(unlock => unlock.OrganizationId == organizationId && unlock.Day == today)
             .SumAsync(static unlock => unlock.Batches, cancellationToken);
 
-        decimal spentUsd = await userData.Repository<Domain.Entities.TokenUsage.TokenUsage>()
-            .GetAll()
-            .AsNoTracking()
-            .Where(usage => usage.OrganizationId == organizationId
-                && usage.UsageType == UsageType.LlmEditorAgentChat
-                && usage.CreatedAt >= dayStart)
-            .SelectMany(static usage => usage.Components)
-            .SumAsync(static component => (decimal?)component.Cost, cancellationToken) ?? 0m;
-
-        int inFlight = await userData.Repository<AgentConversationTurn>()
-            .GetAll()
-            .AsNoTracking()
-            .CountAsync(
-                turn => (turn.Status == AgentConversationTurnStatus.Queued || turn.Status == AgentConversationTurnStatus.Running)
-                    && turn.Conversation!.OrganizationId == organizationId
-                    && turn.Conversation.Purpose == WorkflowEditorAgentService.PURPOSE,
-                cancellationToken);
+        decimal spentUsd = await AgentSpend.SpentSinceAsync(
+            userData, organizationId, UsageType.LlmEditorAgentChat, AgentSpend.DayStart(nowUtc), cancellationToken);
+        int inFlight = await AgentSpend.TurnsInFlightAsync(userData, organizationId, WorkflowEditorAgentService.PURPOSE, cancellationToken);
 
         return new EditorAgentDailySpend(spentUsd, inFlight * perMessageUsd, batchUsd ?? defaultBatchUsd, 1 + unlocked);
     }

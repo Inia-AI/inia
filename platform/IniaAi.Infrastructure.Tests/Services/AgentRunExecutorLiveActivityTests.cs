@@ -101,6 +101,12 @@ public class AgentRunExecutorLiveActivityTests
         };
     }
 
+    /// <summary>The mid-run trace with <paramref name="growth"/> blank lines after it, so each read finds it grown and projects the same steps.</summary>
+    private static byte[] GrowingTraceBytes(int growth)
+    {
+        return [.. MidRunTraceBytes(), .. Encoding.UTF8.GetBytes(new string('\n', growth))];
+    }
+
     private static byte[] MidRunTraceBytes()
     {
         string[] lines =
@@ -121,10 +127,11 @@ public class AgentRunExecutorLiveActivityTests
             ? Monitor(AgentRunStatus.Running)
             : Monitor(AgentRunStatus.Succeeded, new AgentRunResult("done", null));
         _stub.OnCompleteRun = _ => Monitor(AgentRunStatus.Succeeded);
+        int reads = 0;
         _stub.OnGetRunFile = (_, path) =>
         {
             Assert.Equal(TRACE_PACK_PATH, path);
-            return MidRunTraceBytes();
+            return GrowingTraceBytes(++reads);
         };
 
         ErrorOr<AgentRunConclusion> conclusion = await CreateExecutor().ExecuteAsync(
@@ -138,6 +145,39 @@ public class AgentRunExecutorLiveActivityTests
         Assert.Equal($"conclude:{EXECUTION_ID}", _feed.Events[^1]);
         Assert.True(_feed.Published.Count >= 2);
         Assert.All(_feed.Published, static digest => Assert.NotEmpty(digest.Beats));
+    }
+
+    /// <summary>A trace that has not grown since the last refresh is not read into the feed again.</summary>
+    [Fact]
+    public async Task ATraceThatHasNotGrown_IsPublishedOnce()
+    {
+        int polls = 0;
+        _stub.OnStartRun = _ => Monitor(AgentRunStatus.Running);
+        _stub.OnGetRun = _ => ++polls < 3
+            ? Monitor(AgentRunStatus.Running) with { PollInterval = TimeSpan.FromMilliseconds(400) }
+            : Monitor(AgentRunStatus.Succeeded, new AgentRunResult("done", null));
+        _stub.OnCompleteRun = _ => Monitor(AgentRunStatus.Succeeded);
+        int reads = 0;
+        _stub.OnGetRunFile = (_, _) =>
+        {
+            reads++;
+            return MidRunTraceBytes();
+        };
+
+        _ = await CreateExecutor().ExecuteAsync(
+            new AgentRunStartRequest(EXECUTION_ID, "work", RunToken: null),
+            new AgentRunExecutionOptions(TimeSpan.FromMinutes(5), _registration)
+            {
+                LiveActivity = new AgentRunLiveActivityOptions
+                {
+                    PublishInterval = TimeSpan.FromMilliseconds(20),
+                    Projection = new AgentActivityProjectionOptions { StepLabeller = new NamingLabeller() },
+                },
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.True(reads > 3, $"{reads} reads");
+        Assert.Single(_feed.Published);
     }
 
     /// <summary>
@@ -154,7 +194,8 @@ public class AgentRunExecutorLiveActivityTests
             ? Monitor(AgentRunStatus.Running) with { PollInterval = TimeSpan.FromMilliseconds(400) }
             : Monitor(AgentRunStatus.Succeeded, new AgentRunResult("done", null));
         _stub.OnCompleteRun = _ => Monitor(AgentRunStatus.Succeeded);
-        _stub.OnGetRunFile = (_, _) => MidRunTraceBytes();
+        int reads = 0;
+        _stub.OnGetRunFile = (_, _) => GrowingTraceBytes(++reads);
         var tidier = new RecordingTidier();
         var executor = new AgentRunExecutor(
             _stub, new AgentRunPollGate(), NullLogger<AgentRunExecutor>.Instance, new SucceedingCollector(),

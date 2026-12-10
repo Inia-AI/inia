@@ -5,6 +5,7 @@ using IniaAi.AiConnection.Common;
 using IniaAi.Application.Commands.WorkflowExecutions.Shared;
 using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Application.Documents;
+using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Application.Workflows.Interfaces;
 using IniaAi.Application.Workflows.Services;
 using IniaAi.Common.Interfaces;
@@ -50,6 +51,7 @@ using IniaAi.WebApp.Services.Signatures;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using MudBlazor;
 using MudBlazor.Services;
@@ -184,6 +186,8 @@ public class ServicesConfigurator
         _ = _services.AddTransient<IContentRefinementService, ContentRefinementService>();
 
         _ = _services.AddScoped<AppState>();
+        _services.TryAddSingleton(TimeProvider.System);
+        _ = _services.AddScoped<AgeClock>();
         _ = _services.AddSingleton<CircuitServicesAccessor>();
         _ = _services.AddScoped<CircuitHandler, CircuitServicesAccessorHandler>();
         _ = _services.AddSingleton<IActingUser, AdminActingUser>();
@@ -219,7 +223,7 @@ public class ServicesConfigurator
 
         _ = _services.AddHostedService<JobQueueShutdownService>();
         _ = _services.AddHostBootHeartbeat();
-        _ = _services.AddHostedService<AgentConversationHostService>();
+        _ = _services.AddAgentConversationHost(WorkflowEditorAgentService.PURPOSE);
 
         _logger.LogInformation("Inia services setup complete.");
     }

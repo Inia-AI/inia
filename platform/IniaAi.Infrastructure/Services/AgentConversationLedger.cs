@@ -72,6 +72,7 @@ public sealed class AgentConversationLedger
                     : verdict.Error;
                 turn.CompletedAt = now;
                 turn.ResumedSession = verdict.Resumed ?? turn.ResumedSession;
+                turn.LimitReached = verdict.LimitReached;
                 turn.Conversation!.LastActivityAt = now;
             }
             else if (verdict.CostUsd <= turn.CostUsd)
@@ -90,6 +91,16 @@ public sealed class AgentConversationLedger
             catch (DbUpdateConcurrencyException) when (attempt < MAX_SETTLE_ATTEMPTS)
             {
                 continue;
+            }
+
+            if (settles && verdict.Status.IsUnanswered())
+            {
+                _logger.LogWarning(
+                    AgentConversationLogEvents.TURN_FAILED + ": purpose {Purpose} conversation {ConversationId} turn {Turn} after {RunCount} runs",
+                    turn.Conversation!.Purpose,
+                    turn.ConversationId,
+                    turn.Number,
+                    turn.RunCount);
             }
 
             // A turn that settled earlier, such as one stopped at its deadline, can learn its full
@@ -141,8 +152,7 @@ public sealed class AgentConversationLedger
         {
             await RecordSpendAsync(
                 found.Conversation,
-                found.Turn.Number,
-                found.Turn.ModelId,
+                found.Turn,
                 BillingOf(found.Conversation),
                 settled.UnbilledUsd,
                 runs: 1,
@@ -153,9 +163,9 @@ public sealed class AgentConversationLedger
     }
 
     /// <summary>
-    /// Billed like a workflow run (<see cref="AgentRunBilling"/>): the turn's tokens priced from
-    /// the pricing table, one record per model, and a spend record carrying only what no pricing
-    /// row covered. <paramref name="spent"/> is the runtime's figure for the part of the turn this
+    /// Billed like a workflow run (<see cref="AgentRunBilling"/>), under the user who sent the
+    /// turn: the turn's tokens priced from the pricing table, one record per model, and a spend
+    /// record carrying only what no pricing row covered. <paramref name="spent"/> is the runtime's figure for the part of the turn this
     /// call bills. When <paramref name="wholeTurn"/> is false an earlier settle already billed part
     /// of the turn, so the tokens, which cover the whole turn, are recorded at zero cost and the
     /// runtime's figure for the rest is the bill. <paramref name="attempts"/>, when given, are the
@@ -164,8 +174,7 @@ public sealed class AgentConversationLedger
     /// </summary>
     public async Task RecordSpendAsync(
         AgentConversation conversation,
-        int turnNumber,
-        string modelId,
+        AgentConversationTurn turn,
         AgentConversationBilling? billing,
         decimal spent,
         int runs,
@@ -184,7 +193,7 @@ public sealed class AgentConversationLedger
                 "Conversation {ConversationId} turn {Turn} spent {Spent} USD, but no consumer is registered for purpose "
                     + "{Purpose} to bill it under",
                 conversation.Id,
-                turnNumber,
+                turn.Number,
                 spent,
                 conversation.Purpose);
 
@@ -197,16 +206,23 @@ public sealed class AgentConversationLedger
             ITokenUsageService usage = scope.ServiceProvider.GetRequiredService<ITokenUsageService>();
 
             var bill = new AgentRunBill(
-                UsageRecord(conversation, billing, modelId, billing.Description),
+                UsageRecord(conversation, turn, billing),
                 Math.Max(1, runs),
                 spent,
                 AgentRunTraceTokens.Read(traceFiles),
-                modelId,
-                turnNumber,
+                turn.ModelId,
+                turn.Number,
                 PriceTokens: wholeTurn,
                 UncoveredRuntimeCostUsd: attempts is null ? 0m : AgentRunTraceTokens.UncoveredCostUsd(attempts, traceFiles));
 
             _ = await AgentRunBilling.RecordAsync(bill, usage, CancellationToken.None);
+            _logger.LogInformation(
+                AgentConversationLogEvents.TURN_SPEND + ": purpose {Purpose} conversation {ConversationId} turn {Turn} spent {SpentUsd} USD over {RunCount} runs",
+                conversation.Purpose,
+                conversation.Id,
+                turn.Number,
+                spent,
+                Math.Max(1, runs));
         }
         catch (Exception exception)
         {
@@ -214,7 +230,7 @@ public sealed class AgentConversationLedger
                 exception,
                 "Recording the spend of conversation {ConversationId} turn {Turn} failed",
                 conversation.Id,
-                turnNumber);
+                turn.Number);
         }
     }
 
@@ -250,25 +266,24 @@ public sealed class AgentConversationLedger
 
     private static LlmUsageRecord UsageRecord(
         AgentConversation conversation,
-        AgentConversationBilling billing,
-        string modelId,
-        string description)
+        AgentConversationTurn turn,
+        AgentConversationBilling billing)
     {
         return new LlmUsageRecord
         {
             OrganizationId = conversation.OrganizationId,
-            UserId = conversation.UserId,
+            UserId = turn.UserId,
             WorkflowTypeId = billing.WorkflowTypeId,
+            WorkflowExecutionId = billing.WorkflowExecutionId,
             UsageType = billing.UsageType,
             ExecutionContext = billing.ExecutionContext,
             Provider = AGENT_RUNTIME_PROVIDER,
-            Family = ModelIdNormalizer.GetFamily(modelId),
-            ModelId = modelId,
+            Family = ModelIdNormalizer.GetFamily(turn.ModelId),
+            ModelId = turn.ModelId,
             Components = [],
-            Description = description,
+            Description = billing.Description,
         };
     }
-
 }
 
 /// <summary>How a turn ended, as a settler writes it.</summary>
@@ -283,6 +298,9 @@ public sealed record AgentConversationVerdict(
     public int RunCount { get; init; }
 
     public bool? Resumed { get; init; }
+
+    /// <summary>The limit the run stopped at before it answered; null when it hit none.</summary>
+    public AgentConversationTurnLimit? LimitReached { get; init; }
 }
 
 /// <param name="Written">Whether this settler wrote the row.</param>

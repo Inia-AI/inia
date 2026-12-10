@@ -1,0 +1,58 @@
+{
+  "button": "Inia",
+  "shortcutApple": "⌘K",
+  "shortcutOther": "Ctrl K",
+  "back": "Report",
+  "backOf": "Report, close Inia",
+  "workingWith": "{type} · working with Inia",
+  "workingWithInia": "Working with Inia",
+  "panel": {
+    "title": "Inia",
+    "close": "Close Inia",
+    "emptyTitle": "Ask Inia about this report",
+    "empty": "Ask about this report, or tell Inia what to change. Select any part of it first to bring that place with you. Nothing changes until you accept.",
+    "examplesLabel": "Example questions",
+    "example1": "Which figures in this report should I check first, and on which pages are they?",
+    "example2": "Does anything in the documents contradict this report?",
+    "example3": "What does the report leave out that the documents cover?",
+    "box": "Ask, or tell Inia what to change",
+    "boxHere": "Ask, or say what to change here",
+    "hint": "Enter to send, Shift+Enter for a new line",
+    "resize": "Resize Inia's panel"
+  },
+  "place": {
+    "quoted": "“{quote}” in {where}",
+    "quotedOnly": "“{quote}”",
+    "fromPage": "{place}, from page {page} of {document}",
+    "remove": "Ask about the whole report instead"
+  },
+  "askAboutThis": "Ask Inia about this",
+  "thread": {
+    "send": "Send",
+    "busy": "Inia is still working on the last message on this report. Send yours when its answer arrives.",
+    "sending": "Sending",
+    "waiting": "Waiting to start",
+    "starting": "Starting",
+    "stop": "Stop",
+    "stopping": "Stopping the message.",
+    "stoppedBy": "Stopped by {name} before Inia answered. Send it again to ask Inia.",
+    "tryAgain": "Try again",
+    "tryAgainFor": "Try again: {message}",
+    "answered": "Inia answered.",
+    "sourceTitle": "{document}, page {page}",
+    "loadFailed": "The conversation with Inia did not load. Select Try again to load it.",
+    "sendUnreached": "Your message did not reach Inia. Check your connection, then send it again.",
+    "sendFailed": "Inia could not take your message. Send it again.",
+    "stopFailed": "Inia did not stop the message. Select Stop again.",
+    "pageFailed": "Page {page} of {document} did not open. Open it from the report's sources instead.",
+    "you": "You",
+    "workingFor": "Working for {duration}",
+    "stepsLabel": "What Inia did",
+    "stepsCount": "{count} step | {count} steps",
+    "stepsSummary": "{count} step · {duration} | {count} steps · {duration}"
+  },
+  "answer": {
+    "quoted": "\"{quote}\"",
+    "table": "Table {number} in Inia's answer to message {message}"
+  }
+}

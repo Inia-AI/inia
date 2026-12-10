@@ -3,6 +3,7 @@ import { PropType, computed } from 'vue'
 import WorkflowContent from '../WorkflowContent/WorkflowContent.vue'
 import DynamicChartRenderer from '@/components/organisms/DynamicChart/DynamicChartRenderer.vue'
 import { ReportParagraph } from '@/api/schema'
+import type { SaveReportParagraph } from '@/api/workflowReports/schema'
 import { ReportParagraphKind } from '@/enums'
 
 const props = defineProps({
@@ -15,9 +16,12 @@ const props = defineProps({
   element: {
     type: Object as PropType<ReportParagraph>,
   },
+  onSave: {
+    type: Function as PropType<SaveReportParagraph>,
+  },
 })
 
-const $emits = defineEmits(['save', 'remove'])
+const $emits = defineEmits(['remove', 'editing'])
 
 const isChartElement = computed(
   () => props.element?.kind === ReportParagraphKind.DynamicChart,
@@ -47,7 +51,9 @@ const table = computed(() => props.element?.tablePayload ?? null)
       :actions="['editHeading']"
       :show-meta="false"
       :use-editor="false"
-      @save="$event => $emits('save', $event)"
+      :base-sha256="props.element?.baseSha256"
+      :on-save="props.onSave"
+      @editing="$emits('editing', $event)"
     />
 
     <!-- Divider -->
@@ -91,8 +97,10 @@ const table = computed(() => props.element?.tablePayload ?? null)
       :citations="props.element?.citations"
       :cited-sources-by-block="props.element?.citedSourcesByBlock"
       :confidence="props.element?.confidence ?? undefined"
-      @save="$emits('save', $event)"
-      @remove="$emits('remove', $event)"
+      :base-sha256="props.element?.baseSha256"
+      :on-save="props.onSave"
+      @remove="$emits('remove')"
+      @editing="$emits('editing', $event)"
     />
   </div>
 </template>

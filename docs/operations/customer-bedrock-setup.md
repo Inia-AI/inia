@@ -131,14 +131,14 @@ Bedrock model access is **off by default, per account and per region**. **Who do
 
 ## Post-deploy AI smoke test
 
-Run this **after a deploy** to confirm the platform can actually reach the model end to end. It does not depend on a configured workflow — `POST /api/v1/ai/content-refinement` makes a single real Claude call through whichever connector is active and returns the refined text. Get an access token with the [password grant](../reference/api/authentication.md#1-password-grant-user-authentication), then send the call with that token and the `X-Tenant-Id` header, and a JSON body whose `content` holds a short text with typing errors and whose `instruction` asks to fix them.
+Run this **after a deploy** to confirm the platform can actually reach the model end to end. It does not depend on a configured workflow: `POST /api/v1/diagnostics/model-check` sends one fixed short message to the advanced model through whichever connector is active and answers with the connector, the model id, the token counts and the time. Get an access token for an `Operator` or `SuperAdmin` with the [password grant](../reference/api/authentication.md#1-password-grant-user-authentication), then send the call with that token and the `X-Tenant-Id` header. It takes no body.
 
 
-A `200 OK` whose JSON `refinedContent` differs from what you sent proves credentials, region, IAM `bedrock:InvokeModel`, and console model access are all working for the **chat** path. To exercise the **embeddings** (Bedrock Cohere) path as well, run any workflow that indexes a document — RAG indexing fails fast if `bedrock:InvokeModel` on the `embed-v4` profile is missing.
+A `200 OK` whose `outputTokens` is above zero proves credentials, region, IAM `bedrock:InvokeModel`, and console model access are all working for the **chat** path. To exercise the **embeddings** (Bedrock Cohere) path as well, run any workflow that indexes a document — RAG indexing fails fast if `bedrock:InvokeModel` on the `embed-v4` profile is missing.
 
 ## Done when
 
-- The smoke test's `POST /api/v1/ai/content-refinement` answers `200 OK` with a `refinedContent` that differs from what you sent.
+- The smoke test's `POST /api/v1/diagnostics/model-check` answers `200 OK` with `outputTokens` above zero.
 - A workflow run that indexes a document finishes without a Bedrock error, which proves the Cohere embeddings path.
 
 ## Related pages

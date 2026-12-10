@@ -4,15 +4,18 @@ using System.ComponentModel.DataAnnotations;
 namespace IniaAi.Domain.Entities.AgentRuntime;
 
 /// <summary>
-/// A conversation one user holds with an agent on the agent runtime: each message is a turn, and
-/// each turn is a run that continues the previous turn's session. The shared agent-integration
-/// layer owns it, so any consumer can hold one; <see cref="Purpose"/> names the consumer and
-/// <see cref="SubjectId"/> the thing the conversation is about (for the workflow editor, the
-/// workflow type). It ends when the user starts a new one or when it has been idle past its
-/// purpose's retention window; an ended conversation takes no more messages and is hard-deleted
-/// by the next retention sweep, its turns, drafts and session bundle rows with it by cascade.
+/// A conversation with an agent on the agent runtime: each message is a turn, and each turn is a
+/// run that continues the previous turn's session. The shared agent-integration layer owns it, so
+/// any consumer can hold one; <see cref="Purpose"/> names the consumer and <see cref="SubjectId"/>
+/// the thing the conversation is about (for the workflow editor, the workflow type; for a report,
+/// its run). One user holds it, or, where the purpose shares conversations by subject, the whole
+/// organization does. It ends when the user starts a new one, when it has been idle past its
+/// purpose's retention window where the purpose ends idle conversations, or when its consumer
+/// deletes its subject; an ended conversation takes no more messages and is hard-deleted by the
+/// next retention sweep, its turns, drafts and session bundle rows with it by cascade.
 /// </summary>
 [Index(nameof(UserId), nameof(Purpose), nameof(SubjectId))]
+[Index(nameof(OrganizationId), nameof(Purpose), nameof(SubjectId))]
 [Index(nameof(LastActivityAt))]
 [Index(nameof(EndedAt))]
 public class AgentConversation
@@ -27,6 +30,10 @@ public class AgentConversation
     [StringLength(450)]
     public string OrganizationId { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The user who holds the conversation, or, in a conversation shared by subject, the user who
+    /// opened it. Each turn records its own sender.
+    /// </summary>
     [Required]
     [StringLength(450)]
     public string UserId { get; set; } = string.Empty;

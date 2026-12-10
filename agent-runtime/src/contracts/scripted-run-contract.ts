@@ -18,6 +18,15 @@ export const DIRECT_EGRESS_REFUSED_PROBE = "ENG232_DIRECT_EGRESS_REFUSED";
 export const PROXY_EGRESS_REFUSED_PROBE = "ENG232_PROXY_EGRESS_REFUSED";
 export const EGRESS_OPEN_MARKER = "ENG232_EGRESS_OPEN";
 export const SCRIPTED_FINAL_TEXT = `scripted run complete ${SCRIPTED_RUN_MARKER}`;
+// The real SDK seccomp filter refuses socket(AF_UNIX), and LibreOffice still recalculates a staged
+// workbook through LibreOfficeKit under it (ADR 0169).
+export const UNIX_SOCKETS_REFUSED_PROBE = "ENG_LOK_UNIX_SOCKETS_REFUSED";
+export const XLSX_RECALC_PROBE = "ENG_LOK_XLSX_RECALC_OK";
+export const XLSX_RECALC_ENGINE_LINE = '"engine": "LibreOffice ';
+export const RECALC_WORKBOOK_NAME = "recalc.xlsx";
+export const RECALC_WORKBOOK_FIXTURE_PATH = fileURLToPath(
+  new URL("../toolbelt-recalc.fixture.xlsx", import.meta.url),
+);
 
 export const BWRAP_ARGV_FIXTURE_PATH = fileURLToPath(new URL("bwrap-argv.fixture.json", import.meta.url));
 

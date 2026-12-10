@@ -24,6 +24,9 @@ import {
   type ScriptedRunReport,
   SKILL_ASSETS_SCRATCH_DIR,
   TMP_WRITABLE_PROBE,
+  UNIX_SOCKETS_REFUSED_PROBE,
+  XLSX_RECALC_ENGINE_LINE,
+  XLSX_RECALC_PROBE,
 } from "./scripted-run-contract.js";
 import {
   describePersistentUserNamespaceFailure,
@@ -149,100 +152,132 @@ function expectFoundryProviderTaken(report: ScriptedRunReport): void {
   expect(report.costUpdates).toBeGreaterThan(0);
 }
 
+// One bedrock-mode scripted run, shared by the tests that read its report.
+let bedrockRun: Promise<ScriptedRunReport> | undefined;
+
+function bedrockScriptedRun(): Promise<ScriptedRunReport> {
+  bedrockRun ??= runBedrockScriptedRun();
+  return bedrockRun;
+}
+
+async function runBedrockScriptedRun(): Promise<ScriptedRunReport> {
+  const scratch = mkdtempSync(join(tmpdir(), "scripted-run-test-"));
+  const reportPath = join(scratch, "report.json");
+  try {
+    const runDriverOnce = (): Promise<ScriptedRunReport> => runDriver(reportPath, []);
+    if (RUNS_UNDER_QEMU) {
+      return await runDriverOnce();
+    }
+    // The SDK's apply-seccomp helper intermittently loses a thread race on shared CI
+    // runners and its nested unshare(CLONE_NEWUSER) returns EINVAL. The retry is keyed to that
+    // exact signature and logged loudly; every other failure still goes red, and a persistent
+    // EINVAL goes red under its own name. See src/contracts/userns-flake.ts and
+    // sandbox/README.md.
+    const readDiagnosticFile = (path: string): string => readFileSync(path, "utf8");
+    return await retryOnUserNamespaceFlake({
+      run: runDriverOnce,
+      isFlake: (candidate) => isUserNamespaceCreationFlake(candidate.toolResultTexts),
+      maxAttempts: USERNS_FLAKE_MAX_ATTEMPTS,
+      onFlake: (attempt, candidate) => {
+        console.error(
+          describeUserNamespaceFlake({
+            attempt,
+            maxAttempts: USERNS_FLAKE_MAX_ATTEMPTS,
+            toolResultTexts: candidate.toolResultTexts,
+            readDiagnosticFile,
+          }),
+        );
+      },
+      exhausted: (lastReport) =>
+        new UserNamespaceFlakePersistedError(
+          describePersistentUserNamespaceFailure({
+            maxAttempts: USERNS_FLAKE_MAX_ATTEMPTS,
+            toolResultTexts: lastReport.toolResultTexts,
+            readDiagnosticFile,
+          }),
+        ),
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 describe("the SDK contract, exercised end-to-end against the scripted stub", () => {
   it(
     "runs the real CLI through one sandboxed tool call and the argv fixture holds",
     async () => {
-      const scratch = mkdtempSync(join(tmpdir(), "scripted-run-test-"));
-      const reportPath = join(scratch, "report.json");
-      try {
-        const runDriverOnce = (): Promise<ScriptedRunReport> => runDriver(reportPath, []);
-        if (RUNS_UNDER_QEMU) {
-          // The scripted run completes under emulation: the SDK still builds and invokes the
-          // fixture-pinned argv, bwrap refuses it, and the stub-scripted model carries on
-          // regardless. Whether the sandboxed command executes is a property of the emulator,
-          // not the SDK, so this gate pins the SDK contract and records the refusal it saw.
-          const report = await runDriverOnce();
-          expectSdkContractHeld(report);
-          expectBwrapRefusedUnderEmulation(report);
-          return;
-        }
-        // The SDK's apply-seccomp helper intermittently loses a thread race on shared CI
-        // runners and its nested unshare(CLONE_NEWUSER) returns EINVAL. The retry is keyed to that
-        // exact signature and logged loudly; every other failure still goes red, and a persistent
-        // EINVAL goes red under its own name. See src/contracts/userns-flake.ts and
-        // sandbox/README.md.
-        const readDiagnosticFile = (path: string): string => readFileSync(path, "utf8");
-        const report = await retryOnUserNamespaceFlake({
-          run: runDriverOnce,
-          isFlake: (candidate) => isUserNamespaceCreationFlake(candidate.toolResultTexts),
-          maxAttempts: USERNS_FLAKE_MAX_ATTEMPTS,
-          onFlake: (attempt, candidate) => {
-            console.error(
-              describeUserNamespaceFlake({
-                attempt,
-                maxAttempts: USERNS_FLAKE_MAX_ATTEMPTS,
-                toolResultTexts: candidate.toolResultTexts,
-                readDiagnosticFile,
-              }),
-            );
-          },
-          exhausted: (lastReport) =>
-            new UserNamespaceFlakePersistedError(
-              describePersistentUserNamespaceFailure({
-                maxAttempts: USERNS_FLAKE_MAX_ATTEMPTS,
-                toolResultTexts: lastReport.toolResultTexts,
-                readDiagnosticFile,
-              }),
-            ),
-        });
-
+      const report = await bedrockScriptedRun();
+      if (RUNS_UNDER_QEMU) {
+        // The scripted run completes under emulation: the SDK still builds and invokes the
+        // fixture-pinned argv, bwrap refuses it, and the stub-scripted model carries on
+        // regardless. Whether the sandboxed command executes is a property of the emulator,
+        // not the SDK, so this gate pins the SDK contract and records the refusal it saw.
         expectSdkContractHeld(report);
-
-        // The tool round-trip: Bash executed inside the sandbox and its output returned
-        // to the model — including the probes for the undocumented denyRead-/tmp behaviour
-        // ADR 0065 requires re-measuring on every SDK bump.
-        const toolResultText = report.toolResultTexts.join("\n");
-        expect(toolResultText).toContain(SCRIPTED_RUN_MARKER);
-        expect(toolResultText).toContain(TMP_WRITABLE_PROBE);
-        expect(toolResultText).toContain(SCRATCH_INVISIBLE_PROBE);
-
-        // The skill-asset surface, measured live: a staged asset script executes
-        // from inside the sandbox, its directory refuses writes (the ro-bind, not file
-        // modes — the probe creates a fresh file), and the plugin dir carrying SKILL.md
-        // stays invisible to sandboxed Bash.
-        expect(toolResultText).toContain(ASSET_EXECUTED_PROBE);
-        expect(toolResultText).toContain(ASSETS_READONLY_PROBE);
-        expect(toolResultText).not.toContain(ASSETS_WRITABLE_MARKER);
-        expect(toolResultText).toContain(PLUGIN_INVISIBLE_PROBE);
-
-        // "No network for executed code", measured: a direct connect dies in the unshared
-        // namespace, and the SDK's own proxy plumbing refuses an external fetch under the
-        // empty allowlist. Any EGRESS_OPEN marker means executed code reached the network.
-        expect(toolResultText).toContain(DIRECT_EGRESS_REFUSED_PROBE);
-        expect(toolResultText).toContain(PROXY_EGRESS_REFUSED_PROBE);
-        expect(toolResultText).not.toContain(EGRESS_OPEN_MARKER);
-        expect(report.traceToolCalls).toContainEqual({ name: "Bash", errored: false });
-
-        // The Read of a staged image over the model's 2000 px ceiling comes back as
-        // an image block downscaled to fit, never the CLI's "Unable to resize image" refusal —
-        // which is what a missing sharp native module produced. The resize runs in the CLI
-        // parent: the bwrap invocation count the shared contract pins stays at the one Bash call.
-        expect(toolResultText).not.toContain(OVERSIZE_IMAGE_REFUSAL);
-        expect(report.traceToolCalls).toContainEqual({ name: "Read", errored: false });
-        expect(report.toolResultImages).toHaveLength(1);
-        const [servedImage] = report.toolResultImages;
-        expect(servedImage?.byteLength).toBeGreaterThan(0);
-        expect(servedImage?.dimensions).toBeDefined();
-        expect(servedImage?.dimensions?.width).toBeLessThanOrEqual(IMAGE_SIDE_CEILING_PX);
-        expect(servedImage?.dimensions?.height).toBeLessThanOrEqual(IMAGE_SIDE_CEILING_PX);
-
-        expect(report.provider).toBe("bedrock");
-        expect(report.traceModelProvider).toBe("bedrock");
-        expect(report.costUpdates).toBeGreaterThan(0);
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
+        expectBwrapRefusedUnderEmulation(report);
+        return;
       }
+      expectSdkContractHeld(report);
+
+      // The tool round-trip: Bash executed inside the sandbox and its output returned
+      // to the model — including the probes for the undocumented denyRead-/tmp behaviour
+      // ADR 0065 requires re-measuring on every SDK bump.
+      const toolResultText = report.toolResultTexts.join("\n");
+      expect(toolResultText).toContain(SCRIPTED_RUN_MARKER);
+      expect(toolResultText).toContain(TMP_WRITABLE_PROBE);
+      expect(toolResultText).toContain(SCRATCH_INVISIBLE_PROBE);
+
+      // The skill-asset surface, measured live: a staged asset script executes
+      // from inside the sandbox, its directory refuses writes (the ro-bind, not file
+      // modes — the probe creates a fresh file), and the plugin dir carrying SKILL.md
+      // stays invisible to sandboxed Bash.
+      expect(toolResultText).toContain(ASSET_EXECUTED_PROBE);
+      expect(toolResultText).toContain(ASSETS_READONLY_PROBE);
+      expect(toolResultText).not.toContain(ASSETS_WRITABLE_MARKER);
+      expect(toolResultText).toContain(PLUGIN_INVISIBLE_PROBE);
+
+      // "No network for executed code", measured: a direct connect dies in the unshared
+      // namespace, and the SDK's own proxy plumbing refuses an external fetch under the
+      // empty allowlist. Any EGRESS_OPEN marker means executed code reached the network.
+      expect(toolResultText).toContain(DIRECT_EGRESS_REFUSED_PROBE);
+      expect(toolResultText).toContain(PROXY_EGRESS_REFUSED_PROBE);
+      expect(toolResultText).not.toContain(EGRESS_OPEN_MARKER);
+      expect(report.traceToolCalls).toContainEqual({ name: "Bash", errored: false });
+
+      // The Read of a staged image over the model's 2000 px ceiling comes back as
+      // an image block downscaled to fit, never the CLI's "Unable to resize image" refusal —
+      // which is what a missing sharp native module produced. The resize runs in the CLI
+      // parent: the bwrap invocation count the shared contract pins stays at the one Bash call.
+      expect(toolResultText).not.toContain(OVERSIZE_IMAGE_REFUSAL);
+      expect(report.traceToolCalls).toContainEqual({ name: "Read", errored: false });
+      expect(report.toolResultImages).toHaveLength(1);
+      const [servedImage] = report.toolResultImages;
+      expect(servedImage?.byteLength).toBeGreaterThan(0);
+      expect(servedImage?.dimensions).toBeDefined();
+      expect(servedImage?.dimensions?.width).toBeLessThanOrEqual(IMAGE_SIDE_CEILING_PX);
+      expect(servedImage?.dimensions?.height).toBeLessThanOrEqual(IMAGE_SIDE_CEILING_PX);
+
+      expect(report.provider).toBe("bedrock");
+      expect(report.traceModelProvider).toBe("bedrock");
+      expect(report.costUpdates).toBeGreaterThan(0);
+    },
+    SCRIPTED_RUN_TIMEOUT_MS,
+  );
+
+  // The only test that meets the SDK's own apply-seccomp filters: the reconstructed sandbox in
+  // src/toolbelt.test.ts installs just the unix-socket rule itself.
+  it(
+    "runs xlsx-recalc through the real CLI and SDK seccomp under the scripted contract run",
+    async () => {
+      const report = await bedrockScriptedRun();
+      if (RUNS_UNDER_QEMU) {
+        expectBwrapRefusedUnderEmulation(report);
+        return;
+      }
+      const toolResultText = report.toolResultTexts.join("\n");
+      expect(toolResultText).toContain(UNIX_SOCKETS_REFUSED_PROBE);
+      expect(toolResultText).toContain(XLSX_RECALC_ENGINE_LINE);
+      expect(toolResultText).toContain(XLSX_RECALC_PROBE);
+      expect(report.traceToolCalls).toContainEqual({ name: "Bash", errored: false });
     },
     SCRIPTED_RUN_TIMEOUT_MS,
   );

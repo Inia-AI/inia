@@ -24,4 +24,11 @@ public record UpdateReportParagraphRequest
     /// Gets the paragraph content.
     /// </summary>
     public string? Content { get; init; }
+
+    /// <summary>
+    /// Gets the base the client edited: the <c>baseSha256</c> the report read gave for this
+    /// paragraph. When set, the update is refused with 409 if the paragraph's content changed since;
+    /// when null, the update is written without the check.
+    /// </summary>
+    public string? BaseSha256 { get; init; }
 }

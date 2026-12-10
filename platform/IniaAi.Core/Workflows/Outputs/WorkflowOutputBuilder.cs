@@ -50,7 +50,9 @@ public partial class WorkflowOutputBuilder : IWorkflowOutputBuilder
                 blockAnnotations.Trace)
             : content;
 
-        citations = FilterOrphanCitations(citations, content, blockAnnotations?.Trace);
+        citations = string.IsNullOrEmpty(content)
+            ? citations
+            : CitationMarkers.KeepShownIn(citations, content, blockAnnotations?.Trace is { } trace ? trace.Orphan : null);
 
         var paragraph = new ReportParagraph
         {
@@ -383,46 +385,12 @@ public partial class WorkflowOutputBuilder : IWorkflowOutputBuilder
     }
 
     /// <summary>
-    /// Filters out orphan citations that don't appear in the final content.
-    /// Only numerical citations are filtered (they must have a &lt;fact&gt; tag in content).
-    /// Non-numerical (broad) citations are always kept in the array for frontend/debugging use.
-    /// </summary>
-    private static List<Citation> FilterOrphanCitations(List<Citation> citations, string? content, CitationTraceRecorder? trace)
-    {
-        if (string.IsNullOrEmpty(content) || citations.Count == 0)
-        {
-            return citations;
-        }
-
-        // Find all citation IDs that appear in the content as <fact id="cX">
-        var usedCitationIds = new HashSet<string>();
-        Regex regex = FactIdRegex();
-        MatchCollection matches = regex.Matches(content);
-
-        foreach (Match match in matches)
-        {
-            _ = usedCitationIds.Add(match.Groups[1].Value);
-        }
-
-        // Keep non-numerical (broad) citations always; filter orphan numerical citations
-        foreach (Citation orphan in citations.Where(c => c.IsNumerical && !usedCitationIds.Contains(c.Id)))
-        {
-            trace?.Orphan(orphan.Id);
-        }
-
-        return [.. citations.Where(c => !c.IsNumerical || usedCitationIds.Contains(c.Id))];
-    }
-
-    /// <summary>
     /// Checks if a source with the same key is already present in the list.
     /// </summary>
     private static bool IsSourceAlreadyPresent(List<BaseSource> sources, BaseSource source)
     {
         return sources.Any(s => s.SourceKey == source.SourceKey);
     }
-
-    [GeneratedRegex(@"<fact\s+id=""([^""]+)"">")]
-    private static partial Regex FactIdRegex();
 
     [GeneratedRegex(@"<fact\s+id=""([^""]+)"">(.*?)</fact>", RegexOptions.Singleline)]
     private static partial Regex FactMarkerRegex();

@@ -7,7 +7,7 @@ import { useRefreshToken } from '@/composables/refreshToken'
 import { useToast } from '@/components/ui/toast/use-toast'
 import { useI18n } from 'vue-i18n'
 import { signInFailure } from '@/lib/signInFailure'
-import { storeRefreshToken } from '@/lib/utils'
+import { storeSignIn } from '@/lib/utils'
 import { destinationAfterSignIn } from '@/lib/signInDestination'
 import type { SignInTokens } from '@/api/authentication/schema'
 import { countSignUp } from '@/lib/analytics/signUp'
@@ -86,11 +86,7 @@ const onSubmit = async (data: { username: string; password: string }) => {
       return
     }
 
-    localStorage.setItem('accessToken', tokenData.access_token)
-    storeRefreshToken(tokenData.refresh_token)
-    const expiry = (tokenData.expires_in || 3600) * 1000
-    localStorage.setItem('expiration', (Date.now() + expiry).toString())
-
+    storeSignIn(tokenData)
     setRefreshTokenTimer()
 
     await goAfterSignIn()
@@ -108,11 +104,7 @@ const onSubmit = async (data: { username: string; password: string }) => {
 
 const handleExternalLogin = async (tokenResponse: SignInTokens, method: string) => {
   countSignUp(tokenResponse, method)
-  localStorage.setItem('accessToken', tokenResponse.access_token)
-  storeRefreshToken(tokenResponse.refresh_token)
-  const expiry = (tokenResponse.expires_in ?? 3600) * 1000
-  localStorage.setItem('expiration', (Date.now() + expiry).toString())
-
+  storeSignIn(tokenResponse)
   setRefreshTokenTimer()
 
   await goAfterSignIn()

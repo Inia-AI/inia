@@ -37,8 +37,6 @@ public sealed class AgentConversationTurnJob
 
     public async Task RunAsync(string turnId, CancellationToken cancellationToken)
     {
-        string? userId = null;
-
         try
         {
             AgentConversationTurn turn = await _services.GetRequiredService<UserDataDbContext>()
@@ -47,7 +45,6 @@ public sealed class AgentConversationTurnJob
                 .Include(static row => row.Conversation)
                 .SingleAsync(row => row.Id == turnId, cancellationToken);
             AgentConversation conversation = turn.Conversation!;
-            userId = turn.UserId;
 
             if (!turn.Status.IsInFlight())
             {
@@ -93,7 +90,8 @@ public sealed class AgentConversationTurnJob
         }
         finally
         {
-            await StartNextQuietlyAsync(userId);
+            // The settled turn freed its conversation and a slot under each cap.
+            await _turns.DispatchReadyQuietlyAsync();
         }
     }
 
@@ -110,27 +108,6 @@ public sealed class AgentConversationTurnJob
         catch (Exception exception)
         {
             _logger.LogError(exception, "Settling conversation turn {TurnId} failed; the overdue sweep settles it", turnId);
-        }
-    }
-
-    /// <summary>
-    /// The settled turn freed its conversation and one of its user's running slots: the
-    /// conversation's next waiting turn starts, or another conversation's turn that the cap held.
-    /// </summary>
-    private async Task StartNextQuietlyAsync(string? userId)
-    {
-        if (userId is null)
-        {
-            return;
-        }
-
-        try
-        {
-            _ = await _turns.DispatchReadyAsync(userId, CancellationToken.None);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(exception, "Starting the next waiting turns of user {UserId} failed; the turn sweep starts them", userId);
         }
     }
 }

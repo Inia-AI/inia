@@ -6,6 +6,7 @@ using IniaAi.Domain.Entities.Counterparties;
 using IniaAi.Domain.Entities.DailyAllowances;
 using IniaAi.Domain.Entities.DataManagement;
 using IniaAi.Domain.Entities.Documents;
+using IniaAi.Domain.Entities.ReportAgent;
 using IniaAi.Domain.Entities.ReportFeedback;
 using IniaAi.Domain.Entities.Screening;
 using IniaAi.Domain.Entities.SelfServe;
@@ -59,6 +60,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
     public DbSet<PrivateEquityMonitoringObservation> PrivateEquityMonitoringObservations { get; set; } = default!;
     public DbSet<PrivateEquityMonitoringAllocation> PrivateEquityMonitoringAllocations { get; set; } = default!;
     public DbSet<PrivateEquityMonitoringObservationAudit> PrivateEquityMonitoringObservationAudits { get; set; } = default!;
+    public DbSet<PrivateEquityMonitoringObservationJob> PrivateEquityMonitoringObservationJobs { get; set; } = default!;
     public DbSet<RegressionTestResult> RegressionTestResults { get; set; } = default!;
     public DbSet<WorkflowRegressionRun> WorkflowRegressionRuns { get; set; } = default!;
     public DbSet<WorkflowRegressionBlockResult> WorkflowRegressionBlockResults { get; set; } = default!;
@@ -97,6 +99,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
     public DbSet<EditorAgentTurnFeedback> EditorAgentTurnFeedback { get; set; } = default!;
     public DbSet<EditorAgentChangeDecision> EditorAgentChangeDecisions { get; set; } = default!;
     public DbSet<EditorAgentSpendUnlock> EditorAgentSpendUnlocks { get; set; } = default!;
+    public DbSet<ReportAgentTurn> ReportAgentTurns { get; set; } = default!;
     public DbSet<BlockCitationTrace> BlockCitationTraces { get; set; } = default!;
     public DbSet<VerificationCriterionRecord> VerificationCriterionRecords { get; set; } = default!;
     public DbSet<Block> Blocks { get; set; } = default!;
@@ -108,6 +111,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
     public DbSet<WorkflowReport> WorkflowReports { get; set; } = default!;
     public DbSet<ReportSection> ReportSections { get; set; } = default!;
     public DbSet<ReportParagraph> ReportParagraphs { get; set; } = default!;
+    public DbSet<ReportParagraphRevision> ReportParagraphRevisions { get; set; } = default!;
     public DbSet<ReportDataOutput> ReportDataOutputs { get; set; } = default!;
     public DbSet<ReportFeedbackItem> ReportFeedbackItems { get; set; } = default!;
     public DbSet<WorkflowExecutionCounterparty> WorkflowExecutionCounterparties { get; set; } = default!;
@@ -771,6 +775,19 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
             .HasForeignKey(a => a.PrivateEquityMonitoringObservationId)
             .IsRequired(true)
             .OnDelete(DeleteBehavior.NoAction);
+
+        // At most one live matched observation per (organization, fund, reporting month). Filtered
+        // unique index cannot be expressed via data annotations, so it is configured here.
+        _ = modelBuilder.Entity<PrivateEquityMonitoringObservation>(entity =>
+        {
+            string liveMatchedFilter = Database.IsNpgsql()
+                ? "\"FundId\" IS NOT NULL AND \"ReportingDate\" IS NOT NULL AND \"ErrorMessage\" IS NULL AND \"IsDeleted\" = false"
+                : "[FundId] IS NOT NULL AND [ReportingDate] IS NOT NULL AND [ErrorMessage] IS NULL AND [IsDeleted] = 0";
+
+            _ = entity.HasIndex(o => new { o.OrganizationId, o.FundId, o.ReportingDate })
+                .IsUnique()
+                .HasFilter(liveMatchedFilter);
+        });
 
         _ = modelBuilder.ApplyConfiguration(new PageConfiguration());
         _ = modelBuilder.ApplyConfiguration(new FileConfiguration());

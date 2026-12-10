@@ -29,7 +29,8 @@ public interface IAgentConversationRunner
 }
 
 /// <summary>
-/// What one turn's run reads, and how its spend is billed.
+/// What one turn's run reads. Its spend is billed as the purpose's consumer declares
+/// (<see cref="IAgentConversationConsumer.Billing"/>).
 /// </summary>
 /// <param name="TurnId">The Queued turn row this run answers.</param>
 /// <param name="Prompt">The turn's message as the agent reads it.</param>
@@ -41,22 +42,17 @@ public sealed record AgentConversationTurnRequest(string TurnId, string Prompt)
 
     public IReadOnlyList<AgentRunSkillFile> SkillFiles { get; init; } = [];
 
-    public long? DeadlineMs { get; init; }
-
-    public decimal? MaxBudgetUsd { get; init; }
-
-    public int? MaxTurns { get; init; }
-
-    /// <summary>How long the turn waits out capacity refusals before it fails.</summary>
-    public TimeSpan AdmissionPatience { get; init; } = TimeSpan.Zero;
+    /// <summary>
+    /// What the turn may spend and take, and its effort. The runner holds budget, deadline and
+    /// turns under the runtime's published ceilings. Null sets no limit and the conversation's effort.
+    /// </summary>
+    public AgentMessageLimits? Limits { get; init; }
 
     /// <summary>
     /// Whether the turn may continue the previous turn's session. False starts every turn fresh
     /// with the transcript in its prompt and keeps no session bundle.
     /// </summary>
     public bool ResumeSession { get; init; } = true;
-
-    public required AgentConversationBilling Billing { get; init; }
 
     /// <summary>
     /// The consumer's look at each round of the turn that completed: it reads the answer and the
@@ -66,7 +62,7 @@ public sealed record AgentConversationTurnRequest(string TurnId, string Prompt)
     /// A further round continues the session of the round before it when the request resumes
     /// sessions; otherwise, or when that session cannot be resumed, it starts fresh with the
     /// turn's message and the consumer's message after it, and the earlier round's files are gone. It runs within what is left of
-    /// <see cref="MaxBudgetUsd"/> and <see cref="DeadlineMs"/>, and none starts with less than a
+    /// the budget and deadline of <see cref="Limits"/>, and none starts with less than a
     /// minimum of either left; a round that fails leaves the turn
     /// with the previous round's answer. The turn's answer is the last completed round's.
     /// </para>
@@ -81,6 +77,27 @@ public sealed record AgentConversationTurnRequest(string TurnId, string Prompt)
     /// are named the same way. Null keeps the shared defaults.
     /// </summary>
     public AgentRunLiveActivityOptions? LiveActivity { get; init; }
+
+    /// <summary>
+    /// The consumer's last look at a completed answer before the turn stores it: the text it
+    /// returns is the answer the turn keeps. Null keeps the answer as the agent wrote it. A fault
+    /// here settles the turn Failed.
+    /// </summary>
+    public Func<string, CancellationToken, Task<string>>? SettleAnswer { get; init; }
+}
+
+/// <summary>The limits of one message, from the consumer's settings.</summary>
+/// <param name="MaxBudgetUsd">The most the message may spend, rounds included.</param>
+/// <param name="Deadline">How long the message may run, rounds included.</param>
+/// <param name="AdmissionPatience">How long the message waits out capacity refusals before it fails.</param>
+/// <param name="Effort">The reasoning effort; null keeps the conversation's.</param>
+public sealed record AgentMessageLimits(decimal MaxBudgetUsd, TimeSpan Deadline, TimeSpan AdmissionPatience, string? Effort)
+{
+    /// <summary>The most agent turns the message may take; null sets none.</summary>
+    public int? MaxTurns { get; init; }
+
+    /// <summary>How long the overdue sweep gives the message: its deadline and its wait for admission.</summary>
+    public TimeSpan TurnDeadline => Deadline + AdmissionPatience;
 }
 
 /// <summary>A completed round of a turn, as <see cref="AgentConversationTurnRequest.ReviewRound"/> sees it.</summary>
@@ -121,6 +138,9 @@ public sealed record AgentConversationBilling(
     string Description)
 {
     public string? WorkflowTypeId { get; init; }
+
+    /// <summary>The run the conversation is about, for a consumer whose subject is a run.</summary>
+    public string? WorkflowExecutionId { get; init; }
 }
 
 /// <param name="ResumedSession">True when the turn continued the previous turn's session.</param>

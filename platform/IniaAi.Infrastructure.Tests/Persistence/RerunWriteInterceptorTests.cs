@@ -117,6 +117,12 @@ public sealed class RerunWriteInterceptorTests : IDisposable
             _ = context.WorkflowExecutions.Add(execution);
             var observation = new PrivateEquityMonitoringObservation { OrganizationId = _organizationId, FundName = "Fund A" };
             observation.Allocations.Add(new PrivateEquityMonitoringAllocation { Name = "Holding 1", Observation = observation });
+            observation.ContributingJobs.Add(new PrivateEquityMonitoringObservationJob
+            {
+                PrivateEquityMonitoringObservationId = observation.Id,
+                JobId = "job-rerun",
+                Observation = observation,
+            });
             _ = context.Add(observation);
             _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
             executionId = execution.Id;
@@ -125,6 +131,7 @@ public sealed class RerunWriteInterceptorTests : IDisposable
         await using SqliteUserDataDbContext read = Context();
         Assert.Equal(0, await read.Set<PrivateEquityMonitoringObservation>().CountAsync(TestContext.Current.CancellationToken));
         Assert.Equal(0, await read.Set<PrivateEquityMonitoringAllocation>().CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(0, await read.Set<PrivateEquityMonitoringObservationJob>().CountAsync(TestContext.Current.CancellationToken));
         Assert.True(await read.WorkflowExecutions.AnyAsync(e => e.Id == executionId, TestContext.Current.CancellationToken));
     }
 

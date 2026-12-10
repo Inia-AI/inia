@@ -1,4 +1,5 @@
 using System.Text;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Enums;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
@@ -57,7 +58,7 @@ public sealed partial class WorkflowEditorAgentServiceTests
         AgentRunDocument output = Assert.Single(run.Documents, document => document.Name == $"{prefix}.out.{OUTPUT_NAME}");
         Assert.Equal(xlsx, output.Content.ToArray());
 
-        JArray manifest = (JArray)JObject.Parse(DocumentText(run, EditorAgentReportFiles.ManifestName(picked)))["documents"]!;
+        JArray manifest = (JArray)JObject.Parse(DocumentText(run, RunDocumentFiles.ManifestName(picked)))["documents"]!;
         Assert.Equal(["input", "output"], manifest.Select(static document => (string?)document["role"]));
         Assert.Equal(2, (int)manifest[0]["pages"]!);
         string marker = (string)manifest[0]["pageMarker"]!;
@@ -83,8 +84,8 @@ public sealed partial class WorkflowEditorAgentServiceTests
     {
         var summary = new EditorAgentReportSummary("run-1", DateTime.UtcNow, ACME, "completed", "Report", [INPUT_NAME]);
         EditorAgentReportEvidence evidence = EditorAgentReports.Evidence(summary, failure: null, Executed("run-1", ORG_ID, EditorAgentWorkflows.TYPE), long.MaxValue);
-        const long MEGABYTE = EditorAgentReportFiles.BYTES_PER_MEGABYTE;
-        EditorAgentRunDocument[] documents =
+        const long MEGABYTE = RunDocumentFiles.BYTES_PER_MEGABYTE;
+        RunDocument[] documents =
         [
             RunDocument("small.pdf", isOutput: false, MEGABYTE, LEASE_PAGE),
             RunDocument("huge-scan.pdf", isOutput: false, 60 * MEGABYTE, "Scanned page"),
@@ -92,11 +93,11 @@ public sealed partial class WorkflowEditorAgentServiceTests
             RunDocument("spread.xlsx", isOutput: true, MEGABYTE),
             RunDocument("notes.txt", isOutput: false, 64) with { MediaType = "text/plain" },
         ];
-        var budget = new EditorAgentReportBudget(4 * MEGABYTE, files: 20);
+        var budget = new RunDocumentBudget(4 * MEGABYTE, files: 20);
         var read = new List<string>();
 
-        EditorAgentReportFiles files = await EditorAgentReportFiles.BuildAsync(
-            "run-1", documents, budget, maxFileBytes: 50 * MEGABYTE,
+        RunDocumentFiles files = await RunDocumentFiles.BuildAsync(
+            "run-1", documents, budget, EditorAgentReportDocuments.Rules(50 * MEGABYTE),
             (document, _) =>
             {
                 read.Add(document.Name);
@@ -105,15 +106,15 @@ public sealed partial class WorkflowEditorAgentServiceTests
                     : new byte[document.SizeBytes]);
             },
             TestContext.Current.CancellationToken);
-        EditorAgentReportEvidence staged = files.AddTo(evidence);
+        EditorAgentReportEvidence staged = EditorAgentReportDocuments.AddTo(files, evidence);
 
         Assert.Equal(["small.pdf", "notes.txt"], read);
         string header = Encoding.UTF8.GetString(staged.Documents[0].Content.Span);
         Assert.Contains("Left out:", header, StringComparison.Ordinal);
-        Assert.Contains("- huge-scan.pdf (input original, 60.0 MB): the original is over the 50.0 MB per-file limit.", header, StringComparison.Ordinal);
-        Assert.Contains("- second.pdf (input original, 3.0 MB): the message's limit for report documents is used up.", header, StringComparison.Ordinal);
-        Assert.Contains("spread.xlsx (SpreadOutput): 0 pages, 1.0 MB; original not staged; no stored text", header, StringComparison.Ordinal);
-        Assert.Contains($"- spread.xlsx (output original, 1.0 MB): {EditorAgentReportFiles.NO_TEXT_TO_CHECK}.", header, StringComparison.Ordinal);
+        Assert.Contains("- huge-scan.pdf (input original, 60 MB): the original is over the 50 MB per-file limit.", header, StringComparison.Ordinal);
+        Assert.Contains($"- second.pdf (input original, 3 MB): {RunDocumentFiles.BUDGET_USED}.", header, StringComparison.Ordinal);
+        Assert.Contains("spread.xlsx (SpreadOutput): 0 pages, 1 MB; original not staged; no stored text", header, StringComparison.Ordinal);
+        Assert.Contains($"- spread.xlsx (output original, 1 MB): {EditorAgentReportDocuments.NO_TEXT_TO_CHECK}.", header, StringComparison.Ordinal);
         Assert.DoesNotContain(staged.Documents, document => document.Name == "report-run-1.out.spread.xlsx");
         Assert.Contains(staged.Documents, document => document.Name == "report-run-1.in.notes.txt");
         Assert.Contains(PLAIN_NOTES, staged.RunTexts);
@@ -135,16 +136,16 @@ public sealed partial class WorkflowEditorAgentServiceTests
         Assert.Single(leaks.Find([quoted], []));
     }
 
-    private static EditorAgentRunDocument RunDocument(string name, bool isOutput, long sizeBytes, params string[] pages)
+    private static RunDocument RunDocument(string name, bool isOutput, long sizeBytes, params string[] pages)
     {
-        return new EditorAgentRunDocument(
+        return new RunDocument(
             Guid.NewGuid().ToString(),
             name,
             isOutput ? OUTPUT_CLASS : EditorAgentWorkflows.DOCUMENT_CLASS,
             isOutput,
             "application/octet-stream",
             sizeBytes,
-            [.. pages.Select(static (text, index) => new EditorAgentRunPage(index + 1, index + 1, PageLocation.FullPage, text))]);
+            [.. pages.Select(static (text, index) => new RunDocumentPage(index + 1, index + 1, PageLocation.FullPage, text))]);
     }
 
     /// <summary>

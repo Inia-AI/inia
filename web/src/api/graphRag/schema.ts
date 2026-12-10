@@ -18,12 +18,3 @@ export const GraphQueryResponseSchema = z.object({
 })
 
 export type GraphQueryResponse = z.infer<typeof GraphQueryResponseSchema>
-
-// Validation response schema
-export const ValidateTargetResponseSchema = z.object({
-  exists: z.boolean(),
-  targetTag: z.string(),
-  runId: z.string(),
-})
-
-export type ValidateTargetResponse = z.infer<typeof ValidateTargetResponseSchema>

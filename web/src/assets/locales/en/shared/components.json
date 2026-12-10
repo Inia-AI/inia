@@ -168,7 +168,9 @@
       "heading": "Heading text"
     },
     "confidence": "Confidence {value}%",
-    "sources": "No sources | 1 source | {n} sources"
+    "sources": "No sources | 1 source | {n} sources",
+    "saveFailed": "Your edit was not saved. Your text is still in the editor: save again.",
+    "removeFailed": "The paragraph was not removed. Remove it again."
   },
   "richTextToolbar": {
     "bold": "Bold",

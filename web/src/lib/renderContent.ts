@@ -97,9 +97,27 @@ const unescapeCss = (value: string): string =>
     return codePoint === 0 || codePoint > HIGHEST_CODE_POINT ? '\uFFFD' : String.fromCodePoint(codePoint)
   })
 
+// An image, poster or background may load only from the page's own origin or be inline. A srcset
+// lists several addresses, so it is dropped whole.
+const INLINE_PICTURE = /^data:image\//i
+const LOADING_ATTRIBUTES = new Set(['src', 'poster', 'background'])
+
+const isOwnOrigin = (address: string): boolean => {
+  try {
+    return new URL(address.trim(), window.location.href).origin === window.location.origin
+  } catch {
+    return false
+  }
+}
+
+const isOwnOrInlineImage = (address: string): boolean => INLINE_PICTURE.test(address.trim()) || isOwnOrigin(address)
+
 const purifier = DOMPurify()
 purifier.addHook('uponSanitizeAttribute', (_, attribute) => {
   if (attribute.attrName === 'style' && RESOURCE_FUNCTION.test(unescapeCss(attribute.attrValue))) {
+    attribute.keepAttr = false
+  }
+  if (LOADING_ATTRIBUTES.has(attribute.attrName) && !isOwnOrInlineImage(attribute.attrValue)) {
     attribute.keepAttr = false
   }
 })
@@ -110,12 +128,21 @@ export const sanitizeHtml = (html: string): string =>
     ADD_ATTR: ['label', 'type', 'page-id', 'block-id'],
     ALLOW_UNKNOWN_PROTOCOLS: false,
     FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select', 'svg', 'math'],
-    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'onblur', 'srcset'],
   })
 
 // DOMPurify drops an unknown tag named like an SVG element, such as a model's <stop>, with its
 // text, so model output shows every unknown tag as text, as renderContent does.
 export const sanitizeModelHtml = (raw: string): string => sanitizeHtml(escapeUnknownTags(raw))
+
+const LOADING_ADDRESS = new RegExp(`(\\s(?:${[...LOADING_ATTRIBUTES].join('|')})\\s*=\\s*)(["'])([^"']*)\\2`, 'gi')
+
+export const withOwnOriginAddressesRelative = (html: string): string =>
+  html.replace(LOADING_ADDRESS, (match, attribute: string, quote: string, address: string) => {
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(address.trim()) || !isOwnOrigin(address)) return match
+    const url = new URL(address.trim())
+    return `${attribute}${quote}${url.pathname}${url.search}${url.hash}${quote}`
+  })
 
 export const renderContent = (raw: string | null | undefined): string => {
   if (!raw) {
@@ -128,3 +155,16 @@ export const renderContent = (raw: string | null | undefined): string => {
 
   return sanitizeHtml(rendered)
 }
+
+const ANSWER_TAGS = ['p', 'br', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr']
+const answerPurifier = DOMPurify()
+
+export const renderAnswer = (raw: string | null | undefined): string =>
+  raw
+    ? answerPurifier.sanitize(markdown.parse(escapeUnknownTags(raw), { async: false, gfm: true, breaks: true }), {
+        ALLOWED_TAGS: ANSWER_TAGS,
+        ALLOWED_ATTR: ['start', 'align'],
+        ALLOW_DATA_ATTR: false,
+        ALLOW_ARIA_ATTR: false,
+      })
+    : ''

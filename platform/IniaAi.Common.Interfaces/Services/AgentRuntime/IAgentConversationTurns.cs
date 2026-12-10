@@ -4,15 +4,16 @@ using IniaAi.Domain.Entities.AgentRuntime;
 namespace IniaAi.Common.Interfaces.Services.AgentRuntime;
 
 /// <summary>
-/// The shared layer's conversation turns: numbering, the per-user running cap, the order within
-/// a conversation, starting waiting turns, cancel, and ending a conversation. A consumer
+/// The shared layer's conversation turns: numbering, the per-user, per-organization and per-deployment running caps,
+/// the order within a conversation, starting waiting turns, cancel, and ending a conversation. A consumer
 /// registers an <see cref="IAgentConversationConsumer"/> for its purpose and supplies what a turn
 /// reads; everything a turn needs to start, run and settle lives here.
 /// <para>
 /// Single process by design: turns run as jobs in the host's memory, and the cap and the
 /// numbering are checked under a process-wide lock against the database. A second host racing
 /// the same conversation is caught by the unique turn number and answered with
-/// <see cref="AgentConversationErrors.Busy"/>; a cap can be exceeded by one turn per extra host.
+/// <see cref="AgentConversationErrors.Busy"/>. Each host counts the caps under its own lock, so
+/// dispatch passes that overlap on two hosts can each start turns up to the cap.
 /// </para>
 /// </summary>
 public interface IAgentConversationTurns
@@ -22,14 +23,52 @@ public interface IAgentConversationTurns
     /// idle the turn starts at once; when an earlier turn is still in flight it waits, and starts
     /// on its own when the turns before it have settled, in order. A waiting turn survives a
     /// restart. Refused with <see cref="AgentConversationErrors.TooManyRunning"/> only when the
-    /// turn would start now and the user already has the purpose's cap of turns running.
+    /// turn would start now and the user already has the purpose's cap of turns running, and with
+    /// <see cref="AgentConversationErrors.AlreadyRunning"/> when the purpose refuses a message
+    /// while one is in flight (<see cref="AgentConversationPolicy.RefusesWhileBusy"/>). A turn
+    /// over the purpose's deployment cap is recorded and waits; it is never refused for it. The
+    /// purpose's consumer admits each message last (<see cref="IAgentConversationConsumer.AdmitAsync"/>),
+    /// and its refusal is returned as it is.
+    /// <para>
+    /// The sender is <see cref="AgentConversationSubmission.UserId"/>. A conversation shared by
+    /// subject takes a message from any user of its organization; any other takes one only from
+    /// the user who holds it.
+    /// </para>
     /// </summary>
     Task<ErrorOr<AgentConversationTurn>> SubmitAsync(
         AgentConversationSubmission submission,
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Stops a turn. A waiting turn is marked Cancelled. A turn this host runs is cancelled
+    /// The live conversation of a purpose shared by subject for the organization and subject that
+    /// <paramref name="userId"/> may reach (as <see cref="SubmitAsync"/> reaches one), the oldest
+    /// when two hosts opened one at once; null before the first message.
+    /// </summary>
+    Task<AgentConversation?> FindSharedAsync(
+        string organizationId,
+        string userId,
+        string purpose,
+        string subjectId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Opens the one live conversation of a purpose shared by subject
+    /// (<see cref="AgentConversationPolicy.SharedBySubject"/>) for the organization and subject, or
+    /// returns it when it exists. <paramref name="userId"/> is recorded as the opener only. Each
+    /// message names its own model, and its request its effort, so a change to the consumer's
+    /// settings reaches a conversation already open.
+    /// </summary>
+    Task<AgentConversation> OpenSharedAsync(
+        string organizationId,
+        string purpose,
+        string subjectId,
+        string userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stops a turn of a conversation the user may reach (as <see cref="SubmitAsync"/> reaches one)
+    /// when the user sent it, or any turn there for an admin (<see cref="AgentConversationTurnKey.IsAdmin"/>), and records that
+    /// user as <see cref="AgentConversationTurn.StoppedByUserId"/>. A waiting turn is marked Cancelled. A turn this host runs is cancelled
     /// through its job, which bills the spend and settles the row. A turn another host runs is
     /// cancelled on the runtime by its run id, and that host settles it; one that has no run id
     /// yet is refused with <see cref="AgentConversationErrors.StartingElsewhere"/>. A turn whose
@@ -38,7 +77,7 @@ public interface IAgentConversationTurns
     Task<ErrorOr<Success>> CancelAsync(AgentConversationTurnKey key, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Ends a conversation: it takes no more messages, its waiting turns are cancelled, a turn
+    /// Ends a conversation the user may reach, as <see cref="CancelAsync"/> reaches one: it takes no more messages, its waiting turns are cancelled, a turn
     /// already running finishes, and the next retention sweep deletes it.
     /// </summary>
     Task EndAsync(
@@ -49,8 +88,10 @@ public interface IAgentConversationTurns
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Starts every waiting turn whose predecessors have settled, within each user's cap. For a
-    /// host's startup and its periodic sweep. Returns how many turns started.
+    /// Starts every waiting turn of a purpose this host serves whose predecessors have settled,
+    /// oldest first, within each user's, organization's and purpose's caps. Runs on a send, a
+    /// cancel and a settled turn (without throwing there), and on a host's startup and periodic
+    /// sweep, where a fault throws. Returns how many turns started.
     /// </summary>
     Task<int> DispatchReadyAsync(CancellationToken cancellationToken = default);
 }
@@ -72,7 +113,12 @@ public sealed record AgentConversationSubmission(
     public string? TurnId { get; init; }
 }
 
-public sealed record AgentConversationTurnKey(string OrganizationId, string UserId, string Purpose, string TurnId);
+/// <param name="UserId">The user acting on the turn.</param>
+public sealed record AgentConversationTurnKey(string OrganizationId, string UserId, string Purpose, string TurnId)
+{
+    /// <summary>The user is an admin of the organization, who may stop any sender's turn.</summary>
+    public bool IsAdmin { get; init; }
+}
 
 /// <summary>
 /// What a consumer of agent conversations supplies to the shared layer, registered once per
@@ -88,6 +134,18 @@ public interface IAgentConversationConsumer
     /// <summary>How the purpose's spend is recorded, also for a turn settled by recovery.</summary>
     AgentConversationBilling Billing(AgentConversation conversation);
 
+    /// <summary>
+    /// Admits a message before its turn is recorded, or refuses it with the reason its sender
+    /// reads. Called under the shared layer's lock, after the busy refusal and the running caps,
+    /// so messages sent at the same moment are admitted one at a time and each turn admitted is
+    /// recorded, waiting or running, before the next message is admitted. Admits every message
+    /// unless the consumer says otherwise.
+    /// </summary>
+    Task<ErrorOr<Success>> AdmitAsync(AgentConversationSubmission submission, AgentConversation conversation, CancellationToken cancellationToken)
+    {
+        return Task.FromResult<ErrorOr<Success>>(Result.Success);
+    }
+
     /// <summary>Builds what the turn's run reads. A fault here settles the turn Failed.</summary>
     Task<AgentConversationTurnRequest> StageTurnAsync(
         AgentConversationTurn turn,
@@ -96,8 +154,8 @@ public interface IAgentConversationConsumer
 
     /// <summary>
     /// Drops what the consumer keeps of turns settled before the retention window that may hold
-    /// what the agent read. Called on every sweep for every such turn of a conversation still in
-    /// use, so it must be cheap to repeat.
+    /// what the agent read, for turns of a conversation still in use. Called once per turn; a sweep
+    /// that fails before it marks the turn pruned calls it again, so it must be safe to repeat.
     /// </summary>
     Task PruneTurnsAsync(IReadOnlyList<string> turnIds, CancellationToken cancellationToken)
     {
@@ -105,12 +163,66 @@ public interface IAgentConversationConsumer
     }
 }
 
-/// <param name="RetentionDays">How long a conversation may sit idle before it ends.</param>
+/// <param name="RetentionDays">How long a conversation may sit idle before it ends, and how long a
+/// settled turn keeps what its agent read.</param>
 /// <param name="MaxRunningTurnsPerUser">How many dispatched turns one user may have in flight
-/// across the purpose's conversations. Waiting turns do not count.</param>
+/// across the purpose's conversations. Waiting turns do not count. Null sets no per-user cap.</param>
 /// <param name="TurnDeadline">How long one turn may take, admission included. The overdue sweep
 /// fails a turn still in flight this long after dispatch, plus the deployment's margin.</param>
-public sealed record AgentConversationPolicy(int RetentionDays, int MaxRunningTurnsPerUser, TimeSpan TurnDeadline);
+public sealed record AgentConversationPolicy(int RetentionDays, int? MaxRunningTurnsPerUser, TimeSpan TurnDeadline)
+{
+    /// <summary>
+    /// One live conversation per organization, purpose and subject, opened with
+    /// <see cref="IAgentConversationTurns.OpenSharedAsync"/>: any user of the organization sends,
+    /// and each turn records its sender. False gives each user conversations of their own.
+    /// </summary>
+    public bool SharedBySubject { get; init; }
+
+    /// <summary>
+    /// Whether retention ends a conversation idle past <see cref="RetentionDays"/>. False keeps it
+    /// until its consumer deletes its subject; its old turns still lose what the agent read.
+    /// </summary>
+    public bool EndsWhenIdle { get; init; } = true;
+
+    /// <summary>
+    /// Whether a message sent while a turn of the conversation is waiting or running is refused
+    /// with <see cref="AgentConversationErrors.AlreadyRunning"/> instead of waiting its turn.
+    /// </summary>
+    public bool RefusesWhileBusy { get; init; }
+
+    /// <summary>
+    /// How many dispatched turns of the purpose may be in flight on the deployment, counted in the
+    /// database. A turn over it waits, and the purpose's waiting turns start oldest first: none
+    /// starts while an older one of another conversation that its organization's cap lets start
+    /// still waits. An older turn held by its organization's cap does not hold back another
+    /// organization's. Null sets no cap. Dispatch passes that overlap on two hosts serving the
+    /// purpose can each start turns up to the cap.
+    /// </summary>
+    public int? MaxRunningTurnsPerDeployment { get; init; }
+
+    /// <summary>
+    /// How many dispatched turns of the purpose one organization may have in flight, inside
+    /// <see cref="MaxRunningTurnsPerDeployment"/>, so one busy organization cannot hold every slot.
+    /// A turn over it waits, and the organization's waiting turns start oldest first; it does not
+    /// hold back another organization's turn. Null sets no cap.
+    /// </summary>
+    public int? MaxRunningTurnsPerOrganization { get; init; }
+}
+
+/// <summary>
+/// The purposes whose turns a host runs: it dispatches, recovers at startup and sweeps for overdue
+/// turns only those. A host that declares none runs no turns. Retention covers every purpose
+/// wherever it runs.
+/// </summary>
+public sealed class AgentConversationHostPurposes
+{
+    public AgentConversationHostPurposes(IEnumerable<string> purposes)
+    {
+        Purposes = [.. purposes.Distinct(StringComparer.Ordinal)];
+    }
+
+    public IReadOnlyList<string> Purposes { get; }
+}
 
 /// <summary>
 /// The in-process feed of turn status changes, for a consumer's live surface. Raised on a
@@ -137,6 +249,7 @@ public static class AgentConversationErrors
     public const string TOO_MANY_RUNNING_CODE = "AgentConversation.TooManyRunning";
     public const string BUSY_CODE = "AgentConversation.Busy";
     public const string STARTING_ELSEWHERE_CODE = "AgentConversation.StartingElsewhere";
+    public const string ALREADY_RUNNING_CODE = "AgentConversation.AlreadyRunning";
 
     public static Error NotFound => Error.NotFound(
         NOT_FOUND_CODE, "That conversation does not exist, has ended, or is not yours.");
@@ -149,6 +262,9 @@ public static class AgentConversationErrors
 
     public static Error StartingElsewhere => Error.Conflict(
         STARTING_ELSEWHERE_CODE, "The message is still starting on another server. Try again in a moment.");
+
+    public static Error AlreadyRunning => Error.Conflict(
+        ALREADY_RUNNING_CODE, "Another message in this conversation has not been answered yet. Wait for its answer, then send yours.");
 }
 
 /// <summary>The plain-language reasons a turn shows when it did not complete.</summary>
@@ -162,4 +278,7 @@ public static class AgentConversationTurnErrors
     public const string START_FAILED = "The message could not be started.";
     public const string INTERNAL_FAILURE = "Something went wrong while the agent answered this message.";
     public const string CONVERSATION_ENDED = "The conversation ended before this message started.";
+    public const string BUDGET_REACHED = "The message reached its spending limit before the agent finished.";
+    public const string DEADLINE_REACHED = "The message ran out of time before the agent finished.";
+    public const string REFUSED = "The agent declined this message. Reword it and send it again.";
 }

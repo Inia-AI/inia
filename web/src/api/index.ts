@@ -27,6 +27,8 @@ import Documents from './documents'
 import Signatures from './signatures'
 import SignaturePlayground from './signaturePlayground'
 import AgentActivity from './agentActivity'
+import ReportConversation from './reportConversation'
+import IniaSpend from './iniaSpend'
 
 class API {
   Authentication: Authentication
@@ -57,6 +59,8 @@ class API {
   Signatures: Signatures
   SignaturePlayground: SignaturePlayground
   AgentActivity: AgentActivity
+  ReportConversation: ReportConversation
+  IniaSpend: IniaSpend
 
   constructor() {
     this.Authentication = new Authentication()
@@ -87,6 +91,8 @@ class API {
     this.Signatures = new Signatures()
     this.SignaturePlayground = new SignaturePlayground()
     this.AgentActivity = new AgentActivity()
+    this.ReportConversation = new ReportConversation()
+    this.IniaSpend = new IniaSpend()
   }
 }
 

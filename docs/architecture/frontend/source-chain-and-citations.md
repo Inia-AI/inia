@@ -1,12 +1,12 @@
 ---
 type: explanation
 status: current
-description: "Documents how the Vue app renders and sanitises report content, the citation data model, the fact popover and its keyboard behaviour, the source-chain drill-down panel and the unmounted tracer dialog. Read when you change how citations, fact markers or sanitised HTML show in a report, or a citation's sources do not appear."
+description: "Documents how the Vue app renders and sanitises report content, the citation data model, the fact popover and its keyboard behaviour, the source-chain drill-down panel and the AI panel's Explore questions over the provenance graph. Read when you change how citations, fact markers or sanitised HTML show in a report, or a citation's sources do not appear."
 ---
 
 # Source Chain, Citations & Tracer (UI)
 
-**On this page:** Pieces at a glance · Citation data model · Rendering content (`renderContent.ts`) · Source aggregation (`citationUtils.ts`) · Fact tooltips and interactions (`useFactTooltip.ts`) · SourceChainPanel — drilling the synthesis chain · TracerDialog — provenance Q&A · Locale catalogs · Related
+**On this page:** Pieces at a glance · Citation data model · Rendering content (`renderContent.ts`) · Source aggregation (`citationUtils.ts`) · Fact tooltips and interactions (`useFactTooltip.ts`) · SourceChainPanel — drilling the synthesis chain · Explore: provenance questions in the AI panel · Locale catalogs · Related
 
 The frontend renders AI-generated report content with inline **fact** markers, surfaces the
 **citation sources** behind each fact on click, and lets a user drill into the **provenance
@@ -21,8 +21,8 @@ provenance. It is the UI counterpart to the backend
 > All paths below are relative to the `IniaAi.Web` repository root:
 > content rendering in `src/lib/renderContent.ts`, citation helpers in
 > `src/utils/citationUtils.ts` and `src/composables/useFactTooltip.ts`, the drill-down panel in
-> `src/components/organisms/SourceChainPanel/SourceChainPanel.vue`, and the provenance dialog in
-> `src/components/organisms/TracerDialog.vue`.
+> `src/components/organisms/SourceChainPanel/SourceChainPanel.vue`, and the provenance questions in
+> the Explore tab of `src/components/organisms/AiPanel/AiPanel.vue`.
 
 ## Pieces at a glance
 
@@ -34,7 +34,7 @@ provenance. It is the UI counterpart to the backend
 | Fact tooltips + interactions | `src/composables/useFactTooltip.ts` | Global click/hover handlers, source list popover, opens panels/modals |
 | Drill-down panel | `src/components/organisms/SourceChainPanel/SourceChainPanel.vue` | Slide-over panel that walks the block → upstream-source chain |
 | Open-panel event | `src/utils/sourceChainEvents.ts` | `CustomEvent` channel used to open the panel from anywhere |
-| Provenance Q&A dialog | `src/components/organisms/TracerDialog.vue` | Free-text questions against the provenance graph |
+| Provenance questions | `src/components/organisms/AiPanel/AiPanel.vue` (Explore tab) | Free-text questions against the provenance graph |
 | Citation types | `src/api/workflows/schema.ts` | `CitationSource` union + type guards |
 | Locale catalogs | `src/assets/locales/en/shared/citations.json`, `.../shared/tracer.json` | UI strings |
 
@@ -46,7 +46,7 @@ Citations are typed in `src/api/workflows/schema.ts`. A `Citation` has an `id` (
 
 | Type | Interface | Key fields |
 | --- | --- | --- |
-| `Document` | `DocumentCitationSource` | `pageId`, `pageNumber`, optional `filePageNumber`, `documentName` and `unverified`, `citedText` |
+| `Document` | `DocumentCitationSource` | `pageId`, `pageNumber`, optional `documentId`, `filePageNumber`, `documentName` and `unverified`, `citedText` |
 | `Url` | `UrlCitationSource` | `url`, `citedText` |
 | `Block` | `BlockCitationSource` | `blockId`, optional `blockTitle`, `upstreamSources: CitationSource[]`, `citedText`, optional `matchingSources` |
 
@@ -86,7 +86,13 @@ paragraph it opens with. The pipeline:
    inline event handlers (`onerror`, `onload`, `onclick`, …) are explicitly stripped, and
    the `<style>`, `<form>`, `<button>`, `<textarea>` and `<select>` elements are dropped
    (`FORBID_TAGS`). The `class`, `style` and `title` attributes stay. `input` stays, because a
-   Markdown task list renders as disabled checkboxes.
+   Markdown task list renders as disabled checkboxes. A `src`, `poster` or `background`
+   attribute stays only when its address is on the page's own origin or is an inline
+   `data:image/` picture, and no `srcset` stays (`FORBID_ATTR`), so text from a model cannot
+   make the page load an address elsewhere: an `<img>`, a `<picture>` source, a video poster,
+   an image input or a table background. The Content
+   Security Policy's `img-src` refuses the same addresses in the browser, Google Analytics
+   hosts included ([Build & Deployment](build-and-deploy.md#content-security-policy)).
 
 These views sanitize HTML that arrives already formed, without the Markdown step:
 
@@ -114,9 +120,13 @@ The `app/sanitised-html` block in `eslint.config.mjs` sets `vue/no-v-html` to an
 `v-html` fails lint. The `app/sanitised-html-script` block does the same for an unsanitised
 `innerHTML` assignment in script code.
 
-The AI panel sanitizes only what it shows: the refined text it applies is saved as the model
-returned it. `WorkflowContent` shows the paragraph through `v-safe-html`, so an applied text
-saved without edits renders clean before the page reloads and runs it through `renderContent`.
+When an analyst applies a refined version to a paragraph, `WorkflowContent` puts it through
+`sanitizeModelHtml`, the function of the preview the analyst approved, before the text enters the
+rich editor. The editor's image node would otherwise load an image from another site that the
+model wrote into its reply. The paragraph is saved as sanitised. A refined heading goes into a
+plain text field, which loads nothing, so it is kept as returned. `WorkflowContent` shows the
+paragraph through `v-safe-html`, so an applied text saved without edits renders clean before the
+page reloads and runs it through `renderContent`.
 Its copy action puts the text through `sanitizeHtml` before it reads it back.
 Both the AI panel and `WorkflowContent` parse stored HTML with `DOMParser`, whose document loads
 no image and runs no handler.
@@ -249,37 +259,33 @@ The panel keeps a `sourceChainStack` of `BlockCitationSource` and renders the **
 A **Go back** button pops the stack (or closes at the root) and a **Close panel** button closes it; Escape and a backdrop click also close.
 Strings come from `shared.citations.panel.*` (the panel is titled "Synthesis Chain").
 
-## TracerDialog — provenance Q&A
+## Explore: provenance questions in the AI panel
 
-`TracerDialog.vue` is a free-text question dialog over the provenance graph. It takes
-`runId`, `targetTag`, `isOpen`, and an optional `initialQuestion`, and calls
-`API.GraphRag.useQueryProvenance()`. That mutation posts to
-`workflow-executions/{runId}/graph/query` (see `src/api/graphRag/service.ts`) with the body
-`{ targetTag, question, startingDepth: 4, includePreviews: true }` and renders
-`response.answer` as markdown via the `MarkdownText` atom (which binds it with `v-safe-html.markdown`), animated with a typewriter effect and a cycling
-status line. HTTP 401/403/404/422 map to dedicated `shared.tracer.*` error strings.
+The Explore tab of the AI panel (`AiPanel.vue`) asks a free-text question about one block of a
+report over the provenance graph ([Tracer Agent](../tracer-agent/index.md)). `WorkflowContent`
+opens the panel on that tab from the paragraph's **Explore Analysis** button (named by
+`shared.tracer.title` in `WorkflowElementWrapper.vue`) and from the **Explore** button on selected
+text (`shared.tracer.traceSource`), which also fills the question with
+`shared.tracer.selectionQuestion` ("Explain the analysis behind: …"). With no workflow or block tag
+it shows `shared.tracer.errorMissingInfo` in a toast instead. The tab shows only while the
+organization has the `explore` capability. Where Inia is on, the organization has `inia` in place of
+`explore` and `refine`, so neither button shows and nothing opens the panel
+([Capabilities](../../features/user-management/authorization.md#capabilities)).
 
-The companion `validateTarget` (GET `workflow-executions/{runId}/graph/validate/{targetTag}`)
-exists in the service and request/response shapes are validated against the zod schemas in
-`src/api/graphRag/schema.ts`.
-
-> [!WARNING]
-> **Defined but not currently mounted**
->
-> `TracerDialog.vue` is not imported or rendered anywhere in `src` at present (no references
-> outside its own file), and unlike `SourceChainPanel` it is not exported from
-> `src/components/organisms/index.ts`. The component and its `GraphRag` API client are complete
-> and wired to each other, but the dialog is not reachable from the running UI today. Its locale
-> keys (`shared/tracer.json`) are user-facing as **"Explore Analysis"** rather than "Tracer".
-> `shared.tracer.title` is in use anyway: it names each paragraph's Explore Analysis button in
-> `WorkflowElementWrapper.vue`.
+The tab calls `API.GraphRag.useQueryProvenance()`, which posts to
+`workflow-executions/{runId}/graph/query` (`src/api/graphRag/service.ts`) with the body
+`{ targetTag, question, startingDepth: 4, includePreviews: true }`, and types `response.answer` out
+with a typewriter effect and a cycling status line. A refusal of the daily allowance, a 401, a 404
+and a 422 have their own `shared.aiPanel.explore.*` messages. The app has no client for
+`GET workflow-executions/{runId}/graph/validate/{targetTag}`: `src/api/graphRag` holds only
+`queryProvenance`.
 
 ## Locale catalogs
 
 | File | Namespace | Notable keys |
 | --- | --- | --- |
 | `src/assets/locales/en/shared/citations.json` | `shared.citations` | `synthesis.*` (labels, trace/view buttons), `drawnFrom.*` (Drawn from title, "Show all N"), `panel.*` (Synthesis Chain UI), `sources.*`, `errors.*` (preview load / 403 / 404), `block.excludeFromSources*`, `marker.*` (a fact's accessible name and the popover's name), `unverified.*` (the badge and its tooltip) |
-| `src/assets/locales/en/shared/tracer.json` | `shared.tracer` | `title` ("Explore Analysis"), `questionPlaceholder`, `status*` (cycling loading messages), `error*` (per HTTP status) |
+| `src/assets/locales/en/shared/tracer.json` | `shared.tracer` | Only the keys still used: `title` ("Explore Analysis"), `traceSource` ("Explore"), `errorMissingInfo`, `selectionQuestion`. The Explore tab's own strings are under `shared.aiPanel.explore.*` |
 
 ## Related
 

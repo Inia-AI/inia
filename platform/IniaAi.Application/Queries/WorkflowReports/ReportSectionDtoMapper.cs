@@ -1,3 +1,4 @@
+using IniaAi.Application.ReportAgent;
 using IniaAi.Domain.Entities.Citations;
 using IniaAi.Domain.Entities.Citations.Sources;
 using IniaAi.Domain.Entities.WorkflowExecutions;
@@ -54,6 +55,7 @@ public static class ReportSectionDtoMapper
             Subtitle = paragraph.Subtitle,
             Confidence = paragraph.Confidence,
             Content = paragraph.Content,
+            BaseSha256 = ReportParagraphWriter.BaseOf(paragraph.Content),
             ReplacementTag = paragraph.ReplacementTag,
             ChartPayload = paragraph.ChartPayload is null ? null : ToDto(paragraph.ChartPayload),
             TablePayload = paragraph.TablePayload is null ? null : ToDto(paragraph.TablePayload),
@@ -89,6 +91,7 @@ public static class ReportSectionDtoMapper
             DocumentSource document => new DocumentCitationSourceDto
             {
                 CitedText = document.CitedText,
+                DocumentId = document.DocumentId,
                 PageId = document.PageId,
                 PageNumber = document.PageNumber,
                 DocumentName = document.DocumentName,

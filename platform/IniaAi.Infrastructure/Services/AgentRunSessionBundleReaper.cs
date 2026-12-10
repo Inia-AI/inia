@@ -102,8 +102,11 @@ public class AgentRunSessionBundleReaper : IAgentRunSessionBundleReaper
             using IServiceScope scope = _serviceScopeFactory.CreateScope();
             UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
 
-            _ = await AgentRunSessionBundleStorage.ReleaseConversationAsync(
-                context, _storage, _logger, conversationId, keepFromTurn, CancellationToken.None);
+            _ = await AgentRunSessionBundleStorage.ReleaseAsync(
+                context.Set<AgentRunSessionBundle>().Where(row => row.ConversationId == conversationId && row.Round < keepFromTurn),
+                _storage,
+                _logger,
+                CancellationToken.None);
         }
         catch (Exception exception)
         {

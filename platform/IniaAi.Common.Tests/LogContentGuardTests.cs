@@ -20,8 +20,11 @@ public partial class LogContentGuardTests
         "prompt", "prompts", "response", "responses", "reply", "replies", "answer", "answers",
         "overview", "overviews", "transcription", "payload", "json", "csv", "formula", "content",
         "text", "markdown", "body", "sample", "excerpt", "preview", "topics", "toc", "term", "html",
-        "snippet", "chunk", "debug", "input",
+        "snippet", "chunk", "debug", "input", "message", "messages", "question", "questions",
     ];
+
+    /// <summary>Before "message", a word that makes it an error's message, which names no content.</summary>
+    private static readonly HashSet<string> _errorWords = ["error", "exception", "warning"];
 
     private static readonly HashSet<string> _sizeOrIdentityWords =
     [
@@ -59,6 +62,13 @@ public partial class LogContentGuardTests
     [InlineData("HasJson", false)]
     [InlineData("ErrorMessage", false)]
     [InlineData("ToCurrency", false)]
+    [InlineData("Message", true)]
+    [InlineData("UserMessage", true)]
+    [InlineData("Question", true)]
+    [InlineData("ExceptionMessage", false)]
+    [InlineData("WarningMessage", false)]
+    [InlineData("MessageId", false)]
+    [InlineData("MessageCount", false)]
     public void APlaceholder_IsContent_WhenAWordNamesContent_AndTheLastWordNamesNoSizeOrIdentity(string placeholder, bool isContent)
     {
         Assert.Equal(isContent, NamesContent(placeholder));
@@ -91,7 +101,7 @@ public partial class LogContentGuardTests
 
         return words.Length > 0
             && !_flagWords.Contains(words[0])
-            && words.Any(_contentWords.Contains)
+            && words.Where((word, index) => _contentWords.Contains(word) && (index == 0 || !_errorWords.Contains(words[index - 1]))).Any()
             && !_sizeOrIdentityWords.Contains(words[^1]);
     }
 

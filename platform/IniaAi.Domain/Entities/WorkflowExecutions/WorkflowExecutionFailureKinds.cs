@@ -32,4 +32,7 @@ public static class WorkflowExecutionFailureKinds
 
     /// <summary>A document the run was sent was deleted before the run read it, so the run stopped before its blocks.</summary>
     public const string INPUT_DOCUMENT_DELETED = "InputDocumentDeleted";
+
+    /// <summary>Processing the run's documents failed with an error, so the run stopped before its blocks. The detail ends with the error.</summary>
+    public const string DOCUMENTS_NOT_PROCESSED = "DocumentsNotProcessed";
 }

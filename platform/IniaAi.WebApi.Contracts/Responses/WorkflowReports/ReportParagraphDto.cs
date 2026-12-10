@@ -45,6 +45,12 @@ public record ReportParagraphDto
     public string? Content { get; init; }
 
     /// <summary>
+    /// Gets the paragraph's base: the SHA-256 of <see cref="Content"/> in UTF-8, as lowercase hex.
+    /// An edit or a delete that sends it back is refused if the content changed in between.
+    /// </summary>
+    public string BaseSha256 { get; init; } = string.Empty;
+
+    /// <summary>
     /// Gets the replacement tag linking this paragraph to its source block.
     /// </summary>
     public string? ReplacementTag { get; init; }

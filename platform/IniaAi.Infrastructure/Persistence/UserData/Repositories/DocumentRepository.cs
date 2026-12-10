@@ -8,6 +8,7 @@ using IniaAi.Domain.Specifications.Common;
 using IniaAi.Infrastructure.Persistence.Abstractions;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace IniaAi.Infrastructure.Persistence.UserData.Repositories;
 
@@ -267,6 +268,81 @@ public class DocumentRepository : RepositoryBase<Document>, IDocumentRepository
     public void RemoveEmbeddingVectorsRange(IEnumerable<EmbeddingVector> vectors)
     {
         Context.Set<EmbeddingVector>().RemoveRange(vectors);
+    }
+
+    public async Task<IAsyncDisposable> ClaimForProcessingAsync(Document document, CancellationToken cancellationToken)
+    {
+        DocumentProcessingClaim claim = await DocumentProcessingClaim.AcquireAsync(Context, document.Id, cancellationToken);
+        try
+        {
+            await ReloadPagesSavedByAnotherPassAsync(document, cancellationToken);
+        }
+        catch
+        {
+            await claim.DisposeAsync();
+            throw;
+        }
+
+        return claim;
+    }
+
+    /// <summary>
+    /// Every pass stamps the document's processed time. When the stored stamp or overview prompt
+    /// differs from what this unit of work last read or saved, another pass has replaced the pages,
+    /// overviews and vectors since, so the tracked pages are read again from the store. The stamps
+    /// are compared to the microsecond: PostgreSQL keeps no finer time, so a pass this unit of work
+    /// saved itself reads back a microsecond stamp while it holds the 100-nanosecond one it wrote.
+    /// </summary>
+    private async Task ReloadPagesSavedByAnotherPassAsync(Document document, CancellationToken cancellationToken)
+    {
+        EntityEntry<Document> entry = Context.Entry(document);
+        if (entry.State is not (EntityState.Unchanged or EntityState.Modified))
+        {
+            return;
+        }
+
+        PropertyEntry<Document, DateTime?> processedAt = entry.Property(d => d.ProcessedAt);
+        PropertyEntry<Document, string?> overviewPromptHash = entry.Property(d => d.OverviewPromptHash);
+        var stored = await Entities
+            .AsNoTracking()
+            .Where(d => d.Id == document.Id)
+            .Select(d => new { d.ProcessedAt, d.OverviewPromptHash })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (stored is null
+            || (ToMicrosecond(stored.ProcessedAt) == ToMicrosecond(processedAt.OriginalValue)
+                && stored.OverviewPromptHash == overviewPromptHash.OriginalValue))
+        {
+            return;
+        }
+
+        foreach (Page page in document.Pages.ToList())
+        {
+            if (page.EmbeddingVector is EmbeddingVector vector)
+            {
+                Context.Entry(vector).State = EntityState.Detached;
+            }
+
+            Context.Entry(page).State = EntityState.Detached;
+        }
+
+        document.Pages.Clear();
+        _ = await Context.Set<Page>()
+            .Include(p => p.EmbeddingVector)
+            .Where(p => p.DocumentId == document.Id)
+            .ToListAsync(cancellationToken);
+
+        processedAt.CurrentValue = stored.ProcessedAt;
+        processedAt.OriginalValue = stored.ProcessedAt;
+        overviewPromptHash.CurrentValue = stored.OverviewPromptHash;
+        overviewPromptHash.OriginalValue = stored.OverviewPromptHash;
+    }
+
+    private static DateTime? ToMicrosecond(DateTime? time)
+    {
+        return time is DateTime value
+            ? new DateTime(value.Ticks - (value.Ticks % TimeSpan.TicksPerMicrosecond), value.Kind)
+            : null;
     }
 
     /// <inheritdoc />

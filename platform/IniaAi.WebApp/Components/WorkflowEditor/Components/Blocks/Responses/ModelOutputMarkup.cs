@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Ganss.Xss;
 using IniaAi.Common.Text;
@@ -18,7 +17,7 @@ namespace IniaAi.WebApp.Components.WorkflowEditor.Components.Blocks.Responses;
 /// loads a resource, which the browser would fetch from another site as soon as the view shows, and
 /// every name attribute, which could shadow a property of the page such as <c>document.getElementById</c>.
 /// </summary>
-public static partial class ModelOutputMarkup
+public static class ModelOutputMarkup
 {
     private const string BLOCKED_LINK = "#";
     private const string FORM_ACTION = "action";
@@ -54,14 +53,11 @@ public static partial class ModelOutputMarkup
         sanitizer.AllowedSchemes.UnionWith(LinkAddress.SafeSchemes);
         sanitizer.PostProcessNode += static (_, processed) =>
         {
-            if (processed.Node is IElement element && element.GetAttribute(STYLE) is { } style && ResourceFunction().IsMatch(style))
+            if (processed.Node is IElement element && element.GetAttribute(STYLE) is { } style && CssResources.NamesAResource(style))
             {
                 element.RemoveAttribute(STYLE);
             }
         };
         return sanitizer;
     }
-
-    [GeneratedRegex(@"(?:url|image|image-set|cross-fade|element)\s*\(", RegexOptions.IgnoreCase)]
-    private static partial Regex ResourceFunction();
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createMemoryHistory, createRouter } from 'vue-router'
-import { analyticsPage } from './page'
+import { createMemoryHistory, createRouter, START_LOCATION } from 'vue-router'
+import { analyticsPage, isNewPage } from './page'
 
 const router = createRouter({
   history: createMemoryHistory(),
@@ -25,5 +25,18 @@ describe('analyticsPage', () => {
 
   it('falls back to the app\'s name for a page with no title', () => {
     expect(analyticsPage(router.resolve('/untitled'), translate).title).toBe('Inia AI')
+  })
+})
+
+describe('isNewPage', () => {
+  it('counts the first page and a move to another path, but not a change of the query on the same page', () => {
+    const report = router.resolve('/workflow-reports/b2c94622/edit')
+    const reportWithInia = router.resolve('/workflow-reports/b2c94622/edit?inia=open')
+    const home = router.resolve('/')
+
+    expect(isNewPage(home, START_LOCATION)).toBe(true)
+    expect(isNewPage(report, home)).toBe(true)
+    expect(isNewPage(reportWithInia, report)).toBe(false)
+    expect(isNewPage(report, reportWithInia)).toBe(false)
   })
 })

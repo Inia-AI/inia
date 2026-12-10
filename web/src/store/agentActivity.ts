@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { WorkflowState } from '@/enums'
 import {
@@ -8,6 +8,7 @@ import {
 } from '@/api/agentActivity/schema'
 import type { WorkflowActivity } from '@/api/workflowReports/schema'
 import { activityViewOf, type WorkflowActivityView } from '@/lib/workflowActivity'
+import { whenSignInEnds } from '@/lib/utils'
 
 const STALE_ENTRY_MS = 15 * 60 * 1000
 export const FIRST_ROUND = 1
@@ -242,6 +243,14 @@ export default defineStore('agentActivity', () => {
       }
     }
   }
+
+  const forget = () => {
+    entries.value.clear()
+    classicEntries.value.clear()
+    seenBeforeActivity.value.clear()
+    panelKey.value = null
+  }
+  onScopeDispose(whenSignInEnds(forget))
 
   return {
     railEntries,

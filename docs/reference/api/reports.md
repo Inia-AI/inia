@@ -6,7 +6,7 @@ description: "Documents the Workflow Reports API: listing executions, reading on
 
 # Workflow Reports API
 
-**On this page:** Base URL · Authentication · Report Generation Flow · Endpoints · Report Feedback · Report Model · Export Format · Report vs Workflow Execution Data · Error Handling · Related pages
+**On this page:** Base URL · Authentication · Report Generation Flow · Endpoints · Report Feedback · Inia · Report Model · Export Format · Report vs Workflow Execution Data · Error Handling · Related pages
 
 The Workflow Reports API provides access to workflow execution reports — the business-facing presentation of a completed workflow execution. A report is stored as a tree of `WorkflowReport` → `ReportSection` → `ReportParagraph` nodes (UserData schema) and is keyed by the workflow **execution ID**. The endpoints let you read the execution and its report tree, edit the editable fields of sections and paragraphs, delete sections/paragraphs or the whole report, and export the report as a Word or Markdown file.
 
@@ -261,6 +261,7 @@ This read, `.../data` and `.../export/{format}` read a report's content, so each
           "subtitle": null,
           "confidence": 0.92,
           "content": "The portfolio demonstrates strong diversification, with net revenue of <fact id=\"c1\">$4.2B in FY2024</fact> and no single holding above <fact id=\"c2\">8.5%</fact> of assets.",
+          "baseSha256": "3f1c0b6e0d2a4c8e9b7f5a1d2c3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f6",
           "replacementTag": "{{summary}}",
           "chartPayload": null,
           "tablePayload": null,
@@ -408,7 +409,15 @@ PUT /api/v{version}/workflow-reports/{id}/sections/{sectionId}
 
 ### Update Report Paragraph
 
-Updates the editable fields of a report paragraph.
+Updates the editable fields of a report paragraph. A field left out or `null` stays as it is.
+
+Every paragraph write, this one, the paragraph delete and the section delete, goes through one writer (`ReportParagraphWriter`):
+
+- **Base check.** Inside one transaction the writer locks the paragraph's row, reads it again and compares the hash of its `content` with `baseSha256`. When they differ, someone changed the paragraph after the client read it: the write is refused with `409` and writes nothing. A second writer that read the same text waits for the first, then reads the first's text and is refused. Without `baseSha256` the write goes ahead, so an older client still works. The base covers `content` only, so a heading edit sends the same base as a body edit.
+- **Removed.** A write to a paragraph that was removed answers `404` with the code `ReportParagraph.Removed`; for an edit its `title` reads "This paragraph was removed, so your edit was not saved. Copy your text before you close the editor." A paragraph whose section or report was removed is not found.
+- **HTML check.** `title`, `subtitle` and `content` are stored as the web app's report viewer shows them, so no visible character is lost (`ReportHtml.Clean`, after the length and nesting checks and before the row is locked). Every tag outside the report allowlist is escaped and stored as text, as the viewer already shows it: `<sup>`, `<Company name>`, an autolink `<https://...>`, and `<script>`, `<iframe>` or `<select>` too. So is a `<` left open at the end, as in `"rated <BBB- were excluded"`. HtmlSanitizer then drops what the viewer drops: comments, event attributes and `srcset`, a style that names a resource, an image address that is neither relative to the app nor an inline `data:image/` picture, and a link address other than http, https, mailto, tel or a relative path. When it drops nothing, the text is stored as sent, with only those tags escaped, so Markdown keeps its form. Nesting counts the allowlisted tags a browser keeps open, so text nested more than 512 deep answers `400`.
+- **Citations.** A numerical citation whose `<fact id>` marker is no longer in `content` is dropped; broad citations stay.
+- **Revision.** Each write appends one `ReportParagraphRevision` with the title, subtitle and content before and after, in the same transaction ([UserData database](../database/user-data-database.md)).
 
 ```http
 PUT /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}
@@ -427,22 +436,24 @@ PUT /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}
   "title": "Overview",
   "subtitle": "Q1 2025",
   "confidence": 0.95,
-  "content": "Revised paragraph body."
+  "content": "Revised paragraph body.",
+  "baseSha256": "3f1c0b6e0d2a4c8e9b7f5a1d2c3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f6"
 }
 ```
 
 **Response**
 
 - **204 No Content**: Paragraph updated successfully
-- **400 Bad Request**: Invalid update data
+- **400 Bad Request**: Invalid update data, a field longer than 2,000,000 characters (`ReportParagraph.TooLong`), or tags nested more than 512 deep (`ReportParagraph.TooDeep`)
 - **401 Unauthorized**: Authentication required
 - **403 Forbidden**: Only from the [tenant checks](index.md#tenant-access-control); these endpoints carry no role gate
-- **404 Not Found**: Report paragraph not found
+- **404 Not Found**: Report paragraph not found ("This paragraph was not found in the report. Open the report again to see its paragraphs."), or removed (`ReportParagraph.Removed`)
+- **409 Conflict**: The paragraph changed after the base the request names; nothing was written. The body's `code` is `ReportParagraph.Changed` and its `title` reads "This paragraph changed after you opened it, so your edit was not saved. Save again to replace the newer text, or cancel to read it first." The body also carries `baseSha256`, the paragraph's current base, so a client that chooses to replace the newer text can send it.
 - **500 Internal Server Error**: Server error
 
 ### Delete Report Section
 
-Removes a section and all of its paragraphs from the report.
+Removes a section and all of its paragraphs from the report, through the paragraph writer and under its row locks. Each paragraph gets a delete revision before it is deleted softly.
 
 ```http
 DELETE /api/v{version}/workflow-reports/{id}/sections/{sectionId}
@@ -466,10 +477,10 @@ DELETE /api/v{version}/workflow-reports/{id}/sections/{sectionId}
 
 ### Delete Report Paragraph
 
-Removes a single paragraph from the report.
+Removes a single paragraph from the report. The writer records a delete revision with the paragraph's last title, subtitle and content, then deletes the paragraph softly. The revisions stay after the soft-delete cleanup removes the paragraph, and go with the report.
 
 ```http
-DELETE /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}
+DELETE /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}?baseSha256={base}
 ```
 
 **Parameters**
@@ -478,6 +489,7 @@ DELETE /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}
 |-----------|------|-------------|
 | `id` | string | The workflow execution ID |
 | `paragraphId` | string | The report paragraph ID to delete |
+| `baseSha256` | string? (query) | The paragraph's base from the report read. When set, the delete is refused if the content changed since |
 
 **Response**
 
@@ -485,7 +497,8 @@ DELETE /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}
 - **400 Bad Request**: Invalid request
 - **401 Unauthorized**: Authentication required
 - **403 Forbidden**: Only from the [tenant checks](index.md#tenant-access-control); these endpoints carry no role gate
-- **404 Not Found**: Report paragraph not found
+- **404 Not Found**: Report paragraph not found, or already removed (`ReportParagraph.Removed`, "This paragraph was already removed. Open the report again to see its paragraphs.")
+- **409 Conflict**: The paragraph changed after the base the request names; nothing was deleted. The `title` reads "This paragraph changed after you opened it, so it was not removed. Read the newer text, then remove it again if you still want to."
 - **500 Internal Server Error**: Server error
 
 ### Export Report
@@ -694,6 +707,147 @@ GET /api/v{version}/workflow-types/{workflowTypeId}/feedback
 - **403 Forbidden**: Caller is not a SuperAdmin
 - **500 Internal Server Error**: Server error
 
+## Inia
+
+Inia answers questions about a completed report and proposes changes to its paragraphs: the
+feature, what a message stages and what Inia never sees are on [Inia on a Report](../../features/report-agent.md).
+These five routes are its API. Each
+carries the report-content gate of the other report routes, answers 404 for a report of another
+organization, and carries no role gate: anyone who may read the report may send and read; stopping
+a message is the sender's, or an admin's. A route logs
+the organization, user, run and message ids, never a message or an answer.
+
+### Send a Message
+
+#### `POST /api/v1/workflow-reports/{id}/conversation/messages`
+
+Records the message as the next turn of the report's one conversation, opening it on the first
+message, and answers **202 Accepted** with the message as `ReportAgentTurnDto` (below). The answer
+arrives on the conversation route.
+
+```json
+{
+  "message": "Where does the net capital figure come from?",
+  "place": { "paragraphId": "6f1c...", "quote": "$421.6m" },
+  "proposalSetId": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `message` | Required, at most 8,000 characters |
+| `place` | Optional: the place the message points at. Either `paragraphId`, a paragraph of this report, or `documentId` with `page`, a page of one of this run's documents, numbered as the file numbers it (the page a citation names); and `quote`, the words or figure selected there, at most 2,000 characters |
+| `proposalSetId` | Optional: an open set of Inia's proposed changes (from an earlier message) that this message's changes join, so that request keeps one Accept. The web app's **Update it too** sends it |
+
+Refusals, as problem details with the code:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | validation | The message is empty or too long, or the place names both or neither of a paragraph and a document, a document without a page, or no selected text |
+| 400 | `ReportAgent.ParagraphNotFound`, `ReportAgent.DocumentNotFound`, `ReportAgent.PageNotFound` | The place is not this report's paragraph, not this run's document (or one hidden from the report's outputs), or not a page of the document |
+| 400 | `ReportAgent.ProposalSetNotOpen` | `proposalSetId` names no open set of this report: it was accepted, discarded or went stale |
+| 403 | `ReportAgent.Off` | Inia is not switched on (`ReportAgent:Enabled` and `AgentRuntime:Enabled`) |
+| 404 | `ReportAgent.ReportNotFound` | No report of this run in the caller's organization |
+| 409 | `ReportAgent.RunNotCompleted` | The run has not completed (`Draft` or `Confirmed`) |
+| 409 | `AgentConversation.AlreadyRunning` | Another message of this report waits or runs |
+| 409 | `ReportAgent.DailySpendCapReached`, `ReportAgent.MonthlySpendCapReached` | The organization's Inia spend today or this month, counting each waiting or running message at its ceiling, leaves no room for one more; the message says when the cap resets ([spending caps](../../features/report-agent.md#spending-caps)) |
+
+A message over the deployment's running cap is accepted and waits; it is never refused for it.
+
+### Get the Conversation
+
+#### `GET /api/v1/workflow-reports/{id}/conversation`
+
+The report's conversation (`ReportAgentConversationDto`): `executionId`, `enabled` (whether Inia
+takes messages on the deployment) and `turns`, every message oldest first. Before the first message
+`turns` is empty. The conversation can be read while Inia is off.
+
+Each message (`ReportAgentTurnDto`):
+
+| Field | Meaning |
+|---|---|
+| `id`, `number` | The message and its place in the conversation, counting from one |
+| `senderId`, `senderName` | Who sent it; the name falls back to the id when the user no longer exists |
+| `message`, `place` | What was asked, and the place it pointed at, named as the analyst sees it (`section` and `subheading`, or `document` and `page`) with the `quote` |
+| `status` | `waiting` (for a slot), `running`, `completed`, `failed`, `cancelled`, `stoppedAtCap` (stopped at its spending or time limit, which `reason` names), or `refused` (the model declined the message; `reason` names the pencil beside the paragraph when the message pointed at one) |
+| `reason` | Why it did not complete, in plain words with the next step; null when it completed or is in flight |
+| `stoppedBy` | For a `cancelled` message that a stop request ended, the name of the user who stopped it, the sender or an admin; null when that user is not of the report's organization or no longer exists, and for every other message |
+| `answer` | Inia's answer as Markdown, with no link, image or HTML; null until it completes |
+| `citations[]` | Each citation the answer prints: `text` as printed, `quote`, `document` (without the backticks, brackets or bold Inia may put around it; empty for a citation that named only a page and did not resolve), `page`, and the `documentId`, `pageId` and `pageNumber` it resolved to, null when the quoted line is on no page of the run |
+| `step` | What Inia is doing now, or did last, in plain words, such as "Reading FOCUS Part II.pdf, page 14"; the last of `steps` |
+| `steps[]` | What Inia did, oldest first, in the same plain words: the steps so far while the message runs, all of them once it ends, empty before Inia starts. A step names a document and page, or says "Reading the report" or "Searching the documents"; "Took another look" marks a tool call that failed and was tried again, and "Composed the final answer" the answer's writing. A step never holds a path, a command or what Inia read. While a message runs the steps are refreshed every `PlatformSettings:ReportAgent:LiveStepsIntervalMilliseconds`, one second by default |
+| `createdAt`, `completedAt` | When it was sent and when it ended |
+| `proposalSet` | The set of changes Inia proposed for this request, or the earlier set this message joined; null while the message waits or runs, and when Inia proposed nothing |
+
+A set (`ReportProposalSetDto`):
+
+| Field | Meaning |
+|---|---|
+| `id` | The set, for Accept and Discard |
+| `state` | `open`, `accepted`, `discarded`, `stale` or `restored` |
+| `staleReason` | Why a stale set can no longer be accepted: `handEdit` (a hand edit or removal of one of its paragraphs), `restore`, or `otherSet` (another set that changed one of its paragraphs was accepted); null unless stale |
+| `version` | Send it with Accept |
+| `summary` | What the set changes in a few words, such as `1 paragraph` |
+| `headlineWarning` | A warning Accept must confirm; null when there is none |
+| `items[]` | Each change in report order: `id`, `kind` (`paragraph`), `paragraphId`, `section`, `subheading`, `oldText` (the text when Inia proposed it), `newText`, `explanation`, and `sources[]`, one per figure the change adds: `figure`, `fromYou` (the analyst gave it in the conversation), or `document` and `page` |
+
+The gate's findings on a set join this model with the check gate.
+
+### Accept a Set
+
+#### `POST /api/v1/workflow-reports/{id}/conversation/sets/{setId}/accept`
+
+```json
+{ "version": "f2323578...", "confirmed": false }
+```
+
+Only the analyst who sent the request that made the set may accept it; anyone else in the
+organization gets 404, as for a set that does not exist. Writes every change of the set, or none,
+and answers **204**. In one transaction it locks the set's
+paragraphs and then the set, and checks that the set is still open at `version`, holds only
+paragraph changes, that every message that adds to it completed, that a headline warning is
+confirmed, and that every paragraph still has the text the change was proposed against and the new
+text still passes the proposal check. It then writes each paragraph through the paragraph writer.
+Each write records a revision with the analyst's request, Inia's explanation, a hash of the set as
+shown, and each figure's source. Another open set that changes one of the same paragraphs goes
+stale. The report, its Word download and its Markdown download hold the new text at once. Accepting
+the same version again writes nothing and answers 204. `confirmed` is needed only when the set has a
+`headlineWarning`. Every write of a set (a change added, Accept, Discard, going stale) gives it a new
+`version`.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | validation | No `version` |
+| 400 | `ReportProposalSet.NeedsConfirmation` | The set has a headline warning and `confirmed` is false |
+| 404 | `ReportProposalSet.NotFound` | No such set on this report in the caller's organization, or another analyst sent the request that made it |
+| 409 | `ReportProposalSet.Changed` | "The report changed since this was proposed": a paragraph changed (the message names it by its subheading) or was removed, or the set went stale; nothing is written |
+| 409 | `ReportProposalSet.Revised` | The set is open but Inia added to it after the analyst opened it (**Update it too**): open the conversation again, review, then accept |
+| 409 | `ReportProposalSet.Incomplete` | A message that adds to the set failed or was stopped: the set stays open, to be discarded or asked again |
+| 409 | `ReportProposalSet.InProgress` | A message that adds to the set still waits or runs |
+| 409 | `ReportProposalSet.HasWorkbook` | The set holds a workbook change, which Accept cannot write yet |
+| 409 | `ReportProposalSet.Discarded` | The set was discarded |
+
+### Discard a Set
+
+#### `POST /api/v1/workflow-reports/{id}/conversation/sets/{setId}/discard`
+
+Closes an open or stale set without writing the report and answers **204**. Only the analyst who
+sent the request that made the set may discard it; anyone else gets 404; discarding it again also
+answers 204. A set already accepted answers 409 (`ReportProposalSet.Accepted`); another
+organization's set answers 404.
+
+### Stop a Message
+
+#### `POST /api/v1/workflow-reports/{id}/conversation/messages/{messageId}/cancel`
+
+Stops a message that waits or runs and answers **204**. The sender stops their own message; an
+`Admin` or `SuperAdmin` stops any message of the report. The caller is recorded as the one who
+stopped it, which the conversation shows as `stoppedBy`. What
+the message spent so far is recorded. A message that already ended is left as it is (204). A message
+that is not this report's, or that another user sent when the caller is not an admin, answers 404
+(`AgentConversation.NotFound`); one still starting on another
+server answers 409 (`AgentConversation.StartingElsewhere`).
+
 ## Report Model
 
 A report is a two-level tree. A `WorkflowReport` owns ordered **sections** (`ReportSectionDto`); each section owns ordered **paragraphs** (`ReportParagraphDto`). A paragraph carries a `kind` discriminator that selects which optional payload (chart or table) is populated.
@@ -720,6 +874,7 @@ A report is a two-level tree. A `WorkflowReport` owns ordered **sections** (`Rep
 | `subtitle` | string? | Subtitle (editable) |
 | `confidence` | number? | Confidence score (editable) |
 | `content` | string? | Body text (editable) |
+| `baseSha256` | string | The paragraph's base: the SHA-256 of `content` in UTF-8, as lowercase hex (of the empty string when `content` is null). Send it back with an edit or a delete |
 | `replacementTag` | string? | Tag linking the paragraph back to its source block |
 | `chartPayload` | object? | `ChartOutputDto`, populated when `kind` is `DynamicChart` |
 | `tablePayload` | object? | `TableOutputDto`, populated when `kind` is `Table` |
@@ -751,7 +906,7 @@ A single citation links a fact marker in `content` to the sources that support i
 
 | `type` | Additional fields | Description |
 |--------|-------------------|-------------|
-| `Document` | `pageId`, `pageNumber`, `documentName?` | A page of an uploaded document. |
+| `Document` | `documentId`, `pageId`, `pageNumber`, `filePageNumber`, `documentName?`, `unverified` | A page of an uploaded document. `filePageNumber` is the page of the file, 0 when unknown; a message to Inia points at this page with `documentId` and that page (`pageNumber` when it is 0). |
 | `Url` | `url` | A web source. |
 | `Block` | `blockId`, `blockTitle?`, `upstreamSources[]` | A previous workflow block; `upstreamSources` carries the full provenance chain back to the original document/URL sources. |
 
@@ -763,9 +918,12 @@ A single citation links a fact marker in `content` to the sources that support i
     {
       "type": "Document",
       "citedText": "Net revenue rose to $4.2B in FY2024.",
+      "documentId": "document-id",
       "pageId": "page-18-id",
       "pageNumber": 18,
-      "documentName": "Annual Report 2024.pdf"
+      "filePageNumber": 18,
+      "documentName": "Annual Report 2024.pdf",
+      "unverified": false
     }
   ]
 }

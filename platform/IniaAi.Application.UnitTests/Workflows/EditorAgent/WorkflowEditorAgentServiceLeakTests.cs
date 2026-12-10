@@ -1,14 +1,15 @@
 using System.Text;
 using ErrorOr;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
+using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Entities.Workflows;
 using IniaAi.Domain.Entities.Workflows.Blocks;
+using IniaAi.Domain.Entities.Workflows.Blocks.Properties;
 using IniaAi.Domain.Entities.Workflows.Enums;
 using IniaAi.Domain.Entities.Workflows.Responses;
-using IniaAi.Domain.Entities.AgentRuntime;
-using IniaAi.Domain.Entities.Workflows.Blocks.Properties;
 using IniaAi.Domain.Proposals;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using Microsoft.EntityFrameworkCore;
@@ -157,12 +158,12 @@ public sealed partial class WorkflowEditorAgentServiceTests
     {
         Workflow executed = Executed(Guid.NewGuid().ToString(), ORG_ID, EditorAgentWorkflows.TYPE);
         var summary = new EditorAgentReportSummary("run-1", DateTime.UtcNow, ACME, "completed", "Report", []);
-        var budget = new EditorAgentReportBudget(bytes: 10_000, files: 10);
+        var budget = new RunDocumentBudget(bytes: 10_000, files: 10);
 
         EditorAgentReportEvidence evidence = EditorAgentReports.Evidence(summary, failure: null, executed, long.MaxValue, budget);
 
         AgentRunDocument header = Assert.Single(evidence.Documents);
-        Assert.Contains(EditorAgentReportFiles.BUDGET_USED, Encoding.UTF8.GetString(header.Content.Span), StringComparison.Ordinal);
+        Assert.Contains(RunDocumentFiles.BUDGET_USED, Encoding.UTF8.GetString(header.Content.Span), StringComparison.Ordinal);
         Assert.Equal(9, budget.FilesLeft);
         Assert.True(budget.BytesLeft > 0);
     }

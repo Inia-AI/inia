@@ -123,6 +123,7 @@ internal sealed class EditorAgentEvalHost : IAsyncDisposable
             activityFeed: provider.GetRequiredService<IAgentRunActivityFeed>(),
             narrationTidier: null,
             bundleCustodian: provider.GetRequiredService<IAgentRunSessionBundleCustodian>()));
+        _ = services.AddSingleton(new AgentConversationHostPurposes([WorkflowEditorAgentService.PURPOSE]));
         _ = services.AddAgentConversations();
         _ = services.AddTransient<IAgentConversationRunner, AgentConversationRunner>();
         _ = services.AddTransient<IJobExecutor>(provider => new JobExecutor(
@@ -231,9 +232,8 @@ internal sealed class EditorAgentEvalHost : IAsyncDisposable
         await Eventually.UntilAsync(
             () => _updates.Any(update => update.ConversationId == conversationId
                 && update.TurnNumber == number
-                && update.Status is AgentConversationTurnStatus.Completed
-                    or AgentConversationTurnStatus.Failed
-                    or AgentConversationTurnStatus.Cancelled),
+                && update.Status is AgentConversationTurnStatus status
+                && !status.IsInFlight()),
             "the editor agent's turn",
             TimeSpan.FromMinutes(TURN_TIMEOUT_MINUTES),
             cancellationToken: cancellationToken);

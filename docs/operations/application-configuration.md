@@ -301,17 +301,47 @@ wait and settle: [Agent conversations](../architecture/services/infrastructure/a
 | `PlatformSettings:EditorAgent:ExpertModel` | `us.anthropic.claude-opus-5-5` | The **Expert** model, listed first in the agent's model menu, above the Advanced and Standard tiers, and never the default. Offered in the form the runtime allowlist (`AgentRuntime:AllowedModels`) names it, so another region prefix or the public API id finds the allowlisted form. Hidden when the allowlist has no form of it, or when it is the same model as a tier. Empty hides it. |
 | `PlatformSettings:EditorAgent:LiveStepsIntervalMilliseconds` | `1000` | How often the panel's live steps are refreshed from the agent's trace while a message runs. `0` falls back to the shared feed's pace, a refresh on the status poll at most every 5 seconds. 0 to 60000. |
 
+### ReportAgent
+
+Inia, the agent an analyst asks about a completed report. It is on only when `Enabled` is true
+**and** `PlatformSettings:AgentRuntime:Enabled` is true. Inia's conversations run in WebApi, one per
+report, shared by the report's organization and kept for the report's life: [Agent conversations](../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations).
+
+**Model and effort.** Every message runs on `Model` at `Effort`, and on nothing else: the runtime's
+`AdvancedModel` and `BasicModel` and an organization's model overrides never apply to Inia. `Model`
+takes any provider's id of a model in `PlatformSettings:AgentRuntime:AllowedModels` and resolves to
+the allowlist's form when a message starts, as an Agent block's model does. With Inia and the runtime
+on, startup stops when the allowlist has no form of `Model`, and the message names
+`PlatformSettings:ReportAgent:Model`.
+
+| Key | Placeholder | Description |
+|-----|-------------|-------------|
+| `PlatformSettings:ReportAgent:Enabled` | `false` | Feature gate. |
+| `PlatformSettings:ReportAgent:Model` | `claude-sonnet-5-5` | The model every message runs on, the same model as `AgentRuntime:BasicModel`'s default. |
+| `PlatformSettings:ReportAgent:Effort` | `medium` | The reasoning effort every message runs at, as the editor agent's. |
+| `PlatformSettings:ReportAgent:MaxBudgetUsdPerMessage` | `3` | Per-message spend fuse, clamped to the runtime's published ceiling. 0.01 to 1000. |
+| `PlatformSettings:ReportAgent:DeadlineMinutesPerMessage` | `10` | Per-message deadline. With `AdmissionPatienceSeconds` it is the deadline the overdue sweep measures. 1 to 240. |
+| `PlatformSettings:ReportAgent:MaxRunningTurnsPerDeployment` | `4` | How many messages may run at once on the deployment, across every organization. A message over it waits and starts in order when one finishes; it is never refused for this cap. A user has no cap of their own. 1 to 100. |
+| `PlatformSettings:ReportAgent:MaxRunningTurnsPerOrganization` | `2` | How many of those messages one organization may run at once, so one busy organization cannot hold every slot. Its message over it waits and starts in order when one of its own finishes; another organization's message does not wait for it. 1 to 100. |
+| `PlatformSettings:ReportAgent:DailySpendCapUsd` | `50` | The most one organization's messages may spend in a UTC day, in USD. A message starts only while what the day's settled messages cost, with every waiting or running message counted at `MaxBudgetUsdPerMessage`, leaves room for one more; otherwise it is refused with the cap and the time it resets. An admin may also set a monthly cap on the organization ([Inia on a Report](../features/report-agent.md#spending-caps)). At least `MaxBudgetUsdPerMessage`, which startup checks, and at most 100000. |
+| `PlatformSettings:ReportAgent:MaxDocumentsMegabytesPerMessage` | `60` | The most a message stages of the report's documents. 1 to 1024. |
+| `PlatformSettings:ReportAgent:LiveStepsIntervalMilliseconds` | `1000` | How often, in milliseconds, the workspace's live steps are read from Inia's trace while a message runs; a trace that has not grown is not read into the steps again. 0 falls back to the shared feed's pace, every few seconds. 0 to 60000. |
+| `PlatformSettings:ReportAgent:AdmissionPatienceSeconds` | `120` | How long a message waits for a free runtime slot before it fails. 0 to 3600. |
+
+With `PlatformSettings:AgentRuntime:SendAdmissionClass` on, Inia's messages and the editor agent's
+both ask for the runtime's `chat` admission class, so they share the runtime's chat reserve.
+
 ### AgentConversations
 
 Settings shared by every kind of agent conversation. Each purpose sets its own retention window and
-running cap (the editor agent's are above).
+running caps (the editor agent's and Inia's are above).
 
 | Key | Placeholder | Description |
 |-----|-------------|-------------|
 | `PlatformSettings:AgentConversations:SweepIntervalMinutes` | `60` | How often the WebApi retention sweep ends idle conversations, clears the read evidence of turns settled longer ago than their purpose's retention window, and deletes ended conversations. Runs whether or not the agent runtime is enabled. |
-| `PlatformSettings:AgentConversations:TurnSweepIntervalMinutes` | `2` | How often the WebApp (the host that runs turns) fails overdue turns and starts waiting turns nobody started. |
-| `PlatformSettings:AgentConversations:OverdueMarginMinutes` | `10` | How long past its purpose's deadline a dispatched turn may stay in flight before the WebApp's turn sweep fails it and cancels its run. |
-| `PlatformSettings:AgentConversations:HostInstanceId` | *(empty)* | The name a host stamps on the turns it runs, so startup recovery abandons only its own. Empty takes the machine name and the application name. Set it when two hosts share a machine name and a database. |
+| `PlatformSettings:AgentConversations:TurnSweepIntervalMinutes` | `2` | How often each host that runs turns (WebApp for the editor agent, WebApi for Inia) fails its purposes' overdue turns and starts their waiting turns nobody started. |
+| `PlatformSettings:AgentConversations:OverdueMarginMinutes` | `10` | How long past its purpose's deadline a dispatched turn may stay in flight before the turn sweep of the host that runs its purpose fails it and cancels its run. |
+| `PlatformSettings:AgentConversations:HostInstanceId` | *(empty)* | The name a host stamps on the turns it runs, so startup recovery abandons only its own. Empty takes the machine name and the application name. A container gets a new machine name each time it is recreated, so a deploy's new container would leave its old turns to the overdue sweep, which counts them against the purpose's running cap until it settles them. `distribution/compose.yaml` and the deployment stacks set it per container: `api` on the API and `admin` on the admin app. Give each process its own value: two hosts that share a value and a purpose abandon each other's live turns when either starts. |
 
 
 ### ChartRendering
@@ -349,6 +379,7 @@ Settings for [email expansion](../reference/api/submit-workflow-execution.md#ema
 | Key | Placeholder | Description |
 |-----|-------------|-------------|
 | `PlatformSettings:IniaAi:MaxConcurrentJobs` | `6` | How many jobs run at once in each app. The API and the admin app each run their own [job queue](../architecture/background-jobs/index.md), and the rest wait in it. |
+| `PlatformSettings:IniaAi:DocumentProcessingWaitMinutes` | `30` | The longest a run waits, in minutes, for another run to finish processing a document they share ([overview generation](../architecture/rag/overview-generation.md)). A run that waits longer stops before its blocks as `DocumentsNotProcessed`. Zero or less waits without a limit. |
 
 Jobs wait on the model, not the CPU, so the model's rate limit and the container's memory set this value. Size both from a measured container run, never by guess. Lower the value when the deployment's model endpoint throttles the calls of 6 jobs.
 

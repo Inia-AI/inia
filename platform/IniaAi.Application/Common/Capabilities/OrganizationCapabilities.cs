@@ -25,6 +25,12 @@ public static class OrganizationCapabilities
     public const string ADMIN_APP = "admin-app";
 
     /// <summary>
+    /// The organization asks Inia about its reports. Granted in place of <see cref="EXPLORE"/> and
+    /// <see cref="REFINE"/> where Inia is on (<see cref="IniaCapability"/>), and to no one where it is off.
+    /// </summary>
+    public const string INIA = "inia";
+
+    /// <summary>
     /// A user without <c>Admin</c> or <c>Operator</c> deletes the documents they uploaded. Not in
     /// <see cref="All"/>: the platform grants it to no one, and a closed module adds it.
     /// </summary>
@@ -49,4 +55,13 @@ public static class OrganizationCapabilities
             ADMIN_APP,
         ],
         StringComparer.Ordinal);
+
+    /// <summary>What Inia takes the place of where it is on.</summary>
+    public static readonly FrozenSet<string> ReplacedByInia = FrozenSet.ToFrozenSet([EXPLORE, REFINE], StringComparer.Ordinal);
+
+    /// <summary>What the platform grants everyone where Inia is on: <see cref="All"/> with Inia in place of <see cref="ReplacedByInia"/>.</summary>
+    public static readonly FrozenSet<string> AllWithInia = All
+        .Except(ReplacedByInia)
+        .Append(INIA)
+        .ToFrozenSet(StringComparer.Ordinal);
 }

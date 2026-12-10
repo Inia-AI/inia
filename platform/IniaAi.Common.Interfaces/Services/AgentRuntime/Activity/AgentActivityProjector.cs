@@ -92,7 +92,17 @@ public static partial class AgentActivityProjector
         ReadOnlySpan<byte> traceBytes,
         AgentActivityProjectionOptions options)
     {
-        ParsedTrace trace = ParseTrace(traceBytes);
+        return Project(ParseTrace(traceBytes), options);
+    }
+
+    /// <summary>Reads a trace pack once, for <see cref="ExtractNarration(ParsedTrace, AgentActivityProjectionOptions)"/> and <see cref="Project(ParsedTrace, AgentActivityProjectionOptions)"/>.</summary>
+    public static ParsedTrace Parse(ReadOnlySpan<byte> traceBytes)
+    {
+        return ParseTrace(traceBytes);
+    }
+
+    public static AgentActivityDigest Project(ParsedTrace trace, AgentActivityProjectionOptions options)
+    {
         DateTimeOffset? origin = trace.StartedAt ?? FirstTimestamp(trace.Facts);
         AgentActivityBeatSource source = ResolveSource(options.BeatSource, trace.Facts);
         return Assemble(trace, origin, source, options);
@@ -118,7 +128,13 @@ public static partial class AgentActivityProjector
         ReadOnlySpan<byte> traceBytes,
         AgentActivityProjectionOptions options)
     {
-        List<object> facts = ParseTrace(traceBytes).Facts;
+        return ExtractNarration(ParseTrace(traceBytes), options);
+    }
+
+    /// <inheritdoc cref="ExtractNarration(ReadOnlySpan{byte}, AgentActivityProjectionOptions)"/>
+    public static IReadOnlyList<AgentNarrationLine> ExtractNarration(ParsedTrace trace, AgentActivityProjectionOptions options)
+    {
+        List<object> facts = trace.Facts;
         int lastToolIndex = LastToolIndex(facts);
         return [.. facts
             .Select((fact, index) => (fact, index))
@@ -174,12 +190,36 @@ public static partial class AgentActivityProjector
         return fact is ToolFact tool ? tool.At : ((NarrationFact)fact).At;
     }
 
-    private sealed record ParsedTrace(
-        List<object> Facts,
-        DateTimeOffset? StartedAt,
-        DateTimeOffset? SettledAt,
-        AgentActivityOutcome Outcome,
-        List<string> SkillNames);
+    /// <summary>
+    /// A trace pack read once, so a caller that hands its narration to a tidier and then projects
+    /// it parses the pack one time. What it holds stays inside the projector.
+    /// </summary>
+    public sealed class ParsedTrace
+    {
+        internal ParsedTrace(
+            List<object> facts,
+            DateTimeOffset? startedAt,
+            DateTimeOffset? settledAt,
+            AgentActivityOutcome outcome,
+            List<string> skillNames)
+        {
+            Facts = facts;
+            StartedAt = startedAt;
+            SettledAt = settledAt;
+            Outcome = outcome;
+            SkillNames = skillNames;
+        }
+
+        internal List<object> Facts { get; }
+
+        internal DateTimeOffset? StartedAt { get; }
+
+        internal DateTimeOffset? SettledAt { get; }
+
+        internal AgentActivityOutcome Outcome { get; }
+
+        internal List<string> SkillNames { get; }
+    }
 
     private static ParsedTrace ParseTrace(ReadOnlySpan<byte> traceBytes)
     {

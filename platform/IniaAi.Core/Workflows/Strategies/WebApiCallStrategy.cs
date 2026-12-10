@@ -661,7 +661,7 @@ public partial class WebApiCallStrategy : IBlockStrategy
         catch (TaskCanceledException ex) when (ex.InnerException is TimeoutException)
         {
             string message = $"WebApiCall request to {HostOf(url)} timed out after {TIMEOUT_SECONDS}s";
-            context.Logger.LogWarning(ex, "{block} {message}", block, message);
+            context.Logger.LogWarning(ex, "{block} {ErrorMessage}", block, message);
             throw new TimeoutException(message, ex);
         }
     }

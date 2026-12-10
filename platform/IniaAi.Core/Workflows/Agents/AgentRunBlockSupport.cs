@@ -734,7 +734,7 @@ internal static class AgentRunBlockSupport
 
     public static InvalidOperationException Fail(Block block, BlockExecutionContext context, string message)
     {
-        context.Logger.LogError("{block} {Message}", block, message);
+        context.Logger.LogError("{block} {ErrorMessage}", block, message);
         return new InvalidOperationException(message);
     }
 }

@@ -126,6 +126,40 @@ describe('useRefreshToken', () => {
     expect(push).toHaveBeenCalledWith({ name: 'Login', query: { reason: 'session-ended', redirect: '/reports/42' } })
   })
 
+  it('keeps the account signed in since a refresh of the one before it started, when that refresh answers', async () => {
+    signInFor(30)
+    let answer: (tokens: unknown) => void = () => {}
+    refresh.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    await useRefreshToken().setRefreshTokenTimer()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(refresh).toHaveBeenCalledWith('refresh-1')
+
+    const nextAccount = tokenFor(15 * 60)
+    localStorage.setItem('accessToken', nextAccount)
+    localStorage.setItem('refreshToken', 'refresh-of-the-next-account')
+    answer({ access_token: tokenFor(15 * 60), refresh_token: 'refresh-2', expires_in: 15 * 60 })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(localStorage.getItem('accessToken')).toBe(nextAccount)
+    expect(localStorage.getItem('refreshToken')).toBe('refresh-of-the-next-account')
+  })
+
+  it('leaves the account signed in since alone when the refresh of the one before it is refused', async () => {
+    signInFor(30)
+    let refuse: (error: unknown) => void = () => {}
+    refresh.mockImplementation(() => new Promise((_resolve, reject) => (refuse = reject)))
+    await useRefreshToken().setRefreshTokenTimer()
+    await vi.advanceTimersByTimeAsync(0)
+
+    localStorage.setItem('accessToken', tokenFor(15 * 60))
+    localStorage.setItem('refreshToken', 'refresh-of-the-next-account')
+    refuse(axiosError(400, { error: 'invalid_grant' }))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(localStorage.getItem('refreshToken')).toBe('refresh-of-the-next-account')
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('stays signed in when a refresh fails for another reason, such as the network', async () => {
     signInFor(30)
     refresh.mockRejectedValue(axiosError(503))

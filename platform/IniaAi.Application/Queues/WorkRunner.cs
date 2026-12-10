@@ -56,7 +56,7 @@ public abstract class WorkRunner<TRequest, TEntity> : IWorkRunner<TRequest>
 
             if (ResumesOnNextStart)
             {
-                Logger.LogInformation("{Work}: {Message}", Describe(request), InterruptedMessage);
+                Logger.LogInformation("{Work}: {Outcome}", Describe(request), InterruptedMessage);
             }
             else
             {
@@ -82,7 +82,7 @@ public abstract class WorkRunner<TRequest, TEntity> : IWorkRunner<TRequest>
     {
         if (ResumesOnNextStart)
         {
-            Logger.LogInformation("{Work}: {Message}", Describe(request), NotStartedMessage);
+            Logger.LogInformation("{Work}: {Outcome}", Describe(request), NotStartedMessage);
             return;
         }
 

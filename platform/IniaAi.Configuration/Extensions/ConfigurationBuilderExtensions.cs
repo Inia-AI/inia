@@ -345,6 +345,7 @@ public static class ConfigurationBuilderExtensions
         _ = settingsBuilder.AppendLine($"  MaxConcurrentJobs: {platformSettings.IniaAi.MaxConcurrentJobs} {Src($"{inia}:MaxConcurrentJobs")}");
         _ = settingsBuilder.AppendLine($"  MaxRetriesForTopicsGeneration: {platformSettings.IniaAi.MaxRetriesForTopicsGeneration} {Src($"{inia}:MaxRetriesForTopicsGeneration")}");
         _ = settingsBuilder.AppendLine($"  WordCountPerPage: {platformSettings.IniaAi.WordCountPerPage} {Src($"{inia}:WordCountPerPage")}");
+        _ = settingsBuilder.AppendLine($"  DocumentProcessingWaitMinutes: {platformSettings.IniaAi.DocumentProcessingWaitMinutes} {Src($"{inia}:DocumentProcessingWaitMinutes")}");
 
         // Anthropic Settings
         string ant = $"{ps}:Anthropic";

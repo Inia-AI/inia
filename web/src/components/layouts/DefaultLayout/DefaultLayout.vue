@@ -208,7 +208,6 @@
       <!-- Main Content -->
       <main class="main-content">
         <slot />
-        <component :is="overlay" v-for="(overlay, index) in extensionPoints.overlays" :key="index" />
         <div v-if="FE_VERSION || backendVersion?.version" class="version-info">
           <div class="version-item" v-if="backendVersion?.version">
             <p>Backend Version:</p>
@@ -219,6 +218,7 @@
             <p>{{ FE_VERSION }}</p>
           </div>
         </div>
+        <component :is="overlay" v-for="(overlay, index) in extensionPoints.overlays" :key="index" />
       </main>
     </div>
   </div>

@@ -33,7 +33,8 @@ public static class LinkAddress
         return string.IsNullOrEmpty(url) || IsRelativeAddress(AsBrowserReadsIt(url));
     }
 
-    private static string AsBrowserReadsIt(string url)
+    /// <summary>The address as a browser reads it: whitespace and control characters dropped.</summary>
+    public static string AsBrowserReadsIt(string url)
     {
         return string.Concat(url.Where(static character => !char.IsWhiteSpace(character) && !char.IsControl(character)));
     }

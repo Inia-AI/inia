@@ -60,4 +60,10 @@ public enum ExecutionContext
     /// </summary>
     [EnumMember(Value = "WorkflowEditorAgent")]
     WorkflowEditorAgent = 8,
+
+    /// <summary>
+    /// A conversation with Inia about a completed report.
+    /// </summary>
+    [EnumMember(Value = "ReportAgent")]
+    ReportAgent = 9,
 }

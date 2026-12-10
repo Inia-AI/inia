@@ -87,6 +87,6 @@ public class CapabilityGateMatrixTests
                 .Concat(type.GetMethods().SelectMany(method => method.GetCustomAttributes<RequiresCapabilityAttribute>())))
             .Select(gate => gate.Capability);
 
-        Assert.All(named, capability => Assert.Contains(capability, (IReadOnlySet<string>)OrganizationCapabilities.All));
+        Assert.All(named, capability => Assert.True(OrganizationCapabilities.All.Contains(capability) || OrganizationCapabilities.AllWithInia.Contains(capability), capability));
     }
 }

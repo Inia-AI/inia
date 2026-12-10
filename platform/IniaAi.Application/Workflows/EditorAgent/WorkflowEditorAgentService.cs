@@ -63,8 +63,6 @@ public sealed class WorkflowEditorAgentService : IWorkflowEditorAgentService, ID
 
     private static readonly TimeSpan VIEW_CACHE_IDLE = TimeSpan.FromMinutes(30);
 
-    private static readonly JsonSerializerOptions _activityJsonOptions = new(JsonSerializerDefaults.Web);
-
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IAgentConversationTurns _turns;
     private readonly AgentRuntimeSettings _runtime;
@@ -1781,27 +1779,15 @@ public sealed class WorkflowEditorAgentService : IWorkflowEditorAgentService, ID
 
         if (turn.Status.IsInFlight())
         {
-            return ParseActivity(turn.ActivityJson);
+            return AgentActivityDigest.TryParse(turn.ActivityJson);
         }
 
         return _viewCache.GetOrCreate(ACTIVITY_CACHE_PREFIX + turn.Id, entry =>
         {
             entry.Size = 1;
             entry.SlidingExpiration = VIEW_CACHE_IDLE;
-            return ParseActivity(turn.ActivityJson);
+            return AgentActivityDigest.TryParse(turn.ActivityJson);
         });
-    }
-
-    private static AgentActivityDigest? ParseActivity(string activityJson)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<AgentActivityDigest>(activityJson, _activityJsonOptions);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 
     private static string ProposalCacheKey(string proposalId, string version)

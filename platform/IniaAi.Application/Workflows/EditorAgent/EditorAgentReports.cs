@@ -1,21 +1,23 @@
 using System.Globalization;
 using System.Text;
 using IniaAi.Application.Common.Workflows;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common.Serialization;
 using IniaAi.Configuration.Platform;
 using IniaAi.Domain.Core.Interfaces;
+using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.Documents;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Entities.Workflows;
 using IniaAi.Domain.Entities.Workflows.Blocks;
-using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.Workflows.Enums;
 using IniaAi.Domain.Entities.Workflows.Responses;
 using IniaAi.Domain.Proposals;
 using IniaAi.Domain.Serialization;
 using IniaAi.Domain.Specifications.Workflows;
 using IniaAi.Domain.UserData.Interfaces;
+using IniaAi.FileFormats.Inspection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Newtonsoft.Json.Linq;
@@ -293,7 +295,7 @@ public sealed class EditorAgentReports
         IReadOnlyCollection<string> workflowTypeIds,
         string executionId,
         CancellationToken cancellationToken,
-        EditorAgentReportBudget? budget = null,
+        RunDocumentBudget? budget = null,
         EditorAgentOpenWorkflowType? openWorkflowType = null)
     {
         return EvidenceOfAsync(organizationId, Owned(organizationId, workflowTypeIds), executionId, budget, cancellationToken, openWorkflowType);
@@ -320,7 +322,7 @@ public sealed class EditorAgentReports
         string organizationId,
         IQueryable<WorkflowExecution> runs,
         string executionId,
-        EditorAgentReportBudget? budget,
+        RunDocumentBudget? budget,
         CancellationToken cancellationToken,
         EditorAgentOpenWorkflowType? openWorkflowType = null)
     {
@@ -474,7 +476,7 @@ public sealed class EditorAgentReports
         string? failure,
         Workflow? executed,
         long maxRunBytes,
-        EditorAgentReportBudget? budget = null,
+        RunDocumentBudget? budget = null,
         IReadOnlyDictionary<string, object>? variables = null,
         long? knownSize = null,
         EditorAgentOpenWorkflowType? openWorkflowType = null)
@@ -490,7 +492,7 @@ public sealed class EditorAgentReports
         string runLine;
         if (knownSize is long oversize)
         {
-            runLine = string.Format(CultureInfo.InvariantCulture, TOO_LARGE_LINE, Megabytes(oversize), Megabytes(maxRunBytes));
+            runLine = string.Format(CultureInfo.InvariantCulture, TOO_LARGE_LINE, FileSizeText.Of(oversize), FileSizeText.Of(maxRunBytes));
         }
         else if (executed is null)
         {
@@ -510,10 +512,10 @@ public sealed class EditorAgentReports
             values.Mask(run);
             int blocks = MarkCopies(run);
             byte[] bytes = Utf8Of(run);
-            string size = Megabytes(bytes.LongLength);
+            string size = FileSizeText.Of(bytes.LongLength);
             if (bytes.LongLength > maxRunBytes)
             {
-                runLine = string.Format(CultureInfo.InvariantCulture, TOO_LARGE_LINE, size, Megabytes(maxRunBytes));
+                runLine = string.Format(CultureInfo.InvariantCulture, TOO_LARGE_LINE, size, FileSizeText.Of(maxRunBytes));
             }
             else
             {
@@ -522,13 +524,12 @@ public sealed class EditorAgentReports
                 AgentRunDocument document = compress
                     ? new AgentRunDocument(name, WorkflowJsonCompression.Compress(bytes), GZIP_MEDIA_TYPE)
                     : new AgentRunDocument(name, bytes, JSON_MEDIA_TYPE);
-                if (budget is not null && !budget.Fits(document.Content.Length))
+                if (budget is not null && !budget.TryCharge(document.Content.Length))
                 {
-                    runLine = string.Format(CultureInfo.InvariantCulture, OVER_BUDGET_LINE, size, EditorAgentReportFiles.BUDGET_USED);
+                    runLine = string.Format(CultureInfo.InvariantCulture, OVER_BUDGET_LINE, size, RunDocumentFiles.BUDGET_USED);
                 }
                 else
                 {
-                    budget?.Charge(document.Content.Length);
                     documents.Add(document);
                     texts.AddRange(WorkflowRunEvidence.EvidenceStrings(run));
                     texts.AddRange(values.Plain);
@@ -691,11 +692,6 @@ public sealed class EditorAgentReports
         }
 
         return count;
-    }
-
-    private static string Megabytes(long bytes)
-    {
-        return (bytes / (double)BYTES_PER_MEGABYTE).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
     }
 
     private IQueryable<WorkflowExecution> Owned(string organizationId, IReadOnlyCollection<string> workflowTypeIds)

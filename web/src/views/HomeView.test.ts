@@ -87,7 +87,8 @@ vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a><slot /></a>' },
 }))
 
-vi.mock('@tanstack/vue-query', () => ({
+vi.mock('@tanstack/vue-query', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tanstack/vue-query')>()),
   useQueries: () => ({ value: [] }),
   useQueryClient: () => ({
     fetchQuery: vi.fn(),

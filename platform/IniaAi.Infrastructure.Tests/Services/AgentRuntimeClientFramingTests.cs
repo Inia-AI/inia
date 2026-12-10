@@ -67,6 +67,60 @@ public class AgentRuntimeClientFramingTests : IDisposable
     }
 
     [Fact]
+    public async Task StartRunAsync_FilesLargerThanOneChunk_ArriveWhole_WithTheLengthDeclared()
+    {
+        _handler.StatusCode = HttpStatusCode.Accepted;
+        _handler.ResponseBody = MonitorJson();
+        byte[] first = new byte[200_001];
+        byte[] second = new byte[49_153];
+        new Random(1160).NextBytes(first);
+        new Random(1161).NextBytes(second);
+
+        var request = new AgentRunStartRequest(EXECUTION_ID, PROMPT, RUN_TOKEN)
+        {
+            Documents = [new AgentRunDocument("first.pdf", first), new AgentRunDocument("second.pdf", second)],
+        };
+
+        ErrorOr<AgentRunMonitor> result = await CreateClient().StartRunAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsError, result.IsError ? result.FirstError.Description : "");
+        RecordedRequest recorded = Assert.Single(_handler.Requests);
+        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(recorded.Body!), recorded.ContentLength);
+        using JsonDocument body = JsonDocument.Parse(recorded.Body!);
+        JsonElement[] documents = [.. body.RootElement.GetProperty("documents").EnumerateArray()];
+        Assert.Equal(Convert.ToBase64String(first), documents[0].GetProperty("contentBase64").GetString());
+        Assert.Equal(Convert.ToBase64String(second), documents[1].GetProperty("contentBase64").GetString());
+        Assert.Equal(PROMPT, body.RootElement.GetProperty("prompt").GetString());
+    }
+
+    [Fact]
+    public async Task StartRunAsync_RePostedAfterAnAdmissionRefusal_SendsTheSameWholeBodyAgain()
+    {
+        byte[] file = new byte[70_000];
+        new Random(1162).NextBytes(file);
+        var request = new AgentRunStartRequest(EXECUTION_ID, PROMPT, RUN_TOKEN)
+        {
+            Documents = [new AgentRunDocument("filing.pdf", file)],
+        };
+        AgentRuntimeClient client = CreateClient();
+        _handler.StatusCode = HttpStatusCode.ServiceUnavailable;
+        _handler.ResponseBody = """{"error":"capacity"}""";
+
+        ErrorOr<AgentRunMonitor> refused = await client.StartRunAsync(request, TestContext.Current.CancellationToken);
+        _handler.StatusCode = HttpStatusCode.Accepted;
+        _handler.ResponseBody = MonitorJson();
+        ErrorOr<AgentRunMonitor> admitted = await client.StartRunAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.True(AgentRunAdmissionErrors.IsAdmissionRefusal(refused.FirstError.Code));
+        Assert.False(admitted.IsError, admitted.IsError ? admitted.FirstError.Description : "");
+        Assert.Equal(2, _handler.Requests.Count);
+        Assert.Equal(_handler.Requests[0].Body, _handler.Requests[1].Body);
+        Assert.All(_handler.Requests, static recorded => Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(recorded.Body!), recorded.ContentLength));
+        using JsonDocument body = JsonDocument.Parse(_handler.Requests[1].Body!);
+        Assert.Equal(Convert.ToBase64String(file), Assert.Single(body.RootElement.GetProperty("documents").EnumerateArray()).GetProperty("contentBase64").GetString());
+    }
+
+    [Fact]
     public async Task StartRunAsync_KeepsTheContentChannelBodyByteIdentical()
     {
         _handler.StatusCode = HttpStatusCode.Accepted;

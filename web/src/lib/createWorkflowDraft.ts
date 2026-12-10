@@ -18,6 +18,10 @@ export function keepCreateWorkflowDraft(draft: CreateWorkflowPrefill): void {
   sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
 }
 
+export function forgetCreateWorkflowDraft(): void {
+  sessionStorage.removeItem(DRAFT_KEY)
+}
+
 /** The kept form, once: reading it forgets it. */
 export function takeCreateWorkflowDraft(): CreateWorkflowPrefill | null {
   const stored = sessionStorage.getItem(DRAFT_KEY)

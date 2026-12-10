@@ -717,6 +717,7 @@ export interface BaseCitationSource {
  */
 export interface DocumentCitationSource extends BaseCitationSource {
   type: 'Document'
+  documentId?: string
   pageId: string
   pageNumber: number
   filePageNumber?: number

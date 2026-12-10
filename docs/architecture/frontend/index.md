@@ -45,7 +45,7 @@ Versions below are taken from `package.json`.
 | Forms / validation | vee-validate + `@vee-validate/zod` + zod | 4.x / 3.x |
 | i18n | vue-i18n | 11.x |
 | Charts | Apache ECharts | 6.x |
-| HTTP | axios | ^1.16 |
+| HTTP | axios | ^1.22 |
 | Single sign-on | `oidc-client-ts` | 3.x |
 | Markdown and HTML sanitising | `marked` + DOMPurify | 18.x / 3.x |
 | Composition utilities | `@vueuse/core` | 14.x |

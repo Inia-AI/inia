@@ -39,20 +39,20 @@ public sealed class AdminAppSignInManagerTests : IAsyncDisposable
     [Fact]
     public async Task AUserWhoseOrganizationHasTheAdminApp_CanSignIn()
     {
-        Assert.True(await CanSignInAsync(new EveryCapability()));
+        Assert.True(await CanSignInAsync(new EveryCapability(IniaCapability.Off)));
     }
 
     [Fact]
     public async Task ARefusalOfTheAccountItself_StillRefuses_WhateverTheCapabilities()
     {
-        Assert.False(await CanSignInAsync(new EveryCapability(), confirmed: false));
+        Assert.False(await CanSignInAsync(new EveryCapability(IniaCapability.Off), confirmed: false));
     }
 
     [Fact]
     public async Task ASignInThatSkipsTheCheck_IssuesNoCookie_WhenTheOrganizationLacksTheAdminApp()
     {
         Assert.False(await SignInIssuesCookieAsync(new OrganizationCapabilitiesWithout(OrganizationCapabilities.ADMIN_APP)));
-        Assert.True(await SignInIssuesCookieAsync(new EveryCapability()));
+        Assert.True(await SignInIssuesCookieAsync(new EveryCapability(IniaCapability.Off)));
     }
 
     [Fact]
@@ -86,14 +86,14 @@ public sealed class AdminAppSignInManagerTests : IAsyncDisposable
     [InlineData(SignInMethod.Refresh)]
     public async Task EachSignInMethod_IssuesTheCookie_ToAUserWhoseOrganizationHasTheAdminApp(SignInMethod method)
     {
-        Assert.True((await SignInThroughAsync(method, new EveryCapability())).IssuedCookie);
+        Assert.True((await SignInThroughAsync(method, new EveryCapability(IniaCapability.Off))).IssuedCookie);
     }
 
     [Fact]
     public async Task ARefusedRecoveryCodeSignIn_ReportsNotAllowed_AndLeavesTheCodeUnspent()
     {
         SignInOutcome refused = await SignInThroughAsync(SignInMethod.RecoveryCode, new OrganizationCapabilitiesWithout(OrganizationCapabilities.ADMIN_APP));
-        SignInOutcome admitted = await SignInThroughAsync(SignInMethod.RecoveryCode, new EveryCapability());
+        SignInOutcome admitted = await SignInThroughAsync(SignInMethod.RecoveryCode, new EveryCapability(IniaCapability.Off));
 
         Assert.Equal((SignInResult.NotAllowed, 1), (refused.Result, refused.RecoveryCodesLeft));
         Assert.Equal((SignInResult.Success, 0), (admitted.Result, admitted.RecoveryCodesLeft));

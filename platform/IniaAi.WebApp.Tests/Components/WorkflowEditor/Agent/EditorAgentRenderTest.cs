@@ -1,6 +1,7 @@
 using IniaAi.Application.Common.Interfaces.Persistence;
 using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Application.Common.Services;
+using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Interfaces.Persistence;
 using IniaAi.Common.Interfaces.Services;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
@@ -86,6 +87,7 @@ public abstract class EditorAgentRenderTest : SignedInRenderTest
             activityFeed: provider.GetRequiredService<IAgentRunActivityFeed>(),
             narrationTidier: null,
             bundleCustodian: provider.GetRequiredService<IAgentRunSessionBundleCustodian>()));
+        _ = Services.AddSingleton(new AgentConversationHostPurposes([WorkflowEditorAgentService.PURPOSE]));
         _ = Services.AddAgentConversations();
         _ = Services.AddTransient<IAgentConversationRunner, AgentConversationRunner>();
         _ = Services.AddTransient<IJobExecutor>(provider => new JobExecutor(

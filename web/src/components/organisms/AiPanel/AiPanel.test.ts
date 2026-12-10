@@ -5,7 +5,8 @@ import { describeReset } from '@/api/base/dailyAllowance'
 
 const refineContent = vi.hoisted(() => vi.fn())
 const queryProvenance = vi.hoisted(() => vi.fn())
-const activeTenants = vi.hoisted(() => ({ list: [] as { id: string; name: string; capabilities: string[] }[] }))
+const activeTenants = vi.hoisted(() => ({ list: [] as { id: string; name: string; capabilities: readonly string[] }[] }))
+const presetsRead = vi.hoisted(() => ({ enabled: null as { value: boolean } | null }))
 
 vi.mock('@/api', async () => {
   const { ref } = await vi.importActual<typeof import('vue')>('vue')
@@ -15,9 +16,12 @@ vi.mock('@/api', async () => {
       GraphRag: { useQueryProvenance: () => ({ mutateAsync: queryProvenance, isPending: ref(false) }) },
       ContentRefinement: { useRefineContent: () => ({ mutateAsync: refineContent, isPending: ref(false) }) },
       RefinementPresets: {
-        usePresets: () => ({
-          data: ref([{ id: 'preset-1', name: 'Executive Summary', instruction: 'Lead with conclusions.' }]),
-        }),
+        usePresets: (enabled: { value: boolean }) => {
+          presetsRead.enabled = enabled
+          return {
+            data: ref([{ id: 'preset-1', name: 'Executive Summary', instruction: 'Lead with conclusions.' }]),
+          }
+        },
         useCreatePreset: mutation,
         useUpdatePreset: mutation,
         useDeletePreset: mutation,
@@ -35,7 +39,7 @@ vi.mock('vue-i18n', () => ({
 
 import AiPanel from './AiPanel.vue'
 import { CAPABILITIES } from '@/constants/capabilities'
-import { makeCapabilitiesVary, resetCapabilities, without } from '@/test/helpers/capabilities'
+import { ACTIVE_ORGANIZATION, makeCapabilitiesVary, resetCapabilities, WITH_INIA, without } from '@/test/helpers/capabilities'
 
 const mountRefineTab = async (content = '<p>text</p>') => {
   const wrapper = mount(AiPanel, {
@@ -231,5 +235,20 @@ describe('AiPanel and the organization’s capabilities', () => {
 
     expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['shared.aiPanel.tabs.explore'])
     wrapper.unmount()
+  })
+
+  it('asks for no Refine presets where the list says Inia is on, on a deployment whose capabilities do not vary', async () => {
+    localStorage.setItem('selectedOrgId', ACTIVE_ORGANIZATION)
+    activeTenants.list = [{ id: ACTIVE_ORGANIZATION, name: 'Acme', capabilities: WITH_INIA }]
+
+    const wrapper = mount(AiPanel, {
+      props: { isOpen: false, initialTab: 'explore', runId: 'run-1', targetTag: 'tag', content: '<p>text</p>' },
+      global: { stubs: { MarkdownText: true, ChatInput: true } },
+    })
+    await flushPromises()
+
+    expect(presetsRead.enabled?.value).toBe(false)
+    wrapper.unmount()
+    activeTenants.list = []
   })
 })

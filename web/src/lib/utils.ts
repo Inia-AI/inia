@@ -1,6 +1,9 @@
 import { type ClassValue, clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { format, formatDistanceToNowStrict } from 'date-fns'
+import type { SignInTokens } from '@/api/authentication/schema'
+import { queryClient } from '@/plugins/queryClient'
+import { forgetCreateWorkflowDraft } from '@/lib/createWorkflowDraft'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -88,8 +91,53 @@ export const formatMonth = (dateString: string | null | undefined): string => {
   }
 }
 
+const MS_PER_MINUTE = 60_000
+const MS_PER_HOUR = 60 * MS_PER_MINUTE
+const MS_PER_DAY = 24 * MS_PER_HOUR
+const DAYS_READ_AS_AN_AGE = 7
+
+export type Age =
+  | { unit: 'justNow' }
+  | { unit: 'minute' | 'hour' | 'day'; count: number }
+  | { unit: 'date' }
+
 /**
- * Format a date string as a relative age (e.g., "3 minutes ago")
+ * The one rule for the age of a moment. The time since the moment is rounded down to its largest
+ * whole unit: under a minute is "just now", then minutes, hours, and days up to a week; a moment a
+ * week or more ago shows as its date. The admin app's AgeWords in the platform repository follows
+ * the same rule, so the two apps give one age for one moment; past a week each app prints the date
+ * in its own way, the admin app in UTC and this app in the viewer's local time.
+ */
+export const ageOf = (moment: Date, now: Date): Age => {
+  const elapsed = now.getTime() - moment.getTime()
+  if (elapsed < MS_PER_MINUTE) return { unit: 'justNow' }
+  if (elapsed < MS_PER_HOUR) return { unit: 'minute', count: Math.floor(elapsed / MS_PER_MINUTE) }
+  if (elapsed < MS_PER_DAY) return { unit: 'hour', count: Math.floor(elapsed / MS_PER_HOUR) }
+  if (elapsed < DAYS_READ_AS_AN_AGE * MS_PER_DAY) return { unit: 'day', count: Math.floor(elapsed / MS_PER_DAY) }
+  return { unit: 'date' }
+}
+
+export const formatAge = (
+  dateString: string | null | undefined,
+  now: Date = new Date(),
+): string | null => {
+  if (!dateString) return null
+  const moment = parseServerDate(dateString)
+  if (Number.isNaN(moment.getTime())) return null
+
+  const age = ageOf(moment, now)
+  switch (age.unit) {
+    case 'justNow':
+      return 'just now'
+    case 'date':
+      return format(moment, 'd MMM yyyy')
+    default:
+      return age.count === 1 ? `1 ${age.unit} ago` : `${age.count} ${age.unit}s ago`
+  }
+}
+
+/**
+ * Format a date string as a time from now (e.g., "in 3 hours"). An age uses formatAge.
  * Returns null if the date is null/undefined or invalid
  */
 export const formatRelativeToNow = (dateString: string | null | undefined): string | null => {
@@ -208,11 +256,31 @@ export const getDecodedToken = () => {
 }
 
 /** Keeps the refresh token a sign-in or refresh returned. The token that ends a session comes without one. */
-export const storeRefreshToken = (refreshToken: string | undefined) => {
+const storeRefreshToken = (refreshToken: string | undefined) => {
   if (refreshToken) {
     localStorage.setItem('refreshToken', refreshToken)
   } else {
     localStorage.removeItem('refreshToken')
+  }
+}
+
+const DEFAULT_TOKEN_LIFETIME_SECONDS = 3600
+
+/** Keeps the tokens a sign-in or a refresh returned. */
+export const storeTokens = (tokens: SignInTokens) => {
+  localStorage.setItem('accessToken', tokens.access_token)
+  storeRefreshToken(tokens.refresh_token)
+  const lifetimeMs = (tokens.expires_in ?? DEFAULT_TOKEN_LIFETIME_SECONDS) * 1000
+  localStorage.setItem('expiration', (Date.now() + lifetimeMs).toString())
+}
+
+const signInEndedListeners = new Set<() => void>()
+
+/** Runs the listener each time a sign-in ends: a sign-out, an ended session or a new sign-in. Returns a way to stop. */
+export const whenSignInEnds = (listener: () => void) => {
+  signInEndedListeners.add(listener)
+  return () => {
+    signInEndedListeners.delete(listener)
   }
 }
 
@@ -222,6 +290,15 @@ export const clearSignIn = () => {
   localStorage.removeItem('expiration')
   // The next user on this browser must not send this user's tenant header.
   localStorage.removeItem('selectedOrgId')
+  forgetCreateWorkflowDraft()
+  queryClient.clear()
+  signInEndedListeners.forEach(listener => listener())
+}
+
+/** Starts a new sign-in, which keeps nothing of the one before it, even one that never signed out. */
+export const storeSignIn = (tokens: SignInTokens) => {
+  clearSignIn()
+  storeTokens(tokens)
 }
 
 export const hasOrganization = (): boolean => Boolean(getDecodedToken()?.organization_id)

@@ -5,7 +5,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import type { BlockCitationSource, BlockCitedSources } from '@/api/workflows/schema'
 import { isDocumentSource, isUrlSource, isBlockSource } from '@/api/workflows/schema'
 import { SOURCE_CHAIN_EVENT, type SourceChainEventDetail } from '@/utils/sourceChainEvents'
-import { PAGE_PREVIEW_EVENT, type PagePreviewEventDetail } from '@/utils/pagePreviewEvents'
+import { PAGE_PREVIEW_EVENT, type IniaPageSource, type PagePreviewEventDetail } from '@/utils/pagePreviewEvents'
 import PagePreviewDialog from '@/components/organisms/PagePreviewDialog/PagePreviewDialog.vue'
 import { focusFirstConnected } from '@/utils/focus'
 import { FocusScope } from 'reka-ui'
@@ -41,12 +41,14 @@ const preview = ref<{
   title: string
   opener: HTMLElement | null
   fallback: HTMLElement | null
+  inia: IniaPageSource | null
 }>({
   open: false,
   pageId: null,
   title: '',
   opener: null,
   fallback: null,
+  inia: null,
 })
 const panelScope = ref<{ $el: HTMLElement } | null>(null)
 const panelElement = computed(() => panelScope.value?.$el ?? null)
@@ -168,8 +170,14 @@ const navigateToBreadcrumb = (index: number) => {
   sourceChainStack.value = sourceChainStack.value.slice(0, index + 1)
 }
 
-const openPreview = (pageId: string, title: string, opener: HTMLElement | null, fallback: HTMLElement | null) => {
-  preview.value = { open: true, pageId, title, opener, fallback }
+const openPreview = (
+  pageId: string,
+  title: string,
+  opener: HTMLElement | null,
+  fallback: HTMLElement | null,
+  inia: IniaPageSource | null = null,
+) => {
+  preview.value = { open: true, pageId, title, opener, fallback, inia }
 }
 
 const handleSourceClick = (agg: AggregatedSource, event: MouseEvent) => {
@@ -245,7 +253,7 @@ const handleSourceChainEvent = (event: Event) => {
 
 const handlePagePreviewEvent = (event: Event) => {
   const { detail } = event as CustomEvent<PagePreviewEventDetail>
-  openPreview(detail.pageId, detail.title, detail.opener, detail.fallback ?? null)
+  openPreview(detail.pageId, detail.title, detail.opener, detail.fallback ?? null, detail.inia ?? null)
 }
 
 // Handle escape key
@@ -490,6 +498,7 @@ watch(() => props.isOpen, (newVal) => {
     :title="preview.title"
     :opener="preview.opener"
     :fallback-focus="preview.fallback"
+    :inia="preview.inia"
   />
 </template>
 

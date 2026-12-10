@@ -1,5 +1,23 @@
 {
   "details": {
     "breakdownFor": "Cost breakdown for {date}"
+  },
+  "iniaSpend": {
+    "title": "Inia spending",
+    "explanation": "Inia stops taking messages when your organization's spend today reaches the daily cap, or this month's spend reaches the monthly cap. Messages still running count toward both.",
+    "spentThisMonth": "Spent this month",
+    "monthlyCap": "Monthly cap",
+    "dailyCap": "Daily cap",
+    "noMonthlyCap": "No monthly cap set",
+    "lastChanged": "Last changed by {name} on {date}.",
+    "capField": "Monthly cap in US dollars",
+    "capHint": "Leave the field empty and save to set no monthly cap.",
+    "save": "Save monthly cap",
+    "saving": "Saving",
+    "saved": "Monthly cap saved: {cap}.",
+    "cleared": "Monthly cap removed. Only the daily cap applies.",
+    "notAnAmount": "Enter the monthly cap in dollars and cents, such as 250 or 250.50.",
+    "saveFailed": "The monthly cap was not saved. Try again.",
+    "loadFailed": "Inia spending could not be loaded. Reload the page to try again."
   }
 }

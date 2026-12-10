@@ -5,6 +5,7 @@ using IniaAi.Core.Workflows.Annotations.Quantities;
 using IniaAi.Domain.Entities.Citations.Sources;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Stj = System.Text.Json;
 
 namespace IniaAi.Core.Workflows.Strategies.Perplexity;
 
@@ -18,6 +19,23 @@ public static partial class PerplexityResponseParser
 
     [GeneratedRegex(@"[ \t]{2,}")]
     private static partial Regex HorizontalWhitespaceRunRegex();
+
+    /// <summary>Whether <paramref name="root"/> is a Perplexity answer: a message with content and its list of search results.</summary>
+    public static bool IsAnswer(Stj.JsonElement root)
+    {
+        return root.ValueKind == Stj.JsonValueKind.Object
+            && root.TryGetProperty("choices", out Stj.JsonElement choices)
+            && choices.ValueKind == Stj.JsonValueKind.Array
+            && choices.GetArrayLength() > 0
+            && choices[0].ValueKind == Stj.JsonValueKind.Object
+            && choices[0].TryGetProperty("message", out Stj.JsonElement message)
+            && message.ValueKind == Stj.JsonValueKind.Object
+            && message.TryGetProperty("content", out Stj.JsonElement content)
+            && content.ValueKind == Stj.JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(content.GetString())
+            && root.TryGetProperty("search_results", out Stj.JsonElement results)
+            && results.ValueKind == Stj.JsonValueKind.Array;
+    }
 
     public static bool TryParse(string? body, out PerplexityParseResult result)
     {

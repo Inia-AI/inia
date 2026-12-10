@@ -1,12 +1,12 @@
 ---
 type: guide
 status: current
-description: "How to find, read, and export a finished report in IniaAi.Web: the report list and its status labels, the report's sections, tracing a citation to its source page, checking the JSON data a run sends to other systems, and the Actions menu. Read when you open a run's report, wonder what its status means, check a run's data output, or need to export or re-run it."
+description: "How to find, read, and export a finished report in IniaAi.Web: the report list and its status labels, the report's sections, tracing a citation to its source page, asking Inia about a report, checking the JSON data a run sends to other systems, and the Actions menu. Read when you open a run's report, wonder what its status means, check a run's data output, or need to export or re-run it."
 ---
 
 # Reading a Report
 
-**On this page:** Where reports open · Run-status labels · Reading the finished report · Following a citation to its source · Checking the data a run sends to other systems · Downloading and exporting the result · Done when · Related pages
+**On this page:** Where reports open · Run-status labels · Reading the finished report · Following a citation to its source · Checking the data a run sends to other systems · Downloading and exporting the result · Asking Inia about the report · Done when · Related pages
 
 **For:** anyone who runs a workflow and needs to read the result — a prompt engineer checking their own run, or an analyst working through a finished report. You are not writing code; this page is about the **finished report**: where it opens, how to tell a run is done, how to follow a citation back to the page it came from, and how to download the result.
 
@@ -90,6 +90,18 @@ The menu also holds **Cancel run** while the run is still in flight, **Feedback*
 
 To save the **source files** themselves rather than the report, use the preview/download controls next to each document in the report header.
 
+## Asking Inia about the report
+
+On a deployment that has Inia switched on, a completed report can be asked about: where a figure comes from, whether a sentence is right, what a document says. Inia answers with page citations from the run's documents and changes nothing. You ask from the report page's Inia workspace; the same questions can also reach Inia through the [API](../../reference/api/reports.md#inia). What Inia reads, what it never sees and how long the conversation is kept are on [Inia on a Report](../../features/report-agent.md).
+
+Where your organization has Inia on, a **Ready to review** or **Processed** report shows a button labelled **Inia** in the bottom right corner. Press it, or **⌘K** (**Ctrl K** on Windows and Linux), and the report becomes a workspace: a slim bar with a **Report** button and the title, the section list, the report and the Inia panel side by side. The panel's box reads "Ask, or tell Inia what to change". Nothing in the report changes until you accept a change.
+
+To ask about one place, select words in the report first and choose **Inia** in the popup that appears beside **Feedback**, or press **⌘K** with the words selected. The panel then shows the place above the box, such as "“$421.6m” in Capital Adequacy · Net capital", and outlines that paragraph. From a citation's source page, **Ask Inia about this** does the same with the figure and the page. Press **Ask about the whole report instead** on the place to drop it.
+
+Type your question and press **Enter** (**Shift+Enter** starts a new line). Your question shows at once with its place above it. Under it, Inia's steps list as they happen, such as "Reading FOCUS Part II.pdf, page 2", with a timer and **Stop**, which stops your question. While Inia works on any question about this report, **Send** waits, and the line under the box says why. When the reply arrives the panel shows its start, and the steps fold into a line you can open again. The reply marks each quoted figure with the report's own **[i]** marker: choose it, then the page, to open that page. Before your first question the panel offers example questions; choosing one puts it in the box for you to send. Drag the edge between the report and the panel, or focus it and use the arrow keys, to make the panel wider or narrower. Everyone who can read the report sees the same conversation, with the name of the person who asked each question. When Inia cannot take or finish a question, the panel says why and what to do: a refused question goes back in the box, and your newest question that failed offers **Try again**.
+
+**Report**, the panel's close button or **Escape** return you to the report as it was. The workspace stays in the page's address, so a reload or a link you share opens it again. The button does not show while a run is still in flight or after it failed or was cancelled. How the workspace is built: [Inia Workspace](../../architecture/frontend/inia-workspace.md).
+
 > [!NOTE]
 > **"Download workflow" is a developer tool**
 >
@@ -105,4 +117,5 @@ You opened a **Ready to review** report, read the paragraphs under their sub-tit
 - [Debug a retrieval problem](../end-to-end/debug-retrieval.md) — when a citation points at the wrong page.
 - [Frontend (Vue SPA)](../../architecture/frontend/index.md) — what IniaAi.Web is, for the technically curious.
 - [Source Chain, Citations & Tracer (UI)](../../architecture/frontend/source-chain-and-citations.md) — how citations render under the hood.
+- [Inia on a Report](../../features/report-agent.md) — asking Inia about a completed report.
 

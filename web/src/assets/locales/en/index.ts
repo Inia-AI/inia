@@ -42,6 +42,7 @@ import {
   modelRefusal,
   dailyAllowance,
   cookieBanner,
+  inia,
 } from './shared'
 import terms from './terms.json'
 
@@ -105,5 +106,6 @@ export const EN = {
     modelRefusal,
     dailyAllowance,
     cookieBanner,
+    inia,
   },
 }

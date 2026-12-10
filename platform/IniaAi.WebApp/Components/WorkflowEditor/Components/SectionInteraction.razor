@@ -17,6 +17,7 @@
         <InsertControls @key="@("gap_head")"
                         Class="pl-2 my-1"
                         Label="Add Block"
+                        Position="@ActionName.InsertBefore(Section.Blocks.Count == 0 ? null : ActionName.SubjectOf(Section[0]))"
                         OnGoBack="OnGoBack"
                         OnInsert="() => AddBlockAt(0)"
                         OnInsertFromLibrary="@(InsertBlockFromLibraryCallback.HasDelegate ? EventCallback.Factory.Create(this, () => InsertBlockFromLibraryAt(0)) : default)" />
@@ -77,6 +78,7 @@
             <InsertControls @key="@($"gap_{block.Id}")"
                             Class="pl-5 my-1"
                             Label="Add Block"
+                            Position="@ActionName.InsertAfter(ActionName.SubjectOf(block))"
                             OnGoBack="OnGoBack"
                             OnInsert="() => AddBlockAt(newIndex)"
                             OnInsertFromLibrary="@(InsertBlockFromLibraryCallback.HasDelegate ? EventCallback.Factory.Create(this, () => InsertBlockFromLibraryAt(newIndex)) : default)" />

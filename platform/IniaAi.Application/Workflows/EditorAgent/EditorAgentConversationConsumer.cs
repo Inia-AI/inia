@@ -1,6 +1,8 @@
 using ErrorOr;
+using IniaAi.Application.Common.AgentConversations;
 using IniaAi.Application.Common.Dispatching;
 using IniaAi.Application.Queries.Workflows.Versions;
+using IniaAi.Application.RunDocuments;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common.Interfaces.Services.AgentRuntime.Activity;
 using IniaAi.Configuration.Platform;
@@ -31,7 +33,6 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
     private readonly IUserDataUnitOfWork _userData;
     private readonly ISender _sender;
     private readonly EditorAgentSettings _settings;
-    private readonly IAgentRunLimitsProvider _limits;
     private readonly EditorAgentProposalGate _gate;
     private readonly EditorAgentReports _reports;
     private readonly EditorAgentReportDocuments _reportDocuments;
@@ -41,7 +42,6 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
         IUserDataUnitOfWork userData,
         ISender sender,
         IOptions<EditorAgentSettings> settings,
-        IAgentRunLimitsProvider limits,
         EditorAgentProposalGate gate,
         EditorAgentReports reports,
         EditorAgentReportDocuments reportDocuments,
@@ -50,7 +50,6 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
         _userData = userData;
         _sender = sender;
         _settings = settings.Value;
-        _limits = limits;
         _gate = gate;
         _reports = reports;
         _reportDocuments = reportDocuments;
@@ -62,7 +61,7 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
     public AgentConversationPolicy Policy => new(
         _settings.RetentionDays,
         _settings.MaxRunningTurnsPerUser,
-        TimeSpan.FromMinutes(_settings.DeadlineMinutesPerMessage) + TimeSpan.FromSeconds(_settings.AdmissionPatienceSeconds));
+        _settings.Limits().TurnDeadline);
 
     public AgentConversationBilling Billing(AgentConversation conversation)
     {
@@ -113,17 +112,6 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
                 ? []
                 : EditorAgentStaging.ChangedBlocks(previous.WorkflowJson, workflowJson);
 
-        AgentRunLimits? ceilings = _limits.Enforceable;
-        long deadlineMs = (long)TimeSpan.FromMinutes(_settings.DeadlineMinutesPerMessage).TotalMilliseconds;
-        decimal maxBudgetUsd = _settings.MaxBudgetUsdPerMessage;
-        int maxTurns = _settings.MaxTurnsPerMessage;
-        if (ceilings is not null)
-        {
-            deadlineMs = Math.Min(deadlineMs, (long)ceilings.DeadlineMs.Ceiling);
-            maxBudgetUsd = Math.Min(maxBudgetUsd, ceilings.MaxBudgetUsd.Ceiling);
-            maxTurns = Math.Min(maxTurns, (int)ceilings.MaxTurns.Ceiling);
-        }
-
         string organizationId = conversation.OrganizationId;
         IReadOnlyList<EditorAgentReportSummary> reports = await _reports.ListAsync(organizationId, draft.WorkflowTypeId, cancellationToken);
         IReadOnlyList<EditorAgentWorkflowTypeOption> types = await _reports.AccessibleTypesAsync(organizationId, draft.WorkflowTypeId, cancellationToken);
@@ -135,8 +123,8 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
             EditorAgentReports.ListDocument(typeName, reports),
         ];
         AgentRunSkillFile guide = EditorAgentStaging.GuideSkill();
-        EditorAgentReportBudget budget = EditorAgentReportBudget.ForMessage(
-            (long)_settings.MaxReportDocumentsMegabytesPerMessage * EditorAgentReportFiles.BYTES_PER_MEGABYTE, turnDocuments, [guide]);
+        RunDocumentBudget budget = RunDocumentBudget.ForMessage(
+            (long)_settings.MaxReportDocumentsMegabytesPerMessage * RunDocumentFiles.BYTES_PER_MEGABYTE, turnDocuments, [guide]);
         (IReadOnlyList<EditorAgentReportSummary> picked, IReadOnlyList<EditorAgentReportEvidence> pickedEvidence) =
             await PickedAsync(turn, organizationId, openType, [.. types.Select(static type => type.Id)], budget, cancellationToken);
 
@@ -179,12 +167,8 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
                 .. evidence.SelectMany(static report => report.Documents),
             ],
             SkillFiles = [guide],
-            DeadlineMs = deadlineMs,
-            MaxBudgetUsd = maxBudgetUsd,
-            MaxTurns = maxTurns,
-            AdmissionPatience = TimeSpan.FromSeconds(_settings.AdmissionPatienceSeconds),
+            Limits = _settings.Limits(_settings.MaxTurnsPerMessage),
             ResumeSession = _settings.ResumeSessions,
-            Billing = Billing(conversation),
             ReviewRound = (round, token) => ReviewAsync(turn, draft, fetch, leaks, sentIds, round, token),
             MaxRounds = EditorAgentProposalGate.MAX_ROUNDS + EditorAgentReportFetch.MAX_FETCH_ROUNDS,
             LiveActivity = LiveActivity(workflow, known),
@@ -326,7 +310,7 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
         string organizationId,
         EditorAgentOpenWorkflowType openWorkflowType,
         IReadOnlyCollection<string> workflowTypeIds,
-        EditorAgentReportBudget budget,
+        RunDocumentBudget budget,
         CancellationToken cancellationToken)
     {
         string? pickedIds = await _userData.Repository<EditorAgentTurnReports>()
@@ -373,7 +357,7 @@ public sealed class EditorAgentConversationConsumer : IAgentConversationConsumer
         string workflowTypeName,
         EditorAgentOpenWorkflowType openWorkflowType,
         IReadOnlySet<string> picked,
-        EditorAgentReportBudget budget,
+        RunDocumentBudget budget,
         CancellationToken cancellationToken)
     {
         EditorAgentTurnFeedback? row = await _userData.Repository<EditorAgentTurnFeedback>()

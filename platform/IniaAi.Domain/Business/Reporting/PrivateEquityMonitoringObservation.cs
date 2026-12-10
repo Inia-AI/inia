@@ -64,6 +64,7 @@ public class PrivateEquityMonitoringObservation : Entity<PrivateEquityMonitoring
 
     // Navigation
     public List<PrivateEquityMonitoringAllocation> Allocations { get; set; } = [];
+    public List<PrivateEquityMonitoringObservationJob> ContributingJobs { get; set; } = [];
 
     public bool AcknowledgeWarning()
     {

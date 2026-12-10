@@ -1,13 +1,21 @@
 import type { DirectiveBinding, ObjectDirective } from 'vue'
 
-import { renderContent, sanitizeHtml, sanitizeModelHtml } from '@/lib/renderContent'
+import { renderIniaAnswer, type IniaAnswerSource } from '@/lib/iniaAnswer'
+import { renderAnswer, renderContent, sanitizeHtml, sanitizeModelHtml } from '@/lib/renderContent'
 
-type SafeHtmlModifier = 'model' | 'markdown'
-type SafeHtmlBinding = DirectiveBinding<string | null | undefined, SafeHtmlModifier>
+type SafeHtmlModifier = 'model' | 'markdown' | 'answer'
+type SafeHtmlValue = string | IniaAnswerSource | null | undefined
+type SafeHtmlBinding = DirectiveBinding<SafeHtmlValue, SafeHtmlModifier>
 
 const toSafeHtml = ({ value, modifiers }: SafeHtmlBinding): string => {
   if (!value) {
     return ''
+  }
+  if (typeof value !== 'string') {
+    return modifiers.answer ? renderIniaAnswer(value) : ''
+  }
+  if (modifiers.answer) {
+    return renderAnswer(value)
   }
   if (modifiers.markdown) {
     return renderContent(value)
@@ -15,12 +23,23 @@ const toSafeHtml = ({ value, modifiers }: SafeHtmlBinding): string => {
   return modifiers.model ? sanitizeModelHtml(value) : sanitizeHtml(value)
 }
 
-export const vSafeHtml: ObjectDirective<HTMLElement, string | null | undefined, SafeHtmlModifier> = {
+const sameAnswer = (value: IniaAnswerSource, oldValue: SafeHtmlValue): boolean =>
+  typeof oldValue === 'object' &&
+  oldValue !== null &&
+  value.text === oldValue.text &&
+  value.scope === oldValue.scope &&
+  value.message === oldValue.message &&
+  (value.citations === oldValue.citations || JSON.stringify(value.citations) === JSON.stringify(oldValue.citations))
+
+const changed = (value: SafeHtmlValue, oldValue: SafeHtmlValue): boolean =>
+  value && typeof value === 'object' ? !sameAnswer(value, oldValue) : value !== oldValue
+
+export const vSafeHtml: ObjectDirective<HTMLElement, SafeHtmlValue, SafeHtmlModifier> = {
   beforeMount: (el, binding) => {
     el.innerHTML = toSafeHtml(binding)
   },
   updated: (el, binding) => {
-    if (binding.value !== binding.oldValue) {
+    if (changed(binding.value, binding.oldValue)) {
       el.innerHTML = toSafeHtml(binding)
     }
   },

@@ -13,6 +13,13 @@
     /* Gap between the appbar and sticky cards; iniaStickyHeaders (App.razor) reads this to keep
        its pin lines in sync with the CSS sticky top. */
     --editor-sticky-gap: 16px;
+    /* The workflow editor's floating save, export and download buttons (WorkflowEditor.razor) sit
+       --editor-fab-bottom above the bottom of the window, at MudBlazor's large size. Content that
+       scrolls beneath them keeps --editor-fab-clearance free below its last item, so the last item
+       can scroll clear of them. */
+    --editor-fab-bottom: 20px;
+    --editor-fab-size: 56px;
+    --editor-fab-clearance: calc(var(--editor-fab-bottom) + var(--editor-fab-size));
 }
 
 .appbar-actions {
@@ -871,6 +878,18 @@ body {
     min-width: 300px;
     max-height: calc(100vh - var(--mud-appbar-height, 64px) - 2 * var(--editor-sticky-gap));
     overflow-y: auto;
+}
+
+/* The map's bottom right lies under the floating buttons. Three classes, because MudBlazor's own card
+   content padding (two classes) loads after this file. */
+.mud-card.workflow-map-sticky > .mud-card-content {
+    padding-bottom: var(--editor-fab-clearance);
+}
+
+/* The end of the editor scrolls above the floating buttons too, for a window narrow enough that
+   they reach past the map, and for the Graph tab, where the map steps aside. */
+.workflow-editor-root {
+    padding-bottom: var(--editor-fab-clearance);
 }
 
 .section-edit-shell {

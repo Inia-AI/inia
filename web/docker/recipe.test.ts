@@ -142,13 +142,12 @@ const WAF_SOURCE = 'https://*.awswaf.com'
 const ANALYTICS_ID = 'G-ABC123DEF4'
 const ANALYTICS = {
   script: ' https://www.googletagmanager.com',
-  img: ' https://www.googletagmanager.com https://*.google-analytics.com',
   connect: ' https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com',
 }
-const NO_ANALYTICS = { script: '', img: '', connect: '' }
+const NO_ANALYTICS = { script: '', connect: '' }
 const policyWith = (connectSrc: string, wafSource?: string, analytics = NO_ANALYTICS) => {
   const waf = wafSource ? ` ${wafSource}` : ''
-  return `default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client${waf}${analytics.script}; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:${analytics.img}; font-src 'self' data:; connect-src ${connectSrc}${waf}${analytics.connect}; frame-src 'self' blob: https://accounts.google.com/gsi/; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
+  return `default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client${waf}${analytics.script}; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:; font-src 'self' data:; connect-src ${connectSrc}${waf}${analytics.connect}; frame-src 'self' blob: https://accounts.google.com/gsi/; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
 }
 const headerLine = (name: string, connectSrc: string, wafSource?: string, analytics = NO_ANALYTICS) =>
   `    add_header ${name} "${policyWith(connectSrc, wafSource, analytics)}" always;`
@@ -338,6 +337,7 @@ describe('the Google Analytics the container allows', () => {
     const { status, stderr, cspLines, page } = startUp({ GOOGLE_ANALYTICS_ID: ANALYTICS_ID })
 
     expect({ status, stderr, cspLines }).toEqual({ status: 0, stderr: '', cspLines: [headerLine('Content-Security-Policy', DEFAULT_CONNECT_SRC, undefined, ANALYTICS)] })
+    expect(cspLines[0]).toContain("img-src 'self' data: blob:;")
     expect(page).toBe(TODAYS_PAGE.replace('</head>', `<meta name="google-analytics-id" content="${ANALYTICS_ID}"></head>`))
   })
 

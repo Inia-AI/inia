@@ -65,6 +65,14 @@ RUN cd /opt/node && bun install --frozen-lockfile --production \
     && chmod -R go-w /opt/node
 ENV NODE_PATH=/opt/node/node_modules
 
+# Inside a run the SDK's seccomp filter refuses socket(AF_UNIX), which every soffice start needs.
+# LibreOfficeKit runs the office in-process with no pipe: the wrapper hands it a plain
+# --convert-to, and xlsx-recalc recalculates a workbook and reports what moved.
+COPY toolbelt/libreoffice/lok.py /usr/local/lib/lok/lok.py
+COPY toolbelt/libreoffice/xlsx-recalc /usr/local/bin/xlsx-recalc
+COPY toolbelt/libreoffice/xlsx-edit /usr/local/bin/xlsx-edit
+RUN chmod 0644 /usr/local/lib/lok/lok.py && chmod 0755 /usr/local/bin/xlsx-recalc /usr/local/bin/xlsx-edit
+
 # The bun image's OCI labels describe bun, not this image; the release and base-image workflows
 # set the real source, revision and creation time.
 LABEL org.opencontainers.image.title="agent-runtime-base" \

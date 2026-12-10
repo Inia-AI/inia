@@ -14,6 +14,13 @@ public sealed class DesignerPages
 {
     public const string GENERIC_ROLES = Roles.EDITOR_ROLES;
 
+    /// <summary>The place at the top of a designer page where the editor names the workflow it edits.</summary>
+    public const string HEADING_SECTION = "designer-page-heading";
+
+    public const string GENERIC_PAGE_NAME = "Workflow Editor";
+
+    private const string PRODUCT_NAME = "Inia AI";
+
     private readonly Dictionary<string, ModuleDesignerPage> _modulePages;
 
     public DesignerPages(IEnumerable<ModuleDesignerPage> modulePages)
@@ -34,5 +41,14 @@ public sealed class DesignerPages
     public bool CanOpen(ClaimsPrincipal user, string workflowTypeId)
     {
         return Roles.HeldBy(user, RolesFor(workflowTypeId));
+    }
+
+    /// <summary>
+    /// A designer page's browser title. The workflow's name leads once it has loaded, so editor tabs
+    /// tell apart by their first words; until then the page's own name leads.
+    /// </summary>
+    public static string Title(string pageName, string? workflowName = null)
+    {
+        return workflowName is null ? $"{pageName} - {PRODUCT_NAME}" : $"{workflowName} - {pageName} - {PRODUCT_NAME}";
     }
 }

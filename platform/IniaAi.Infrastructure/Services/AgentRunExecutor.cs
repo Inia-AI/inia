@@ -890,19 +890,21 @@ public class AgentRunExecutor : IAgentRunExecutor
             fetchTimeout.CancelAfter(TimeSpan.FromSeconds(LIVE_TRACE_FETCH_TIMEOUT_SECONDS));
             ErrorOr<byte[]> traceBytes = await _client.GetRunFileAsync(
                 executionId, TRACE_PACK_PATH, fetchTimeout.Token);
-            if (traceBytes.IsError)
+            if (traceBytes.IsError || traceBytes.Value.Length == tidyState.PublishedTraceLength)
             {
                 return;
             }
 
+            AgentActivityProjector.ParsedTrace trace = AgentActivityProjector.Parse(traceBytes.Value);
             await tidyState.ApplyAsync(
-                AgentActivityProjector.ExtractNarration(traceBytes.Value, projection), _narrationTidier, fetchTimeout.Token);
+                AgentActivityProjector.ExtractNarration(trace, projection), _narrationTidier, fetchTimeout.Token);
             AgentActivityProjectionOptions options = projection with
             {
                 BeatSource = AgentActivityBeatSource.Narrated,
                 TidiedNarration = tidyState.SettledNarration,
             };
-            _activityFeed!.PublishDigest(executionId, AgentActivityProjector.Project(traceBytes.Value, options));
+            _activityFeed!.PublishDigest(executionId, AgentActivityProjector.Project(trace, options));
+            tidyState.PublishedTraceLength = traceBytes.Value.Length;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

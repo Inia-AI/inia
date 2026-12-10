@@ -37,12 +37,12 @@ public class WebApiExceptionHandlerFilter : IExceptionHandler
     {
         if (RequestRefusal(exception) is { } refusal)
         {
-            _logger.LogWarning("A request was refused because its body could not be read: {Status} {Message}", refusal.Status, exception.Message);
+            _logger.LogWarning("A request was refused because its body could not be read: {Status} {ErrorMessage}", refusal.Status, exception.Message);
             await WriteProblemAsync(httpContext, refusal, cancellationToken);
             return true;
         }
 
-        _logger.LogError("An error occurred while processing your request: {message}", exception.Message);
+        _logger.LogError("An error occurred while processing your request: {ErrorMessage}", exception.Message);
 
         // The deploy repository's host template names its environment Development, so only a
         // developer's own machine may see the exception in the response; elsewhere it stays in the log.

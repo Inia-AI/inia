@@ -196,13 +196,13 @@ There is **no** `GET /jobs/{id}/download` — `JobsController` has exactly the t
 ### 📄 Specialized Services
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/ai/content-refinement` | AI content refinement (single real model call — used as the post-deploy smoke test) |
+| `POST` | `/ai/content-refinement` | AI content refinement (single real model call); refused where Inia is on |
 | `GET` | `/ai/content-refinement/presets` | List refinement presets |
 | `POST` | `/ai/content-refinement/presets` | Create a refinement preset |
 | `PUT` | `/ai/content-refinement/presets/{id}` | Update a refinement preset |
 | `DELETE` | `/ai/content-refinement/presets/{id}` | Delete a refinement preset |
 
-There is **no** `/document-generation` or `/ai/proofreading` endpoint — both were removed with the WebScraper feature family; `/ai/content-refinement` is the surviving single-call AI endpoint.
+There is **no** `/document-generation` or `/ai/proofreading` endpoint — both were removed with the WebScraper feature family. Every `/ai/content-refinement` endpoint answers `403` where Inia is on ([Capabilities](../../features/user-management/authorization.md#capabilities)); the post-deploy smoke test is `POST /diagnostics/model-check`.
 
 ### 🧩 Templates & Categories
 
@@ -281,11 +281,18 @@ There is **no** `/block-templates` or `/template-categories` endpoint. Both were
 | `GET` | `/workflow-reports/{reportId}/feedback` | List a report's feedback (org-scoped) |
 | `PATCH` | `/workflow-reports/{reportId}/feedback/{feedbackId}/status` | Set a feedback item's status (WorkflowEditor/SuperAdmin) |
 | `DELETE` | `/workflow-reports/{reportId}/feedback/{feedbackId}` | Delete a feedback item for good, whatever its status (any reader; org-scoped) |
+| `POST` | `/workflow-reports/{id}/conversation/messages` | Ask Inia about a completed report; 202 with the recorded message (any reader; org-scoped) |
+| `GET` | `/workflow-reports/{id}/conversation` | The report's conversation with Inia, every message with its answer and citations (any reader; org-scoped) |
+| `POST` | `/workflow-reports/{id}/conversation/messages/{messageId}/cancel` | Stop a message to Inia that waits or runs (its sender, or Admin/SuperAdmin; org-scoped) |
+| `POST` | `/workflow-reports/{id}/conversation/sets/{setId}/accept` | Accept a set of Inia's proposed changes whole, or 409 when the report changed since (the request's sender; org-scoped) |
+| `POST` | `/workflow-reports/{id}/conversation/sets/{setId}/discard` | Discard a set of Inia's proposed changes (the request's sender; org-scoped) |
 | `GET` | `/workflow-types/{workflowTypeId}/feedback` | Every organization's feedback on a workflow type, paged (SuperAdmin only; crosses the tenant boundary by design) |
 | `GET` | `/token-usage` | Token consumption metrics (Admin, SuperAdmin, Operator) |
 | `GET` | `/token-usage/me` | Current user's token usage |
 | `GET` | `/token-usage/dashboard` | Usage dashboard aggregates (Admin, SuperAdmin, Operator) |
 | `GET` | `/token-usage/workflow-type/{workflowTypeId}` | Usage for one workflow type (Admin, SuperAdmin, Operator) |
+| `GET` | `/token-usage/inia-spend` | The organization's Inia spend this month, its monthly cap with who set it, and the daily cap (Admin, SuperAdmin) |
+| `PUT` | `/token-usage/inia-spend/monthly-cap` | Set or clear the organization's monthly Inia spending cap (Admin, SuperAdmin) |
 | `GET` | `/model-pricing` | List model pricing (Operator, SuperAdmin, whole family) |
 | `GET` | `/model-pricing/{id}` | Get one pricing entry |
 | `POST` | `/model-pricing` | Create a pricing entry |
@@ -309,6 +316,7 @@ There is **no** `/block-templates` or `/template-categories` endpoint. Both were
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/diagnostics/logs/download` | Download diagnostic logs (Operator, SuperAdmin) |
+| `POST` | `/diagnostics/model-check` | One real model call through the active connector; answers the connector, model id, token counts and time. The post-deploy smoke test (Operator, SuperAdmin) |
 | `GET` | `/meta/version` | API version information (anonymous) |
 | `GET` | `/meta/build` | Build metadata (anonymous) |
 | `GET` | `/meta/uptime` | Process uptime (anonymous) |

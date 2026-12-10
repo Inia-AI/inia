@@ -15,6 +15,7 @@
                Color="Color.Primary"
                Class="editor-soft-button"
                StartIcon="@Icons.Material.Outlined.Add"
+               aria-label="@NameFor(Label)"
                OnClick="async () => await OnInsert.InvokeAsync()">
         @Label
     </MudButton>
@@ -25,8 +26,9 @@
                    Color="Color.Primary"
                    Class="editor-soft-button"
                    StartIcon="@Icons.Material.Outlined.HorizontalRule"
+                   aria-label="@NameFor(ADD_SEPARATOR)"
                    OnClick="async () => await OnInsertSeparator.InvokeAsync()">
-            Add Separator
+            @ADD_SEPARATOR
         </MudButton>
     }
     @if (OnInsertFromLibrary.HasDelegate)
@@ -36,15 +38,23 @@
                    Color="Color.Primary"
                    Class="editor-soft-button"
                    StartIcon="@Icons.Material.Outlined.LibraryBooks"
+                   aria-label="@NameFor(FROM_LIBRARY)"
                    OnClick="async () => await OnInsertFromLibrary.InvokeAsync()">
-            From Library…
+            @FROM_LIBRARY
         </MudButton>
     }
 </MudStack>
 
 @code {
+    private const string ADD_SEPARATOR = "Add Separator";
+    private const string FROM_LIBRARY = "From Library…";
+
     [Parameter, EditorRequired]
     public string Label { get; set; } = default!;
+
+    /// <summary>Where the controls insert, such as "after Balance sheet"; it completes each control's accessible name.</summary>
+    [Parameter, EditorRequired]
+    public string Position { get; set; } = default!;
 
     [Parameter, EditorRequired]
     public EventCallback OnInsert { get; set; }
@@ -60,4 +70,9 @@
 
     [Parameter]
     public string? Class { get; set; }
+
+    private string NameFor(string label)
+    {
+        return $"{label} {Position}";
+    }
 }

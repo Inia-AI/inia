@@ -32,6 +32,13 @@ The workflow editor enables non-technical users to create sophisticated AI-power
 - **Block configuration** — settings for each block, which change depending on the block type.
 - **Dependency chain and Graph tab**: what each block reads and what reads it, over the editor from a block's **Dependency chain** button, and for the whole workflow in the **Graph** tab. See [Seeing what a block depends on](#seeing-what-a-block-depends-on).
 
+The workflow editor page opens with a heading that names the workflow, or "Untitled workflow" when it has no name. The browser tab reads "{name} - Workflow Editor - Inia AI", so several open editors tell apart by their first words, and "Workflow Editor - Inia AI" until the workflow has loaded.
+
+
+### Names that screen readers hear
+
+Each button that inserts between sections or blocks is named, after its visible label, by where it inserts: **Add Section after Balance sheet**, **Add Section before Balance sheet** above the first section, **Add Section at the start** in a workflow with no section, and the same for **Add Separator**, **From Library…** and, inside a section, **Add Block**. A section or a block with no title is named by its place counted from 0, such as "section 2", and a separator always is, so its remove button is **Remove: separator 1**.
+
 ### When you run a workflow
 
 These controls sit above the template, top to bottom:
@@ -65,7 +72,7 @@ These controls sit above the template, top to bottom:
 
 1. **Name**: Internal identifier for the workflow
 2. **Title**: User-facing title (appears in output)
-3. **Description**: Optional detailed description
+3. **Description**: Optional detailed description. The field's hint says where the description shows: "Description (shown for each run on the Executed Workflows page)" for an `Operator` or `SuperAdmin`, who can open that page, and "Description (shown with each run of this workflow)" for every other editor.
 
 ### 4. Add Sections
 
@@ -242,7 +249,7 @@ The dialog refuses to close on a rule with a missing class, field or value, and 
 
 The editor toolbar (and a floating Save button, bottom right) saves the template. Every save also adds an entry to the workflow's version history (see [Version History](#version-history)).
 
-While the editor holds changes that are not saved, an **Unsaved changes** chip shows beside the "Last saved" stamp. A link inside the app then asks first (**Unsaved changes**: "This page has changes that are not saved. If you leave now, they are lost.", with **Stay** and **Leave without saving**), and a reload or a closed tab brings up the browser's own leave-page warning.
+While the editor holds changes that are not saved, an **Unsaved changes** chip shows beside the "Last saved" stamp. A link inside the app then asks first (**Unsaved changes**: "This page has changes that are not saved. If you leave now, they are lost.", with **Stay** and **Leave without saving**), and a reload or a closed tab brings up the browser's own leave-page warning. The question opens with keyboard focus on **Stay**, so Enter keeps your edits and leaving takes a deliberate choice. The Component Library's **Discard changes?** and **Discard this new component?** questions open the same way, with focus on **Keep editing**.
 
 
 **Option 1: Save**

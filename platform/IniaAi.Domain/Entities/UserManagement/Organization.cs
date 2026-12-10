@@ -56,6 +56,20 @@ public class Organization : Entity<Organization>
     [Precision(18, 2)]
     public decimal? EditorAgentDailySpendBatchUsd { get; set; }
 
+    /// <summary>
+    /// The most this organization's Inia messages may spend in a UTC month, in USD, set by an admin.
+    /// Null sets no monthly cap: only the deployment's daily cap applies.
+    /// </summary>
+    [Precision(18, 2)]
+    public decimal? ReportAgentMonthlySpendCapUsd { get; set; }
+
+    /// <summary>The user who last set or cleared <see cref="ReportAgentMonthlySpendCapUsd"/>.</summary>
+    [StringLength(450)]
+    public string? ReportAgentMonthlySpendCapSetByUserId { get; set; }
+
+    /// <summary>When <see cref="ReportAgentMonthlySpendCapUsd"/> was last set or cleared.</summary>
+    public DateTime? ReportAgentMonthlySpendCapSetAt { get; set; }
+
     public ICollection<User> Users { get; private set; } = [];
     public ICollection<UserOrganization> UserOrganizations { get; private set; } = [];
     public ICollection<Document> Documents { get; set; } = [];

@@ -13,6 +13,7 @@
 @using IniaAi.Domain.Entities.Workflows.Enums
 @using IniaAi.Domain.Entities.Workflows.Properties
 @using IniaAi.WebApp.Components.WorkflowEditor.Dependencies
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 @using IniaAi.WebApp.Components.WorkflowEditor.Dialogs
 @using IniaAi.WebApp.Components.WorkflowEditor.State
 @using IniaAi.Application.Common.Dispatching
@@ -66,6 +67,7 @@
                     <InsertControls @key="@("gap_head")"
                                     Class="pl-4 my-3"
                                     Label="Add Section"
+                                    Position="@ActionName.InsertBefore(FirstSectionSubject)"
                                     OnInsert="() => AddSection(0)"
                                     OnInsertSeparator="() => AddSeparator(0)"
                                     OnInsertFromLibrary="@(InsertSectionFromLibraryCallback.HasDelegate ? EventCallback.Factory.Create(this, () => InsertSectionFromLibraryCallback.InvokeAsync(0)) : default)" />
@@ -91,7 +93,7 @@
                                                    Size="Size.Small"
                                                    Color="Color.Error"
                                                    Class="editor-soft-button"
-                                                   aria-label="Remove separator"
+                                                   aria-label="@ActionName.For("Remove", ActionName.SubjectOf(currentItem))"
                                                    OnClick="() => RemoveSection(index)" />
                                 </MudTooltip>
                             </div>
@@ -116,6 +118,7 @@
                         <InsertControls @key="@($"gap_{currentItem.Id}")"
                                         Class="pl-4 my-3"
                                         Label="Add Section"
+                                        Position="@ActionName.InsertAfter(ActionName.SubjectOf(currentItem))"
                                         OnInsert="() => AddSection(newIndex)"
                                         OnInsertSeparator="() => AddSeparator(newIndex)"
                                         OnInsertFromLibrary="@(InsertSectionFromLibraryCallback.HasDelegate ? EventCallback.Factory.Create(this, () => InsertSectionFromLibraryCallback.InvokeAsync(newIndex)) : default)" />
@@ -456,6 +459,9 @@
 
     private string GetWorkflowTypeName() => EditorContext?.Workflow?.WorkflowType?.Name
         ?? "Unknown";
+
+    private string? FirstSectionSubject =>
+        EditorContext.Workflow.Sections.FirstOrDefault(section => section.Order == 0) is { } first ? ActionName.SubjectOf(first) : null;
 
     private string GetWorkflowTypeDisplayName() => $"{GetWorkflowTypeId()} ({GetWorkflowTypeName()})";
 

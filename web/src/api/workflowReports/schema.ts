@@ -205,6 +205,7 @@ export interface ReportParagraph {
   subtitle?: string | null
   confidence?: number | null
   content?: string | null
+  baseSha256?: string
   replacementTag?: string | null
   chartPayload?: ChartOutput | null
   tablePayload?: TableOutput | null
@@ -246,7 +247,19 @@ export interface UpdateReportParagraphRequest {
   subtitle?: string | null
   confidence?: number | null
   content?: string | null
+  baseSha256?: string
 }
+
+export interface ReportParagraphSave extends UpdateReportParagraphRequest {
+  id: string
+}
+
+export interface ReportParagraphRefusal {
+  message: string
+  currentBase?: string
+}
+
+export type SaveReportParagraph = (save: ReportParagraphSave) => Promise<ReportParagraphRefusal | undefined>
 
 // Report feedback: a reader's comment on a report, kept with the execution. No element or block linkage.
 

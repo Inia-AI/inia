@@ -52,14 +52,15 @@
                        Class="mt-2 px-1 justify-start"
                        StartIcon="@(isCollapsed ? Icons.Material.Outlined.ChevronRight : Icons.Material.Outlined.ExpandMore)"
                        OnClick="() => ToggleDay(group.Key)"
-                       aria-expanded="@(!isCollapsed)">
+                       aria-expanded="@(isCollapsed ? "false" : "true")"
+                       aria-controls="@DayGroupId(group.Key)">
                 <MudText Typo="Typo.subtitle2" Class="mud-text-secondary me-2">@GroupLabel(group.Key)</MudText>
                 <MudText Typo="Typo.caption" Class="mud-text-disabled" Style="text-transform: none;">
                     @DayCountLabel(group.Count(), isPossiblyPartial: _hasMore && group.Key == _versions[^1].CreatedAtUtc.Date)
                 </MudText>
             </MudButton>
 
-            <MudCollapse Expanded="@(!isCollapsed)">
+            <MudCollapse Expanded="@(!isCollapsed)" id="@DayGroupId(group.Key)">
                 <MudList T="string" Class="pa-0" ReadOnly="true">
                     @{
                         List<WorkflowVersionSummaryDto> groupVersions = [.. group];
@@ -381,6 +382,11 @@
             await SendAsync(new GetWorkflowVersionChangesQuery(OrganizationId, versionId));
 
         _changesCache[versionId] = result.IsError ? null : result.Value;
+    }
+
+    private static string DayGroupId(DateTime day)
+    {
+        return $"saved-versions-{day:yyyyMMdd}";
     }
 
     private static string DayCountLabel(int loadedCount, bool isPossiblyPartial)

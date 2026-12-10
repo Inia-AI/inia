@@ -190,4 +190,13 @@ public enum UsageType
     [EnumMember(Value = "LlmEditorAgentChat")]
     [Description("Workflow Editor Agent")]
     LlmEditorAgentChat = 19,
+
+    /// <summary>
+    /// A message to Inia on a completed report: one conversation turn on the agent runtime,
+    /// recorded with the report's run. The LLM range (0-19) is full, so it is valued here and
+    /// named in the usage dashboard's LLM test. It stays out of the run's cost and totals.
+    /// </summary>
+    [EnumMember(Value = "LlmReportAgentChat")]
+    [Description("Inia")]
+    LlmReportAgentChat = 40,
 }

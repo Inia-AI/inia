@@ -14,7 +14,7 @@ A reader of a finished report can say, in place, what is wrong with it. The item
 
 The analyst workspace's report view (`/workflow-reports/{id}/edit` in the SPA) opens feedback two ways, both into the same panel under the header:
 
-- Highlighting text in the report body shows a small popup with **Feedback** beside **Explore**. Choosing it opens the panel with the highlighted text as the item's quoted text.
+- Highlighting text in the report body shows a small popup with **Feedback** beside **Inia** on a finished report where the organization has Inia on ([Inia Workspace](../architecture/frontend/inia-workspace.md#opening-the-workspace)), and beside **Explore** where Inia is off. Choosing **Feedback** opens the panel with the highlighted text as the item's quoted text.
 - The report header's actions menu has a **Feedback** entry, beside export, re-run and the other report-level actions. If the reader has text selected in the report body at that moment, the selection is quoted; otherwise the item is about the report as a whole.
 
 Either way, keyboard focus moves to the panel's heading, **Feedback on this report**, which also names the panel as a region, so a screen reader announces that it opened. **Close** returns focus to the header's **Actions** button.

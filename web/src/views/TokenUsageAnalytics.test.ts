@@ -56,6 +56,21 @@ vi.mock('@/api', () => ({
   },
 }))
 
+vi.mock('@/composables/useCapabilities', async () => {
+  const { ref } = await import('vue')
+  return { useCapabilities: () => () => true, useHasInia: () => ref(true) }
+})
+
+const roles = vi.hoisted(() => ({ isAdmin: false }))
+vi.mock('@/composables/useCurrentUserRoles', async () => {
+  const { ref } = await import('vue')
+  return { useCurrentUserRoles: () => ({ isAdmin: ref(roles.isAdmin) }) }
+})
+
+vi.mock('@/components/organisms/IniaSpendCap/IniaSpendCap.vue', () => ({
+  default: { name: 'IniaSpendCap', template: '<section data-testid="inia-spend-cap" />' },
+}))
+
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
@@ -84,6 +99,20 @@ describe('TokenUsageAnalytics details', () => {
 
     expect(expand.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('.details-expanded').text()).toContain('Analyst One')
+    wrapper.unmount()
+  })
+})
+
+describe('TokenUsageAnalytics Inia spending', () => {
+  it.each([
+    [true, true],
+    [false, false],
+  ])('shows the Inia spending section to an admin only (admin %s)', async (isAdmin, shown) => {
+    roles.isAdmin = isAdmin
+    const wrapper = mount(TokenUsageAnalytics, { global: { stubs: { TrendLineChart: true } } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="inia-spend-cap"]').exists()).toBe(shown)
     wrapper.unmount()
   })
 })

@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted, watch, type Ref } from 'vue'
-import type { Citation, BlockCitationSource, BlockCitedSources } from '@/api/workflows/schema'
+import type { Citation, BlockCitationSource, BlockCitedSources, DocumentCitationSource } from '@/api/workflows/schema'
 import { isDocumentSource, isUrlSource, isBlockSource } from '@/api/workflows/schema'
 import { i18n } from '@/plugins'
 import {
@@ -14,7 +14,7 @@ import {
   type AggregatedSource,
 } from '@/utils/citationUtils'
 import { SOURCE_CHAIN_EVENT, type SourceChainEventDetail } from '@/utils/sourceChainEvents'
-import { isPagePreviewOpen, PAGE_PREVIEW_EVENT, type PagePreviewEventDetail } from '@/utils/pagePreviewEvents'
+import { isPagePreviewOpen, openPagePreview, type IniaPageSource } from '@/utils/pagePreviewEvents'
 import { useDebounce } from '@/composables/useDebounce'
 import { escapeHtml } from '@/lib/escapeHtml'
 
@@ -162,8 +162,19 @@ const wrapWithCitedTooltip = (html: string, citedText: string | null): string =>
   return `<span class="fact-source-with-cite" data-cited-text="${escapedText}">${html}</span>`
 }
 
-const pageButtonHtml = (safeLabel: string, safePageId: string): string =>
-  `<button type="button" class="fact-document-link fact-source-link cursor-pointer text-left" aria-haspopup="dialog" data-doc-name="${safeLabel}" data-page-id="${safePageId}">${safeLabel}</button>`
+const pageButtonHtml = (safeLabel: string, safePageId: string, source?: DocumentCitationSource): string => {
+  const filePage = source?.filePageNumber || source?.pageNumber || 0
+  const place = source?.documentId && filePage > 0
+    ? ` data-document-id="${escapeHtml(source.documentId)}" data-document-name="${escapeHtml(source.documentName || t('shared.citations.sources.document'))}" data-file-page="${filePage}"`
+    : ''
+  return `<button type="button" class="fact-document-link fact-source-link cursor-pointer text-left" aria-haspopup="dialog" data-doc-name="${safeLabel}" data-page-id="${safePageId}"${place}>${safeLabel}</button>`
+}
+
+const iniaSourceOf = (pageButton: HTMLElement, fact: HTMLElement | null): IniaPageSource | undefined => {
+  const { documentId, documentName, filePage } = pageButton.dataset
+  const page = Number(filePage)
+  return fact && documentId && documentName && page > 0 ? { fact, page: { documentId, documentName, page } } : undefined
+}
 
 const truncateUrl = (url: string, maxLength = 50): string => {
   if (url.length <= maxLength) {
@@ -202,7 +213,7 @@ const formatStructuredSource = (agg: AggregatedSource, citedSourcesByBlock: Bloc
       const item = `<span class="fact-source-bullet">•</span><span class="fact-source-unverified">${safeLabel}</span> ${badge}`
       return wrapWithCitedTooltip(item, combinedCitedText)
     }
-    const page = `<span class="fact-source-bullet">•</span>${pageButtonHtml(safeLabel, escapeHtml(source.pageId))}`
+    const page = `<span class="fact-source-bullet">•</span>${pageButtonHtml(safeLabel, escapeHtml(source.pageId), source)}`
     return wrapWithCitedTooltip(page, combinedCitedText)
   } else if (isUrlSource(source)) {
     const address = `<span class="fact-source-bullet">•</span>${citedAddressHtml(source.url)}`
@@ -462,9 +473,7 @@ const ensureGlobalHandlers = () => {
       const title = pageButton.dataset.docName || ''
       const pageId = pageButton.dataset.pageId || ''
       if (pageId) {
-        window.dispatchEvent(new CustomEvent<PagePreviewEventDetail>(PAGE_PREVIEW_EVENT, {
-          detail: { pageId, title, opener: pageButton, fallback: currentFact ?? undefined },
-        }))
+        openPagePreview({ pageId, title, opener: pageButton, fallback: currentFact ?? undefined, inia: iniaSourceOf(pageButton, currentFact) })
       }
       return
     }
@@ -581,6 +590,8 @@ const ensureGlobalHandlers = () => {
     }
   })
 }
+
+export { hideTooltip as hideFactTooltip }
 
 export function useFactTooltip(scopeRef: Ref<HTMLElement | null>) {
   let observer: MutationObserver | null = null

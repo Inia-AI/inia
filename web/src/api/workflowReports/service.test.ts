@@ -29,3 +29,33 @@ describe('WorkflowReportsService.exportWorkflowReport', () => {
     expect(result).toEqual({ blob, filename })
   })
 })
+
+describe('WorkflowReportsService paragraph writes', () => {
+  let service: Service
+  let putSpy: ReturnType<typeof vi.fn>
+  let deleteSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    service = new Service({ base: 'http://test', withCredentials: false })
+    putSpy = vi.fn().mockResolvedValue({ data: undefined })
+    deleteSpy = vi.fn().mockResolvedValue({ data: undefined })
+    ;(service as unknown as { instance: unknown }).instance = { put: putSpy, delete: deleteSpy }
+  })
+
+  it('sends the base with a paragraph save', async () => {
+    await service.updateReportParagraph('exec-1', 'p1', { content: 'Revenue grew', baseSha256: 'base-1' })
+
+    expect(putSpy).toHaveBeenCalledWith('api/v1/workflow-reports/exec-1/paragraphs/p1', {
+      content: 'Revenue grew',
+      baseSha256: 'base-1',
+    })
+  })
+
+  it('sends the base with a paragraph remove', async () => {
+    await service.deleteReportParagraph('exec-1', 'p1', 'base-1')
+
+    expect(deleteSpy).toHaveBeenCalledWith('api/v1/workflow-reports/exec-1/paragraphs/p1', {
+      params: { baseSha256: 'base-1' },
+    })
+  })
+})

@@ -28,6 +28,9 @@
         <None Include="..\IniaAi.WebApi.IntegrationTests\TestResources\WorkflowHandlerFunctionalityTest.workflow.json" Link="TestResources\WorkflowHandlerFunctionalityTest.workflow.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
+        <None Update="ReportAgent\Fixtures\*.json">
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        </None>
         <None Update="Common\Workflows\Fixtures\*.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>

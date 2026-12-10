@@ -25,7 +25,9 @@ import {
   formatCurrency,
   getUsageTypeColor,
 } from '@/utils/tokenUsageFormatting'
-import { useCapabilities } from '@/composables/useCapabilities'
+import { useCapabilities, useHasInia } from '@/composables/useCapabilities'
+import { useCurrentUserRoles } from '@/composables/useCurrentUserRoles'
+import IniaSpendCap from '@/components/organisms/IniaSpendCap/IniaSpendCap.vue'
 import { CAPABILITIES } from '@/constants/capabilities'
 
 const { t: $t } = useI18n()
@@ -78,6 +80,8 @@ const componentTypeLabels: Record<PricingComponentType, string> = {
 
 // Fetch organization dashboard data
 const has = useCapabilities()
+const { isAdmin } = useCurrentUserRoles()
+const hasInia = useHasInia()
 
 async function loadOrgDashboard() {
   orgDashboard.value = await api.TokenUsage.service.getOrganizationDashboard()
@@ -384,6 +388,8 @@ function getPercentageWidth(percentage: number): string {
         </button>
       </div>
     </div>
+
+    <IniaSpendCap v-if="isAdmin && hasInia" />
 
     <!-- Loading State -->
     <div v-if="isLoading && !hasData" class="loading-state">

@@ -57,50 +57,36 @@ internal static class AgentRunSessionBundleStorage
     }
 
     /// <summary>
-    /// Releases a conversation's bundles, those of turns before <paramref name="beforeTurn"/> when
-    /// it is given. Bytes go first, and a row goes only with its bytes, so a failed delete keeps its
-    /// row for the next release or the conversation's retention to retry. True when every bundle's
-    /// bytes are gone.
+    /// Releases the bundles <paramref name="bundles"/> selects: the rows first, then the bytes no
+    /// row points at any more. A failed byte delete is recorded for the storage's retry, so nothing
+    /// waits on it. Returns how many bundles' bytes are left for that retry.
     /// </summary>
-    internal static async Task<bool> ReleaseConversationAsync(
-        UserDataDbContext context,
+    internal static async Task<int> ReleaseAsync(
+        IQueryable<AgentRunSessionBundle> bundles,
         IFileStorageManager storage,
         ILogger logger,
-        string conversationId,
-        int? beforeTurn,
         CancellationToken cancellationToken)
     {
-        List<AgentRunSessionBundle> bundles = await context.Set<AgentRunSessionBundle>()
+        var released = await bundles
             .AsNoTracking()
-            .Where(row => row.ConversationId == conversationId && (beforeTurn == null || row.Round < beforeTurn))
+            .Select(static row => new { row.Id, row.OrganizationId, row.RunExecutionId, row.StorageProvider, row.StorageKey })
             .ToListAsync(cancellationToken);
-
-        bool allBytesGone = true;
-        foreach (AgentRunSessionBundle bundle in bundles)
+        if (released.Count == 0)
         {
-            try
-            {
-                await storage.DeleteFileAsync(bundle.StorageProvider, bundle.OrganizationId, StorageCategories.AgentSessionBundles, bundle.StorageKey);
-            }
-            catch (Exception exception)
-            {
-                logger.LogWarning(
-                    exception,
-                    "Deleting the session bundle bytes of run {RunExecutionId} at {StorageProvider}/{StorageKey} failed; "
-                        + "the pointer row stays for the next release to retry",
-                    bundle.RunExecutionId,
-                    bundle.StorageProvider,
-                    bundle.StorageKey);
-                allBytesGone = false;
-                continue;
-            }
-
-            _ = await context.Set<AgentRunSessionBundle>()
-                .Where(row => row.Id == bundle.Id)
-                .ExecuteDeleteAsync(cancellationToken);
+            return 0;
         }
 
-        return allBytesGone;
+        List<string> ids = [.. released.Select(static bundle => bundle.Id)];
+        _ = await bundles.Where(row => ids.Contains(row.Id)).ExecuteDeleteAsync(cancellationToken);
+
+        int stranded = 0;
+        foreach (var bundle in released)
+        {
+            StoredBytes bytes = new(bundle.OrganizationId, bundle.RunExecutionId, bundle.StorageProvider, bundle.StorageKey);
+            stranded += await DeleteBytesQuietlyAsync(storage, bytes, logger) is null ? 0 : 1;
+        }
+
+        return stranded;
     }
 }
 

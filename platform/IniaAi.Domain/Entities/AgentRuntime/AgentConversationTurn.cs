@@ -35,7 +35,8 @@ public class AgentConversationTurn
     public AgentConversation? Conversation { get; set; }
 
     /// <summary>
-    /// Copied from the conversation so the per-user running-turn cap reads one table.
+    /// The user who sent the message: the turn's spend is recorded under them, and the per-user
+    /// running-turn cap counts their turns.
     /// </summary>
     [Required]
     [StringLength(450)]
@@ -77,6 +78,16 @@ public class AgentConversationTurn
     [StringLength(ERROR_MAX_LENGTH)]
     public string? Error { get; set; }
 
+    /// <summary>The limit the turn stopped at before it answered, rather than failing; null when it hit none.</summary>
+    public AgentConversationTurnLimit? LimitReached { get; set; }
+
+    /// <summary>
+    /// The user who last asked to stop the turn while it was in flight: the sender or an admin.
+    /// Null when nobody did, such as a turn stopped by the end of its conversation.
+    /// </summary>
+    [StringLength(450)]
+    public string? StoppedByUserId { get; set; }
+
     /// <summary>
     /// The settled activity digest as JSON: the steps the agent took, for the panel to replay.
     /// </summary>
@@ -108,4 +119,10 @@ public class AgentConversationTurn
     public DateTime? StartedAt { get; set; }
 
     public DateTime? CompletedAt { get; set; }
+
+    /// <summary>
+    /// When the retention sweep removed what the turn's agent read, so a sweep prunes each turn
+    /// once; null while the turn keeps it.
+    /// </summary>
+    public DateTime? PrunedAt { get; set; }
 }

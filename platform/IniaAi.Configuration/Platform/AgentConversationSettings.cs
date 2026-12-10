@@ -31,7 +31,8 @@ public class AgentConversationSettings
     /// <summary>
     /// The name this host stamps on the turns it runs, so startup recovery abandons only its own.
     /// Empty takes the machine name and the application name, which survives a restart of the
-    /// same host; set it where several hosts share a machine name.
+    /// same host but not a recreated container; set it per container, and where several hosts
+    /// share a machine name.
     /// </summary>
     [StringLength(100)]
     public string HostInstanceId { get; set; } = string.Empty;

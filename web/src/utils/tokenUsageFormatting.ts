@@ -25,11 +25,22 @@ export function formatCurrency(value: number): string {
   return USD.format(value)
 }
 
+export function formatCurrencyToCents(value: number): string {
+  return USD_TO_CENTS.format(value)
+}
+
 const USD = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
   minimumFractionDigits: 2,
   maximumFractionDigits: 4,
+})
+
+const USD_TO_CENTS = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
 })
 
 /**

@@ -37,6 +37,21 @@ public class UnsavedChangesGuardTests : BunitContext
         Assert.Equal(start, Navigation.Uri);
     }
 
+    /// <summary>
+    /// MudBlazor's message box puts keyboard focus on its Yes button when it opens, so a single
+    /// Enter or Space presses whichever choice sits there.
+    /// </summary>
+    [Fact]
+    public void TheQuestion_OpensWithFocusOnStay_SoOneKeystrokeKeepsTheEdits()
+    {
+        IRenderedComponent<MudDialogProvider> dialogs = RenderGuard(isDirty: true);
+
+        Navigation.NavigateTo(ELSEWHERE);
+        dialogs.WaitForAssertion(() => Assert.Contains(UnsavedChangesGuard.MESSAGE, dialogs.Markup));
+
+        Assert.Equal(UnsavedChangesGuard.STAY, dialogs.Find(".mud-message-box__yes-button").TextContent.Trim());
+    }
+
     [Fact]
     public async Task LeavingWithoutSaving_FollowsTheLink()
     {

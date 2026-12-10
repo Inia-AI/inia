@@ -31,7 +31,7 @@ The platform defines **6 global roles** in `platform/IniaAi.Domain/Entities/User
 | Constant | Value | Grants (beyond base authentication) |
 |----------|-------|-------------------------------------|
 | `Roles.SUPER_ADMIN` | `SuperAdmin` | Every gated surface — the only role present in every `[Authorize(Roles = ...)]` gate. Kept for break-glass work: the Tenants tab, user administration across organizations, granting `SuperAdmin`, `WorkflowEditor` and `Operator`, every "Remove All" control, and acting in an organization without membership |
-| `Roles.ADMIN` | `Admin` | The organization's administrator: its users and their organization roles, counterparty bundles, document deletion, the token-usage dashboard; **not** workflow template authoring, **not** workflow types, **not** signature review |
+| `Roles.ADMIN` | `Admin` | The organization's administrator: its users and their organization roles, counterparty bundles, document deletion, the token-usage dashboard, the organization's monthly Inia spending cap; **not** workflow template authoring, **not** workflow types, **not** signature review |
 | `Roles.USER` | `User` | Nothing extra — the baseline role for running workflows and viewing results |
 | `Roles.WORKFLOW_EDITOR` | `WorkflowEditor` | Deployment-wide authoring: workflow templates (`WorkflowTemplatesController`) and every designer, Tools Settings prompts, workflow types and their categories, counterparty types, and document categories |
 | `Roles.OPERATOR` | `Operator` | Deployment operations (`OPERATOR_ROLES`): the server log, executed-workflow download and the Executed Workflows page, model pricing, tenant model settings, the token-usage dashboard, and which organizations may run a workflow type |
@@ -65,6 +65,8 @@ At sign-in, `AuthenticationController.AddRoleClaimsAsync` reads the user's globa
 
 A capability is a neutral name for something an organization may do (`OrganizationCapabilities`). `IOrganizationCapabilities` answers an organization's set; the platform's default, `EveryCapability`, grants all of them, so every deployment behaves as before. A closed module can take some away from an organization.
 
+Where Inia is on (`PlatformSettings:ReportAgent:Enabled` and `PlatformSettings:AgentRuntime:Enabled` both true), every organization gets `inia` in place of `explore` and `refine` (`IniaCapability`). Their endpoints answer `403` with the detail "Inia now answers questions about a report and proposes changes to it, in place of Explore and Refine. Open the report and ask Inia.", and the Vue app, where it reads the capability list, offers no Explore and no Refine. Where Inia is off, `inia` is granted to no one and `explore` and `refine` work as before. Every implementation of `IOrganizationCapabilities` applies this rule.
+
 
 - **The server decides.** `[RequiresCapability]` on an endpoint or its controller gives that endpoint a `CapabilityGateFilter`, an authorization filter that runs before the request body is read; an endpoint without the attribute gets no filter. When the organization lacks the capability, the request answers `403` with the problem title `Not included`, the detail `Your account does not include this feature. Contact support if you need it.` (or the reason the capabilities give) and a `capability` field naming the missing capability. A request that names no organization has no capabilities.
 - **The client hides.** `GET /users/me/tenants` lists each organization's `capabilities` ([Users API](../../reference/api/users.md)), and the Vue app hides each menu entry, button and page a missing capability removes; an address behind one says the account does not include it ([State, routing and auth](../../architecture/frontend/state-routing-and-auth.md#capabilities-what-the-organization-may-use)).
@@ -74,8 +76,9 @@ A capability is a neutral name for something an organization may do (`Organizati
 |---|---|
 | `run` | `POST /workflow-executions`, `POST /workflow-executions/submit`, `GET /workflow-executions/{id}/rerun-inputs` |
 | `upload` | `POST /files`, `POST /documents/{id}/process`, `POST /documents/text` |
-| `explore` | every `/workflow-executions/{runId}/graph` endpoint |
-| `refine` | every `/ai/content-refinement` endpoint, the presets included |
+| `explore` | every `/workflow-executions/{runId}/graph` endpoint; not granted where Inia is on |
+| `refine` | every `/ai/content-refinement` endpoint, the presets included; not granted where Inia is on |
+| `inia` | No endpoint yet: granted where Inia is on, in place of `explore` and `refine`. It is not in `OrganizationCapabilities.All`; `OrganizationCapabilities.AllWithInia` holds what the platform grants where Inia is on |
 | `run-logs` | `GET /workflow-executions/{id}/logs`, `.../logs/{logId}`, `.../logs/{logId}/placeholders`, `GET /workflow-executions/blocks/{blockId}/agent-activity` |
 | `run-evidence` | `GET /executed-workflows/download`, `GET /workflow-executions/{id}/agent-runs`, `.../agent-runs/{blockId}/trace`, `.../agent-runs/{blockId}/file`, `GET /workflow-reports/{id}/cost` |
 | `usage-cost` | `GET /token-usage/me` |
@@ -299,6 +302,7 @@ This table is transcribed from the `[Authorize]` attributes on the v1 controller
 | Document categories | `DocumentCategoriesController` — `POST`, `PUT /{id}` and `DELETE /{id}` carry `EDITOR_ROLES`; the list is ungated. Categories have no organization, so a change reaches every organization | writes: `WorkflowEditor`, `SuperAdmin` |
 | Document deletion | `DELETE /documents/{id}` and `POST /documents/bulk-delete` on `DocumentsController`; every other document endpoint is ungated | `Admin`, `Operator`, `SuperAdmin`, or a `User` whose organization has `delete-own-documents`, for the documents they uploaded |
 | Organization token usage | `GET /token-usage/dashboard`, `GET /token-usage` and `GET /token-usage/workflow-type/{workflowTypeId}` on `TokenUsageController`; `GET /token-usage/me` stays open to every user | `Operator`, `Admin`, `SuperAdmin` |
+| Inia spending caps | `GET /token-usage/inia-spend` and `PUT /token-usage/inia-spend/monthly-cap` on `TokenUsageController` (`ADMIN_ROLES`): the organization's Inia spend this month and its monthly cap, which only its administrators set | `Admin`, `SuperAdmin` |
 | Signature review | `SignaturesController` (controller-level, 7 actions), plus `GET /{id}/blocks` and `POST /{id}/test-signature-prompt` on `WorkflowExecutionsController` | `SuperAdmin`, `SignatureContributor` — **not Admin** |
 | Operations | `TenantModelSettingsController`, `ModelPricingController`, `DiagnosticsController` (all controller-level or sole-action) | `Operator`, `SuperAdmin` |
 | Run evidence | `GET /executed-workflows/download`, `GET /workflow-executions/{id}/agent-runs`, `.../agent-runs/{blockId}/trace`, `.../agent-runs/{blockId}/file`: no role attribute (`RoleGateMatrixTests` pins them open); the handler admits staff for any run in the organization and the organization's service user for a run it started, 403 for anyone else | `Operator`, `SuperAdmin`, or the service user that started the run |
