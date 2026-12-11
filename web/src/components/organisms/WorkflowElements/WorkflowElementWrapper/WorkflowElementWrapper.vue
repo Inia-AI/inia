@@ -6,16 +6,23 @@ import { useCanAskAi } from '@/composables/useCapabilities'
 
 const { t: $t } = useI18n()
 
-const { actions, showActions } = defineProps({
+const { actions, showActions, place, dialogOpen } = defineProps({
   actions: {
     type: Array as PropType<string[]>,
   },
   showActions: {
     type: Boolean,
   },
+  place: {
+    type: String,
+    default: '',
+  },
+  dialogOpen: {
+    type: Boolean,
+  },
 })
 
-const $emits = defineEmits(['edit', 'copy', 'terminal', 'remove', 'trace'])
+const $emits = defineEmits(['edit', 'copy', 'terminal', 'remove', 'trace', 'history'])
 
 const onTraceClick = () => {
   $emits('trace')
@@ -35,6 +42,10 @@ const onTerminalClick = () => {
 
 const onRemoveClick = () => {
   $emits('remove')
+}
+
+const onHistoryClick = () => {
+  $emits('history')
 }
 
 const actionMap = [
@@ -70,6 +81,14 @@ const actionMap = [
     labelKey: 'shared.components.workflowElement.actions.terminal',
   },
   {
+    name: 'history',
+    click: onHistoryClick,
+    icon: 'clock-rotate-left',
+    labelKey: 'shared.components.workflowElement.actions.history',
+    unnamedLabelKey: 'shared.components.workflowElement.actions.historyUnnamed',
+    opensDialog: true,
+  },
+  {
     name: 'remove',
     click: onRemoveClick,
     icon: 'trash',
@@ -78,6 +97,8 @@ const actionMap = [
 ]
 
 const canAskAi = useCanAskAi()
+
+const labelOf = (action: (typeof actionMap)[number]) => $t((!place && action.unnamedLabelKey) || action.labelKey, { place })
 
 const wrapperActions = computed(() => {
   const shown = actions?.length ? actions.flatMap(x => actionMap.find(y => y.name === x) ?? []) : actionMap
@@ -106,7 +127,9 @@ defineExpose({ focusAction })
         type="button"
         :class="act.isAiButton ? 'ai-trace-button' : 'element-action'"
         :data-action="act.name"
-        :aria-label="$t(act.labelKey)"
+        :aria-label="labelOf(act)"
+        :aria-haspopup="act.opensDialog ? 'dialog' : undefined"
+        :aria-expanded="act.opensDialog ? dialogOpen : undefined"
         @click="act.click"
       >
         <!-- Gemini-style dual sparkle SVG -->

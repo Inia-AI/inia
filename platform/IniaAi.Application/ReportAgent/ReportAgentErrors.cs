@@ -12,6 +12,7 @@ public static class ReportAgentErrors
     public const string PARAGRAPH_NOT_FOUND_CODE = "ReportAgent.ParagraphNotFound";
     public const string DOCUMENT_NOT_FOUND_CODE = "ReportAgent.DocumentNotFound";
     public const string PAGE_NOT_FOUND_CODE = "ReportAgent.PageNotFound";
+    public const string SET_NOT_OPEN_CODE = "ReportAgent.ProposalSetNotOpen";
     public const string DAILY_SPEND_CAP_CODE = "ReportAgent.DailySpendCapReached";
     public const string MONTHLY_SPEND_CAP_CODE = "ReportAgent.MonthlySpendCapReached";
 
@@ -35,6 +36,9 @@ public static class ReportAgentErrors
 
     public static Error DocumentNotFound => Error.Validation(
         DOCUMENT_NOT_FOUND_CODE, "The document your message points at is not one of this report's documents. Select the text in the document again, then send the message.");
+
+    public static Error SetNotOpen => Error.Validation(
+        SET_NOT_OPEN_CODE, "Inia's earlier changes were accepted, discarded or overtaken by an edit, so this request cannot add to them. Send the request again on its own.");
 
     public static Error PageNotFound(string document, int page) => Error.Validation(
         PAGE_NOT_FOUND_CODE, string.Format(CultureInfo.InvariantCulture, PAGE_NOT_FOUND, document, page));

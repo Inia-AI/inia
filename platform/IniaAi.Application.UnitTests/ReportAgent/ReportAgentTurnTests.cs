@@ -22,6 +22,7 @@ using IniaAi.Core.Documents;
 using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.Documents;
 using IniaAi.Domain.Entities.Documents.Enums;
+using IniaAi.Domain.Entities.ReportAgent;
 using IniaAi.Domain.Entities.TokenUsage;
 using IniaAi.Domain.Entities.TokenUsage.Enums;
 using IniaAi.Domain.Entities.UserManagement;
@@ -61,7 +62,6 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     private const string OTHER_ORG_ID = "org-other";
     private const string USER_ID = "user-analyst";
     private const string COLLEAGUE_ID = "user-colleague";
-    private const string OPERATOR_ID = "user-operator";
     private const string MODEL = "us.anthropic.claude-sonnet-5-5";
     private const decimal COST_PER_RUN = 0.04m;
     private const string FAILED_SUBTYPE = "error_during_execution";
@@ -166,7 +166,6 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         _ = context.Organizations.Add(new Organization("Other organization", OTHER_ORG_ID));
         _ = context.Users.Add(new User { Id = USER_ID, OrganizationId = ORG_ID, UserName = USER_ID, FirstName = "Ana", LastName = "Lyst" });
         _ = context.Users.Add(new User { Id = COLLEAGUE_ID, OrganizationId = ORG_ID, UserName = COLLEAGUE_ID, FirstName = "Ada", LastName = "Min" });
-        _ = context.Users.Add(new User { Id = OPERATOR_ID, OrganizationId = OTHER_ORG_ID, UserName = OPERATOR_ID, FirstName = "Op", LastName = "Erator" });
 
         _ = context.SaveChanges();
         RuntimeAnswers();
@@ -215,12 +214,13 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
 
         string instructions = start.SystemPrompt!;
         Assert.StartsWith("You are Inia.", instructions, StringComparison.Ordinal);
-        foreach (string toolWord in new[] { "mcp", "propose_", "fx_rate", "market_data", "xlsx-edit", "xlsx-recalc", "out/", "changes.md" })
+        foreach (string toolWord in new[] { "mcp", "propose_", "fx_rate", "market_data", "xlsx-edit", "xlsx-recalc", "out/" })
         {
             Assert.DoesNotContain(toolWord, instructions, StringComparison.OrdinalIgnoreCase);
         }
 
-        foreach (string file in new[] { ReportTurnFiles.REPORT_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, ".documents.json", ".pages.txt" })
+        Assert.Contains(start.Documents, static file => file.Name == ReportTurnFiles.CHANGES_FILE);
+        foreach (string file in new[] { ReportTurnFiles.REPORT_FILE, ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, ".documents.json", ".pages.txt" })
         {
             Assert.Contains(file, instructions, StringComparison.Ordinal);
         }
@@ -236,8 +236,6 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
 
         Assert.Equal(ReportAgentTurnViews.COMPLETED, turn.Status);
-        Assert.Equal(USER_ID, turn.SenderId);
-        Assert.Equal("Ana Lyst", turn.SenderName);
         Assert.Contains("\"Net capital 412,618\" (FOCUS Part II.pdf, page 2)", turn.Answer, StringComparison.Ordinal);
         Assert.Contains("see the filing", turn.Answer, StringComparison.Ordinal);
         Assert.DoesNotContain("evil.example", turn.Answer, StringComparison.Ordinal);
@@ -309,6 +307,49 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AMessageThatNamesASetThatIsNotOpen_IsRefused_AndStartsNoRun()
+    {
+        Run run = await SeedRunAsync();
+
+        ErrorOr<ReportAgentTurnDto> result = await _provider.GetRequiredService<ISender>().Send(
+            new SendReportAgentMessageCommand(ORG_ID, USER_ID, run.ExecutionId, await CurrentConversationAsync(run.ExecutionId, USER_ID), new SendReportAgentMessageRequest { Message = MESSAGE, ProposalSetId = "no-such-set" }),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(ReportAgentErrors.SET_NOT_OPEN_CODE, result.FirstError.Code);
+        Assert.Empty(_client.StartRequests);
+        Assert.Empty((await ConversationAsync(run.ExecutionId)).Turns);
+    }
+
+    [Fact]
+    public async Task AMessage_CanJoinOnlyAnOpenSetOfItsOwnConversation_AndAConversationOfAnotherReportIsNotFound()
+    {
+        Run run = await SeedRunAsync();
+        Run other = await SeedRunAsync();
+        ReportAgentTurnDto inOlder = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(inOlder.Id);
+        string older = await ConversationIdOfAsync(inOlder.Id);
+        string olderSet = await OpenSetAsync(run.ExecutionId, older, inOlder.Id);
+        ReportAgentTurnDto theirs = (await SendAsync(run.ExecutionId, userId: COLLEAGUE_ID)).Value;
+        await SettledAsync(theirs.Id);
+        string colleaguesSet = await OpenSetAsync(run.ExecutionId, await ConversationIdOfAsync(theirs.Id), theirs.Id);
+        string newer = (await StartNewAsync(run.ExecutionId)).Value.Id;
+
+        ErrorOr<ReportAgentTurnDto> joinsColleagues = await SendToSetAsync(run.ExecutionId, newer, colleaguesSet);
+        ErrorOr<ReportAgentTurnDto> joinsOlder = await SendToSetAsync(run.ExecutionId, newer, olderSet);
+        ErrorOr<ReportAgentConversationDto> readUnderOther = await _provider.GetRequiredService<ISender>().Send(
+            new GetReportAgentConversationQuery(ORG_ID, USER_ID, other.ExecutionId, older), TestContext.Current.CancellationToken);
+        ErrorOr<ReportAgentTurnDto> sentUnderOther = await SendAsync(other.ExecutionId, conversationId: older);
+        ErrorOr<Success> stoppedUnderOther = await _provider.GetRequiredService<ISender>().Send(
+            new CancelReportAgentMessageCommand(ORG_ID, USER_ID, other.ExecutionId, older, inOlder.Id), TestContext.Current.CancellationToken);
+
+        Assert.Equal(ReportAgentErrors.SET_NOT_OPEN_CODE, joinsColleagues.FirstError.Code);
+        Assert.Equal(ReportAgentErrors.SET_NOT_OPEN_CODE, joinsOlder.FirstError.Code);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, readUnderOther.FirstError.Code);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, sentUnderOther.FirstError.Code);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, stoppedUnderOther.FirstError.Code);
+    }
+
+    [Fact]
     public async Task AMessage_IsRefused_OnARunNotCompleted_WhileOneRuns_AndWhileIniaIsOff()
     {
         Run running = await SeedRunAsync(WorkflowState.Running);
@@ -327,60 +368,74 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         Assert.Equal(ReportAgentErrors.OFF_CODE, off.FirstError.Code);
         Assert.Equal(ErrorType.Forbidden, off.FirstError.Type);
 
-        ErrorOr<Success> byAColleague = await _provider.GetRequiredService<ISender>().Send(
-            new CancelReportAgentMessageCommand(ORG_ID, COLLEAGUE_ID, done.ExecutionId, first.Id), TestContext.Current.CancellationToken);
-        ErrorOr<Success> byAnAdmin = await _provider.GetRequiredService<ISender>().Send(
-            new CancelReportAgentMessageCommand(ORG_ID, COLLEAGUE_ID, done.ExecutionId, first.Id) { CallerIsAdmin = true },
-            TestContext.Current.CancellationToken);
+        ErrorOr<Success> byAColleague = await CancelAsync(done.ExecutionId, first.Id, COLLEAGUE_ID);
+        ErrorOr<Success> bySender = await CancelAsync(done.ExecutionId, first.Id);
         Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, byAColleague.FirstError.Code);
-        Assert.False(byAnAdmin.IsError);
+        Assert.False(bySender.IsError);
         await SettledAsync(first.Id);
         ReportAgentTurnDto cancelled = Assert.Single((await ConversationAsync(done.ExecutionId)).Turns);
         Assert.Equal((ReportAgentTurnViews.CANCELLED, ReportAgentTurnViews.CANCELLED_REASON), (cancelled.Status, cancelled.Reason));
-        Assert.Equal("Ada Min", cancelled.StoppedBy);
-        Assert.Equal("Ana Lyst", cancelled.SenderName);
     }
 
     [Fact]
-    public async Task AMessageStoppedByASuperAdminOfAnotherOrganization_NamesNobody()
+    public async Task TwoAnalystsOnOneReport_AskAtOnce_AndEachReadsAndStopsOnlyTheirOwnConversation()
     {
         Run run = await SeedRunAsync();
         _holdRuns = true;
-        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
 
-        ErrorOr<Success> stopped = await _provider.GetRequiredService<ISender>().Send(
-            new CancelReportAgentMessageCommand(ORG_ID, OPERATOR_ID, run.ExecutionId, sent.Id) { CallerIsAdmin = true },
-            TestContext.Current.CancellationToken);
-        Assert.False(stopped.IsError);
-        await SettledAsync(sent.Id);
+        ReportAgentTurnDto mine = (await SendAsync(run.ExecutionId)).Value;
+        ReportAgentTurnDto theirs = (await SendAsync(run.ExecutionId, userId: COLLEAGUE_ID)).Value;
+        ReportAgentConversationDto myThread = await ConversationAsync(run.ExecutionId);
+        ReportAgentConversationDto theirThread = await ConversationAsync(run.ExecutionId, COLLEAGUE_ID);
+        string myConversationId = await ConversationIdOfAsync(mine.Id);
+        ErrorOr<ReportAgentConversationDto> readByThem = await _provider.GetRequiredService<ISender>().Send(
+            new GetReportAgentConversationQuery(ORG_ID, COLLEAGUE_ID, run.ExecutionId, myConversationId), TestContext.Current.CancellationToken);
+        ErrorOr<ReportAgentTurnDto> sentByThem = await SendAsync(run.ExecutionId, userId: COLLEAGUE_ID, conversationId: myConversationId);
+        ErrorOr<Success> stoppedByThem = await CancelAsync(run.ExecutionId, mine.Id, COLLEAGUE_ID);
 
-        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
-        Assert.Equal((ReportAgentTurnViews.CANCELLED, ReportAgentTurnViews.CANCELLED_REASON), (turn.Status, turn.Reason));
-        Assert.Null(turn.StoppedBy);
+        Assert.Equal(ReportAgentTurnViews.RUNNING, mine.Status);
+        Assert.Equal(ReportAgentTurnViews.RUNNING, theirs.Status);
+        Assert.Equal(mine.Id, Assert.Single(myThread.Turns).Id);
+        Assert.Equal(theirs.Id, Assert.Single(theirThread.Turns).Id);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, readByThem.FirstError.Code);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, sentByThem.FirstError.Code);
+        Assert.Equal(AgentConversationErrors.NOT_FOUND_CODE, stoppedByThem.FirstError.Code);
+        Assert.False((await CancelAsync(run.ExecutionId, mine.Id)).IsError);
+        Assert.False((await CancelAsync(run.ExecutionId, theirs.Id, COLLEAGUE_ID)).IsError);
+        await SettledAsync(mine.Id);
+        await SettledAsync(theirs.Id);
     }
 
     [Fact]
-    public async Task AMessageCancelledByARestart_NamesNobody_EvenWhenSomeoneAskedToStopIt()
+    public async Task AnAnalyst_SwitchesBetweenTheirConversations_AndContinuesAnOlderOne_ButNeverRunsTwoMessagesOnTheReport()
     {
         Run run = await SeedRunAsync();
-        _failWith = "error_during_execution";
-        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
-        await SettledAsync(sent.Id);
-        using (IServiceScope scope = _provider.CreateScope())
-        {
-            _ = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
-                .Where(row => row.Id == sent.Id)
-                .ExecuteUpdateAsync(
-                    setters => setters
-                        .SetProperty(row => row.Status, AgentConversationTurnStatus.Cancelled)
-                        .SetProperty(row => row.Error, AgentConversationTurnErrors.ABANDONED)
-                        .SetProperty(row => row.StoppedByUserId, COLLEAGUE_ID),
-                    TestContext.Current.CancellationToken);
-        }
+        _holdRuns = true;
+        ReportAgentTurnDto first = (await SendAsync(run.ExecutionId)).Value;
+        string older = await ConversationIdOfAsync(first.Id);
 
-        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
-        Assert.Equal(ReportAgentTurnViews.CANCELLED, turn.Status);
-        Assert.Null(turn.StoppedBy);
+        ErrorOr<ReportAgentConversationSummaryDto> whileRunning = await StartNewAsync(run.ExecutionId);
+        Assert.Equal(AgentConversationErrors.STILL_ANSWERING_CODE, whileRunning.FirstError.Code);
+        Assert.False((await CancelAsync(run.ExecutionId, first.Id)).IsError);
+        await SettledAsync(first.Id);
+
+        string newer = (await StartNewAsync(run.ExecutionId)).Value.Id;
+        _holdRuns = true;
+        Assert.Empty((await ConversationAsync(run.ExecutionId, conversationId: newer)).Turns);
+        ReportAgentTurnDto inNewer = (await SendAsync(run.ExecutionId, conversationId: newer)).Value;
+        ErrorOr<ReportAgentTurnDto> intoOlderWhileRunning = await SendAsync(run.ExecutionId, conversationId: older);
+        List<ReportAgentConversationSummaryDto> whileAnswering = await ListAsync(run.ExecutionId);
+        Assert.False((await CancelAsync(run.ExecutionId, inNewer.Id)).IsError);
+        await SettledAsync(inNewer.Id);
+        _holdRuns = false;
+        ReportAgentTurnDto continued = (await SendAsync(run.ExecutionId, conversationId: older)).Value;
+        await SettledAsync(continued.Id);
+
+        Assert.Equal(AgentConversationErrors.ALREADY_RUNNING_CODE, intoOlderWhileRunning.FirstError.Code);
+        Assert.Equal([(newer, true), (older, false)], whileAnswering.Select(static row => (row.Id, row.Answering)));
+        Assert.Equal([first.Id, continued.Id], (await ConversationAsync(run.ExecutionId, conversationId: older)).Turns.Select(static turn => turn.Id));
+        Assert.Equal([(newer, 1, MESSAGE), (older, 2, MESSAGE)], (await ListAsync(run.ExecutionId)).Select(static row => (row.Id, row.MessageCount, row.FirstMessage)));
+        Assert.Empty(await ListAsync(run.ExecutionId, COLLEAGUE_ID));
     }
 
     [Theory]
@@ -460,7 +515,7 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         ErrorOr<ReportAgentTurnDto> otherDocument = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = other.DocumentId, Page = 1, Quote = QUOTE });
         ErrorOr<ReportAgentTurnDto> pastTheEnd = await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = run.DocumentId, Page = 3, Quote = QUOTE });
         ErrorOr<ReportAgentTurnDto> anotherOrganization = await _provider.GetRequiredService<ISender>().Send(
-            new SendReportAgentMessageCommand(OTHER_ORG_ID, USER_ID, run.ExecutionId, new SendReportAgentMessageRequest { Message = MESSAGE }),
+            new SendReportAgentMessageCommand(OTHER_ORG_ID, USER_ID, run.ExecutionId, await CurrentConversationAsync(run.ExecutionId, USER_ID), new SendReportAgentMessageRequest { Message = MESSAGE }),
             TestContext.Current.CancellationToken);
         ReportAgentTurnDto onAPage = (await SendAsync(run.ExecutionId, new ReportAgentPlaceRequest { DocumentId = run.DocumentId, Page = 2, Quote = "412,618" })).Value;
 
@@ -723,11 +778,36 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
             ORG_ID, executionId, answer, TestContext.Current.CancellationToken);
     }
 
-    private Task<ErrorOr<ReportAgentTurnDto>> SendAsync(string executionId, ReportAgentPlaceRequest? place = null, string userId = USER_ID)
+    private async Task<ErrorOr<ReportAgentTurnDto>> SendAsync(
+        string executionId,
+        ReportAgentPlaceRequest? place = null,
+        string userId = USER_ID,
+        string? conversationId = null)
     {
-        return _provider.GetRequiredService<ISender>().Send(
-            new SendReportAgentMessageCommand(ORG_ID, userId, executionId, new SendReportAgentMessageRequest { Message = MESSAGE, Place = place }),
+        return await _provider.GetRequiredService<ISender>().Send(
+            new SendReportAgentMessageCommand(
+                ORG_ID,
+                userId,
+                executionId,
+                conversationId ?? await CurrentConversationAsync(executionId, userId),
+                new SendReportAgentMessageRequest { Message = MESSAGE, Place = place }),
             TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>The user's newest conversation about the report, started when they have none.</summary>
+    private async Task<string> CurrentConversationAsync(string executionId, string userId)
+    {
+        List<ReportAgentConversationSummaryDto> conversations = await ListAsync(executionId, userId);
+        return conversations.Count > 0
+            ? conversations[0].Id
+            : (await _provider.GetRequiredService<ISender>().Send(
+                new StartReportAgentConversationCommand(ORG_ID, userId, executionId), TestContext.Current.CancellationToken)).Value.Id;
+    }
+
+    private async Task<List<ReportAgentConversationSummaryDto>> ListAsync(string executionId, string userId = USER_ID)
+    {
+        return (await _provider.GetRequiredService<ISender>().Send(
+            new ListReportAgentConversationsQuery(ORG_ID, userId, executionId), TestContext.Current.CancellationToken)).Value;
     }
 
     private void ServeTrace(byte[] trace)
@@ -804,11 +884,50 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         return ids;
     }
 
-    private async Task<ReportAgentConversationDto> ConversationAsync(string executionId)
+    private async Task<ReportAgentConversationDto> ConversationAsync(string executionId, string userId = USER_ID, string? conversationId = null)
     {
+        string id = conversationId ?? await CurrentConversationAsync(executionId, userId);
         using IServiceScope scope = _provider.CreateScope();
         return (await scope.ServiceProvider.GetRequiredService<ISender>().Send(
-            new GetReportAgentConversationQuery(ORG_ID, USER_ID, executionId), TestContext.Current.CancellationToken)).Value;
+            new GetReportAgentConversationQuery(ORG_ID, userId, executionId, id), TestContext.Current.CancellationToken)).Value;
+    }
+
+    private async Task<ErrorOr<Success>> CancelAsync(string executionId, string turnId, string userId = USER_ID)
+    {
+        return await _provider.GetRequiredService<ISender>().Send(
+            new CancelReportAgentMessageCommand(ORG_ID, userId, executionId, await ConversationIdOfAsync(turnId), turnId), TestContext.Current.CancellationToken);
+    }
+
+    private Task<ErrorOr<ReportAgentConversationSummaryDto>> StartNewAsync(string executionId)
+    {
+        return _provider.GetRequiredService<ISender>().Send(
+            new StartReportAgentConversationCommand(ORG_ID, USER_ID, executionId), TestContext.Current.CancellationToken);
+    }
+
+    private async Task<string> OpenSetAsync(string executionId, string conversationId, string turnId)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        var set = new ReportProposalSet { OrganizationId = ORG_ID, WorkflowExecutionId = executionId, ConversationId = conversationId, TurnId = turnId };
+        _ = context.ReportProposalSets.Add(set);
+        _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return set.Id;
+    }
+
+    private Task<ErrorOr<ReportAgentTurnDto>> SendToSetAsync(string executionId, string conversationId, string setId)
+    {
+        return _provider.GetRequiredService<ISender>().Send(
+            new SendReportAgentMessageCommand(ORG_ID, USER_ID, executionId, conversationId, new SendReportAgentMessageRequest { Message = MESSAGE, ProposalSetId = setId }),
+            TestContext.Current.CancellationToken);
+    }
+
+    private async Task<string> ConversationIdOfAsync(string turnId)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+            .Where(row => row.Id == turnId)
+            .Select(static row => row.ConversationId)
+            .SingleAsync(TestContext.Current.CancellationToken);
     }
 
     private async Task<decimal> RunCostAsync(string executionId)

@@ -198,7 +198,8 @@ All tokens are CSS custom properties defined twice in `src/assets/main.css`: onc
 | Layer backgrounds | `--bg-0`, `--bg-1`, `--bg-2` | `#f6f2ec / #ffffff / #ebe7e0` → `#112434 / #1a3850 / #244c6d` |
 | Strokes | `--stroke`, `--stroke-hover`, `--divider` | translucent slate and `#a5b4c0` → translucent navy and `#43627c` |
 | Text | `--text-primary`, `--text-secondary`, `--text-muted` (`--text-tertiary` is an alias of it) | `#1a3850 / #47657d / #546878` → `#f6f2ec / #b4c3cf / #b0bdc8` |
-| Live agent mark | `--presence`, and `--presence-ink` for a mark drawn on it | `#1565b8 / #ffffff` → `#6ea8dc / #112434` |
+| Live agent accent | `--presence`, for the live dots and carets | `#1565b8` → `#6ea8dc` |
+| Inia mark | `--mark-tile`, `--mark-ink`, `--mark-dot`, `--mark-dot-inverse`; see [Brand marks](#brand-marks) | navy tile, sand letters, copper `#ad8977` → sand tile, navy letters, copper `#9c7664` |
 | Brand pair | `--accent-indigo-from`, `--accent-indigo-to` | `#1a3850 / #015294` → `#c0d5ea / #f6f2ec` |
 | Radii | `--radius-panel` 14px, `--radius-card` 12px, `--radius-button` 10px, `--radius-small` 8px | same both modes |
 | Spacing (8px scale) | `--spacing-xs` 8 / `-sm` 16 / `-md` 24 / `-lg` 32 / `-xl` 48 px | same both modes |
@@ -262,7 +263,7 @@ The per-state **icon + colour + tooltip** mapping for workflow executions lives 
 
 ## The execution log page
 
-`WorkflowExecutionLogs` (`src/views/WorkflowExecutionLogs.vue`) shows **every** log entry the run produced, skipped, running and not-executed blocks included. It carries no visibility filter, and its **Failed Blocks** panel jumps to a failed block with `scrollToFailed`.
+`WorkflowExecutionLogs` (`src/views/WorkflowExecutionLogs.vue`) shows **every** log entry the run produced, skipped, running and not-executed blocks included. It carries no visibility filter, and its **Failed Blocks** panel jumps to a failed block with `scrollToFailed`. The panel lists every row with `status` `Failed` and every row with a `refusalCategory`, so a refused block or page is there with its **Refused by the model** reason, and a line under the panel's heading says what a refusal leaves missing. The report page (`WorkflowDetails`) shows no refusal notice of its own.
 
 `WorkflowExecutionLogItem` gives each status a chip: `Running` takes `var(--accent-warning-fill)` with a spinner, `NotExecuted` a neutral bordered chip. Note the token — `--accent-warning` is ink (`#7b4b0e` in light mode), and `--accent-warning-fill` is the amber fill; a chip background wants the fill.
 
@@ -348,12 +349,25 @@ The brand is the INIA.AI wordmark from the 2026 material: navy `#1A3850` letters
 
 The `IniaWordmark` atom (`src/components/atoms/IniaWordmark/IniaWordmark.vue`) draws the wordmark as inline SVG. The letters use `currentColor` and the dot is always copper, so the wordmark takes the text colour around it: `--nav-ink` in the header and the navigation sidebar of `DefaultLayout`, and `--text-primary` in `LoginForm`. Do not recolour it with a CSS `filter`: a filter also recolours the dot. With a `label` prop the SVG reads as an image with that name; without one it is `aria-hidden`, as in the header, where the button around it carries the name.
 
-Each app has its own browser-tab icon, so a person can tell the two tabs apart. Both icons show the mark I.A (the bold I of "INIA", the dot at 1.6 times its wordmark size, and the slim A of ".AI") on a rounded tile:
+The Inia mark is the joined I and A: an I and an A drawn as one shape in one weight, meeting at the foot, with a copper square inside the A, on a rounded tile. It replaced both the sparkle that stood for Inia in the report and the I.A square of the browser tab and the home screen. Where a place shows the wordmark, the mark does not replace it: the header, the navigation sidebar and the sign-in page keep `IniaWordmark`.
+
+In the app the `IniaMark` atom (`src/components/atoms/IniaMark/IniaMark.vue`) draws it as inline SVG on a 32 unit grid at 28 pixels, or 20 with `size="sm"`. It takes its colours from four tokens in `src/assets/main.css`:
+
+| Token | Light | Dark |
+|---|---|---|
+| `--mark-tile` | `var(--primary)`, navy | `var(--primary)`, sand |
+| `--mark-ink` | `var(--primary-foreground)`, sand | `var(--primary-foreground)`, navy |
+| `--mark-dot` | copper `#ad8977` | darker copper `#9c7664` |
+| `--mark-dot-inverse` | `#9c7664` | `#ad8977` |
+
+So the mark is a navy tile on a light surface and a sand tile on a dark one. On a filled control the tile takes the colour opposite the fill: `IniaButton` sets `--mark-tile` to `--primary-foreground`, `--mark-ink` to `--primary` and `--mark-dot` to `--mark-dot-inverse`. The mark is always `aria-hidden`; the control or heading beside it carries the name. With `busy` the copper square fades out and back every 1.8 seconds while Inia works; under reduced motion it holds still at 45% of its colour over the tile.
+
+Each app has its own browser-tab icon, so a person can tell the two tabs apart. Both icons draw the Inia mark:
 
 | App | Tile | Files |
 |---|---|---|
-| Analyst app (this SPA) | navy tile, white letters, copper dot | `public/icon.svg`, `public/favicon.ico` (32 px), `public/apple-touch-icon.png` (180 px, opaque), linked from `index.html` |
-| Workflow editor | copper tile, navy letters, white dot | the same three names in `platform:IniaAi.WebApp/wwwroot`, linked from `Components/App.razor` through `@Assets[...]`; the editor's own wordmarks are `wwwroot/images/inia-wordmark-navy.svg` and `inia-wordmark-white.svg` |
+| Analyst app (this SPA) | navy tile, sand letters, copper square; the SVG icon turns to a sand tile with navy letters when the system colour scheme is dark | `public/icon.svg`, `public/favicon.ico` (a 16 px frame drawn for that size and a 32 px frame), `public/apple-touch-icon.png` (180 px, opaque, full bleed), linked from `index.html` |
+| Workflow editor | copper tile, navy letters, white square (sand would fall under 3:1 on copper) | the same three names in `platform:IniaAi.WebApp/wwwroot`, linked from `Components/App.razor` through `@Assets[...]`; the editor's own wordmarks are `wwwroot/images/inia-wordmark-navy.svg` and `inia-wordmark-white.svg` |
 
 The ICO link carries `sizes="32x32"` so that Chrome takes the SVG icon over the ICO.
 

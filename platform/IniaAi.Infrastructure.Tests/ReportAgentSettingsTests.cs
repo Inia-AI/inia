@@ -35,11 +35,10 @@ public class ReportAgentSettingsTests
     }
 
     [Fact]
-    public void Policy_SharesByReport_NeverEndsIdle_RefusesWhileBusy_AndCapsTheDeployment()
+    public void Policy_NeverEndsIdle_RefusesWhileBusy_AndCapsTheDeployment()
     {
         AgentConversationPolicy policy = ReportAgentConversation.Policy(new ReportAgentSettings());
 
-        Assert.True(policy.SharedBySubject);
         Assert.False(policy.EndsWhenIdle);
         Assert.True(policy.RefusesWhileBusy);
         Assert.Equal(4, policy.MaxRunningTurnsPerDeployment);

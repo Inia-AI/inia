@@ -5,7 +5,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createI18n } from 'vue-i18n'
 import API from '@/api'
 import { EN } from '@/assets/locales/en'
-import type { ReportConversation, ReportTurn } from '@/api/reportConversation/schema'
+import type { ReportConversation, ReportConversationSummary, ReportTurn } from '@/api/reportConversation/schema'
 import { TURN_POLL_INTERVAL_MS } from '@/api/reportConversation'
 import { answerService, type Answer, type Sent } from '@/test/helpers/answerService'
 import { clearAuthToken, setAuthToken } from '@/test/helpers/jwt'
@@ -17,7 +17,8 @@ import type { IniaDraft, IniaPlace } from '@/lib/iniaWorkspace'
 import IniaPanel from './IniaPanel.vue'
 
 const ME = 'user-1'
-const CONVERSATION_URL = 'api/v1/workflow-reports/exec-1/conversation'
+const CONVERSATIONS_URL = 'api/v1/workflow-reports/exec-1/conversations'
+const CONVERSATION_URL = `${CONVERSATIONS_URL}/c-1`
 const MESSAGES_URL = `${CONVERSATION_URL}/messages`
 const RUN_NOT_COMPLETED =
   "Inia answers questions on a completed report, and this report's run has not completed. Ask again when the report is ready to review."
@@ -31,15 +32,13 @@ const CANCELLED_REASON = 'This message was stopped before Inia answered. Send it
 const SPENDING_REASON = 'Inia reached the spending limit for one message before answering. Ask a narrower question.'
 const TIME_REASON = 'Inia reached the time limit for one message before answering. Ask a narrower question.'
 const REFUSED_REASON = 'Inia declined this message. Reword it and send it again.'
-const BUSY_LINE = 'Inia is still working on the last message on this report. Send yours when its answer arrives.'
+const BUSY_LINE = 'Inia is answering. Stop it, or wait to send.'
 const PARAGRAPH_PLACE: IniaPlace = { quote: '$421.6m', paragraphId: 'p-net' }
 const PLACE_LABEL = '“$421.6m” in Capital Adequacy · Net capital'
 
 const turn = (overrides: Partial<ReportTurn> = {}): ReportTurn => ({
   id: 'turn-1',
   number: 1,
-  senderId: ME,
-  senderName: 'Ana Analyst',
   message: 'Where does net capital come from?',
   place: null,
   status: 'completed',
@@ -53,9 +52,20 @@ const turn = (overrides: Partial<ReportTurn> = {}): ReportTurn => ({
   ...overrides,
 })
 
-const conversationOf = (...turns: ReportTurn[]): ReportConversation => ({ executionId: 'exec-1', enabled: true, turns })
+const conversationOf = (...turns: ReportTurn[]): ReportConversation => ({ id: 'c-1', executionId: 'exec-1', enabled: true, turns })
+
+const summary = (overrides: Partial<ReportConversationSummary> = {}): ReportConversationSummary => ({
+  id: 'c-1',
+  firstMessage: null,
+  messageCount: 0,
+  startedAt: '2026-12-09T09:00:00Z',
+  answering: false,
+  ...overrides,
+})
 
 let thread: ReportConversation
+let conversations: ReportConversationSummary[]
+let otherThreads: Record<string, ReportConversation>
 let onPost: (request: Sent) => Answer
 let sent: Sent[]
 let wrapper: VueWrapper | null = null
@@ -64,6 +74,12 @@ let draft: IniaDraft
 const answer = (request: Sent): Answer => {
   if (request.method === 'GET' && request.url === CONVERSATION_URL) {
     return { status: 200, data: thread }
+  }
+  if (request.method === 'GET' && request.url === CONVERSATIONS_URL) {
+    return { status: 200, data: conversations }
+  }
+  if (request.method === 'GET' && request.url.startsWith(`${CONVERSATIONS_URL}/`)) {
+    return { status: 200, data: otherThreads[request.url.slice(CONVERSATIONS_URL.length + 1)] }
   }
   return onPost(request)
 }
@@ -116,6 +132,9 @@ describe('IniaPanel', () => {
   beforeEach(() => {
     setAuthToken({ role: 'User', sub: ME })
     thread = conversationOf()
+    conversations = [summary()]
+    otherThreads = {}
+    localStorage.clear()
     onPost = request => {
       const created = turn({ id: 'turn-new', message: (request.body as { message: string }).message, status: 'waiting', answer: null, completedAt: null })
       thread = conversationOf(...thread.turns, created)
@@ -164,17 +183,58 @@ describe('IniaPanel', () => {
     expect(posts()).toEqual([])
   })
 
-  it('disables Send while a message on this report works, with the reason on screen and in aria-describedby', async () => {
+  it('turns Send into Stop in the same place while a message works, with the reason on one line above the box', async () => {
     thread = conversationOf(turn({ status: 'running', step: 'Reading FOCUS Part II.pdf, page 14', steps: ['Reading FOCUS Part II.pdf, page 14'], answer: null }))
     await mountPanel()
 
-    expect(sendButton().attributes('disabled')).toBeDefined()
+    const stop = sendButton()
+    expect(stop.attributes('data-action')).toBe('stop')
+    expect(stop.attributes('aria-label')).toBe('Stop')
+    expect(stop.attributes('aria-disabled')).toBeUndefined()
     const reason = wrapper!.get('[data-testid="inia-busy"]')
     expect(reason.text()).toBe(BUSY_LINE)
-    expect(sendButton().attributes('aria-describedby')).toBe(reason.attributes('id'))
+    expect(stop.attributes('aria-describedby')).toBe(reason.attributes('id'))
+    expect(box().attributes('aria-describedby')).toBe(reason.attributes('id'))
     await typeAndPressEnter('Another question')
     expect(posts()).toEqual([])
     expect(box().element.value).toBe('Another question')
+  })
+
+  it('shows Send as a spinner while the message is sent, waiting with a sending line in aria-describedby', async () => {
+    await mountPanel()
+    const release = holdPosts()
+
+    await box().setValue('Is this right?')
+    await box().trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(sendButton().attributes('aria-disabled')).toBe('true')
+    expect(sendButton().attributes('aria-label')).toBe('Sending')
+    expect(document.getElementById(sendButton().attributes('aria-describedby')!)?.textContent?.trim()).toBe('Sending your message to Inia.')
+    release()
+    await flushPromises()
+  })
+
+  it('puts the place inside the field above the text, and teaches Enter in the tooltip of Send', async () => {
+    await mountPanel(PARAGRAPH_PLACE, PLACE_LABEL)
+
+    const field = wrapper!.get('[data-testid="inia-field"]')
+    const place = field.get('[data-testid="inia-place"]')
+    expect(place.text()).toBe(PLACE_LABEL)
+    expect(place.element.compareDocumentPosition(box().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(sendButton().attributes('title')).toBe('Send (Enter)')
+    expect(sendButton().attributes('aria-keyshortcuts')).toBe('Enter')
+    expect(wrapper!.text()).not.toContain('Shift+Enter')
+  })
+
+  it('moves focus to the box when Send is pressed with nothing typed, and sends nothing', async () => {
+    await mountPanel()
+
+    await sendButton().trigger('click')
+    await flushPromises()
+
+    expect(posts()).toEqual([])
+    expect(document.activeElement).toBe(box().element)
   })
 
   it('names the step in one stable polite live region, polls the running message and stops polling when it ends', async () => {
@@ -186,7 +246,7 @@ describe('IniaPanel', () => {
     expect(live().attributes('role')).toBe('status')
     expect(live().text()).toBe('Reading FOCUS Part II.pdf, page 14')
     expect(wrapper!.get('[data-testid="inia-turn-line"]').text()).toBe('Reading FOCUS Part II.pdf, page 14')
-    expect(wrapper!.find('[data-testid="inia-turn-stop"]').exists()).toBe(true)
+    expect(sendButton().attributes('data-action')).toBe('stop')
 
     thread = conversationOf(turn({ status: 'completed' }))
     await vi.advanceTimersByTimeAsync(TURN_POLL_INTERVAL_MS)
@@ -284,7 +344,7 @@ describe('IniaPanel', () => {
     let readsFail = false
     sent = answerService(API.ReportConversation.service.instance, request => {
       if (request.method === 'GET') {
-        return readsFail ? { status: 503, data: {} } : { status: 200, data: thread }
+        return readsFail ? { status: 503, data: {} } : answer(request)
       }
       readsFail = true
       return onPost(request)
@@ -311,6 +371,9 @@ describe('IniaPanel', () => {
     })
     let reads = 0
     API.ReportConversation.service.instance.defaults.adapter = async config => {
+      if ((config.method ?? 'get') === 'get' && config.url?.endsWith('/conversations')) {
+        return { data: conversations, status: 200, statusText: '', headers: {}, config }
+      }
       if ((config.method ?? 'get') === 'get') {
         reads += 1
         const snapshot = thread
@@ -357,7 +420,7 @@ describe('IniaPanel', () => {
 
     expect(wrapper!.find('[data-testid="inia-turn-line"]').exists()).toBe(false)
     expect(wrapper!.get('[data-testid="inia-load-failed"]').text()).toBe(CONTENT_HIDDEN)
-    expect(sendButton().attributes('disabled')).toBeUndefined()
+    expect(sendButton().attributes('aria-disabled')).toBeUndefined()
   })
 
   it('keeps the draft and the problem in the workspace when the panel closes during a refused send', async () => {
@@ -414,27 +477,15 @@ describe('IniaPanel', () => {
     expect(wrapper!.find('[data-testid="inia-turn-try-again"]').exists()).toBe(offersTryAgain)
   })
 
-  it('names who stopped a message, and keeps the platform reason when nobody is named', async () => {
-    thread = conversationOf(
-      turn({ id: 'named', status: 'cancelled', reason: CANCELLED_REASON, stoppedBy: 'Ada Min', answer: null }),
-      turn({ id: 'unnamed', status: 'cancelled', reason: CANCELLED_REASON, stoppedBy: null, answer: null }),
-    )
-    await mountPanel()
-
-    const reasons = wrapper!.findAll('[data-testid="inia-turn-reason"]').map(reason => reason.text())
-    expect(reasons).toEqual(['Stopped by Ada Min before Inia answered. Send it again to ask Inia.', CANCELLED_REASON])
-  })
-
-  it("offers Try again only on the analyst's own newest failed message", async () => {
+  it('offers Try again only on the newest failed message', async () => {
     thread = conversationOf(
       turn({ id: 'old', status: 'failed', reason: FAILED_REASON, answer: null }),
-      turn({ id: 'other', status: 'failed', reason: FAILED_REASON, answer: null, senderId: 'user-2', senderName: 'Ben Banker' }),
-      turn({ id: 'mine', status: 'failed', reason: FAILED_REASON, answer: null, message: 'Newest' }),
+      turn({ id: 'newest', status: 'failed', reason: FAILED_REASON, answer: null, message: 'Newest' }),
     )
     await mountPanel()
 
     const offered = wrapper!.findAll('[data-testid="inia-turn"]').map(item => item.find('[data-testid="inia-turn-try-again"]').exists())
-    expect(offered).toEqual([false, false, true])
+    expect(offered).toEqual([false, true])
   })
 
   it('sends the same text and place again on Try again, and leaves the box and the place alone', async () => {
@@ -459,22 +510,23 @@ describe('IniaPanel', () => {
     expect(draft.place.value).toEqual(PARAGRAPH_PLACE)
   })
 
-  it('disables Try again while a message on this report works, with the busy line in aria-describedby', async () => {
-    thread = conversationOf(
-      turn({ id: 'mine', status: 'failed', reason: FAILED_REASON, answer: null }),
-      turn({ id: 'theirs', status: 'running', answer: null, senderId: 'user-2', senderName: 'Ben Banker' }),
-    )
+  it('disables Try again while a message is sent, with the busy line in aria-describedby', async () => {
+    thread = conversationOf(turn({ id: 'failed', status: 'failed', reason: FAILED_REASON, answer: null }))
     await mountPanel()
+    const release = holdPosts()
+
+    await box().setValue('Is this right?')
+    await box().trigger('keydown', { key: 'Enter' })
+    await flushPromises()
 
     const tryAgain = wrapper!.get('[data-testid="inia-turn-try-again"]')
-    expect(tryAgain.attributes('disabled')).toBeDefined()
+    expect(tryAgain.attributes('aria-disabled')).toBe('true')
     expect(tryAgain.attributes('aria-describedby')).toBe(wrapper!.get('[data-testid="inia-busy"]').attributes('id'))
-    await tryAgain.trigger('click')
+    release()
     await flushPromises()
-    expect(posts()).toEqual([])
   })
 
-  it('stops the running message for its sender through the cancel route, saying why Stop waits', async () => {
+  it('stops the running message with the same button, which keeps focus while it says the stop is on its way', async () => {
     thread = conversationOf(turn({ status: 'running', answer: null }))
     const release = holdPosts()
     onPost = () => {
@@ -483,25 +535,21 @@ describe('IniaPanel', () => {
     }
     await mountPanel()
 
-    await wrapper!.get('[data-testid="inia-turn-stop"]').trigger('click')
+    const button = sendButton()
+    ;(button.element as HTMLButtonElement).focus()
+    await wrapper!.get('[data-testid="inia-field"]').trigger('submit')
     await flushPromises()
-    const stop = wrapper!.get('[data-testid="inia-turn-stop"]')
-    expect(stop.attributes('disabled')).toBeDefined()
-    expect(document.getElementById(stop.attributes('aria-describedby')!)?.textContent).toBe('Stopping the message.')
+    expect(sendButton().element).toBe(button.element)
+    expect(button.attributes('data-action')).toBe('stopping')
+    expect(button.attributes('aria-disabled')).toBe('true')
+    expect(document.getElementById(button.attributes('aria-describedby')!)?.textContent?.trim()).toBe('Stopping the message.')
     release()
     await flushPromises()
 
     expect(posts()).toEqual([expect.objectContaining({ url: `${MESSAGES_URL}/turn-1/cancel` })])
     expect(wrapper!.get('[data-testid="inia-turn-reason"]').text()).toBe(CANCELLED_REASON)
-    expect(document.activeElement).toBe(box().element)
-  })
-
-  it("offers no Stop on another person's message, and names its sender", async () => {
-    thread = conversationOf(turn({ status: 'running', answer: null, senderId: 'user-2', senderName: 'Ben Banker' }))
-    await mountPanel()
-
-    expect(wrapper!.find('[data-testid="inia-turn-stop"]').exists()).toBe(false)
-    expect(wrapper!.get('[data-testid="inia-turn-sender"]').text()).toBe('Ben Banker')
+    expect(button.attributes('data-action')).toBe('send')
+    expect(document.activeElement).toBe(button.element)
   })
 
   it("marks each resolved citation with the report's own citation marker, whose sources open the page preview", async () => {
@@ -819,13 +867,13 @@ describe('IniaPanel', () => {
     expect(wrapper!.get('[data-testid="inia-turn-answer"]').classes()).not.toContain('inia-turn__answer--reveal')
   })
 
-  it('names the sender and the time of each message, and the report in the header', async () => {
-    thread = conversationOf(turn({ senderId: 'someone-else', senderName: 'Ben Banker' }), turn({ id: 'turn-2', number: 2 }))
+  it("names each message as the analyst's own with its time, and the report in the header", async () => {
+    thread = conversationOf(turn(), turn({ id: 'turn-2', number: 2 }))
     draft = { text: ref(''), problem: ref(''), place: ref(null) }
     await mountPanel()
     await wrapper!.setProps({ reportTitle: 'Part 2 - Example Corporates' })
 
-    expect(wrapper!.findAll('[data-testid="inia-turn-sender"]').map(sender => sender.text())).toEqual(['Ben Banker', 'You'])
+    expect(wrapper!.findAll('[data-testid="inia-turn-sender"]').map(sender => sender.text())).toEqual(['You', 'You'])
     expect(wrapper!.findAll('.inia-turn__you time')[0]!.attributes('datetime')).toBe('2026-12-09T10:00:00Z')
     expect(wrapper!.get('[data-testid="inia-report-title"]').text()).toBe('Part 2 - Example Corporates')
   })
@@ -843,11 +891,148 @@ describe('IniaPanel', () => {
     expect(posts()).toHaveLength(0)
   })
 
-  it('describes the box with how to send and start a new line', async () => {
+  it('starts a new conversation, opens it, announces it and puts focus in the box', async () => {
+    thread = conversationOf(turn())
+    conversations = [summary({ firstMessage: 'Where does net capital come from?', messageCount: 1 })]
+    onPost = request => {
+      if (request.url === CONVERSATIONS_URL) {
+        conversations = [summary({ id: 'c-2' }), ...conversations]
+        otherThreads['c-2'] = { ...conversationOf(), id: 'c-2' }
+        return { status: 201, data: conversations[0] }
+      }
+      return { status: 500 }
+    }
+    await mountPanel()
+    expect(wrapper!.find('[data-testid="inia-conversations-open"]').exists()).toBe(false)
+
+    await wrapper!.get('[data-testid="inia-new-conversation"]').trigger('click')
+    await flushPromises()
+
+    expect(posts()).toEqual([expect.objectContaining({ url: CONVERSATIONS_URL })])
+    expect(wrapper!.find('[data-testid="inia-empty"]').exists()).toBe(true)
+    expect(wrapper!.find('[data-testid="inia-new-conversation"]').exists()).toBe(false)
+    expect(wrapper!.find('[data-testid="inia-conversations-open"]').exists()).toBe(true)
+    expect(live().text()).toBe('Started a new conversation. Inia will not read your other conversations.')
+    expect(localStorage.getItem('inia-conversation:exec-1')).toBe('c-2')
+    expect(document.activeElement).toBe(box().element)
+  })
+
+  it('makes New conversation wait while a message works, with the reason in aria-describedby', async () => {
+    thread = conversationOf(turn({ status: 'running', answer: null }))
     await mountPanel()
 
-    const hint = document.getElementById(box().attributes('aria-describedby')!)
-    expect(hint?.textContent).toBe('Enter to send, Shift+Enter for a new line')
+    const startNew = wrapper!.get('[data-testid="inia-new-conversation"]')
+    expect(startNew.attributes('aria-label')).toBe('New conversation')
+    expect(startNew.attributes('aria-disabled')).toBe('true')
+    expect(startNew.attributes('aria-describedby')).toBe(wrapper!.get('[data-testid="inia-busy"]').attributes('id'))
+    await startNew.trigger('click')
+    await flushPromises()
+    expect(posts()).toEqual([])
+  })
+
+  it('lists the analyst\'s conversations, opens another to continue it, remembers it, and gives focus back', async () => {
+    thread = conversationOf(turn())
+    conversations = [
+      summary({ firstMessage: 'Where does net capital come from?', messageCount: 1 }),
+      summary({ id: 'c-0', firstMessage: 'Which figures should I check first?', messageCount: 2, startedAt: '2026-12-08T09:00:00Z' }),
+    ]
+    otherThreads['c-0'] = { ...conversationOf(turn({ id: 'old-1', message: 'Which figures should I check first?' }), turn({ id: 'old-2', number: 2 })), id: 'c-0' }
+    await mountPanel()
+
+    const toggle = wrapper!.get('[data-testid="inia-conversations-open"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    await flushPromises()
+
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement?.textContent).toBe('Conversations')
+    expect(wrapper!.find('[data-testid="inia-box"]').exists()).toBe(false)
+    const items = wrapper!.findAll('[data-testid="inia-conversation-item"]')
+    expect(items.map(item => item.attributes('aria-current'))).toEqual(['true', undefined])
+    expect(items[1]!.text()).toContain('Which figures should I check first?')
+    expect(items[1]!.text()).toContain('2 messages')
+
+    await items[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper!.findAll('[data-testid="inia-turn"]')).toHaveLength(2)
+    expect(localStorage.getItem('inia-conversation:exec-1')).toBe('c-0')
+    expect(document.activeElement).toBe(box().element)
+
+    await typeAndPressEnter('And the year before?')
+    expect(posts()).toEqual([expect.objectContaining({ url: `${CONVERSATIONS_URL}/c-0/messages` })])
+
+    await wrapper!.get('[data-testid="inia-conversations-open"]').trigger('click')
+    await flushPromises()
+    await wrapper!.get('[data-testid="inia-conversations-back"]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper!.get('[data-testid="inia-conversations-open"]').element)
+  })
+
+  it('opens the conversation this browser last opened on the report', async () => {
+    conversations = [summary({ id: 'c-2' }), summary()]
+    otherThreads['c-2'] = { ...conversationOf(), id: 'c-2' }
+    localStorage.setItem('inia-conversation:exec-1', 'c-1')
+    thread = conversationOf(turn())
+    await mountPanel()
+
+    expect(wrapper!.findAll('[data-testid="inia-turn"]')).toHaveLength(1)
+    expect(gets().map(request => request.url)).toContain(CONVERSATION_URL)
+  })
+
+  it('makes Send wait while Inia answers the analyst in another conversation on the report, and says so', async () => {
+    conversations = [summary(), summary({ id: 'c-0', answering: true })]
+    await mountPanel()
+    await box().setValue('A question')
+
+    expect(sendButton().attributes('aria-disabled')).toBe('true')
+    expect(document.getElementById(sendButton().attributes('aria-describedby')!)?.textContent?.trim()).toBe(
+      'Inia is answering in another of your conversations.',
+    )
+    await box().trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(posts()).toEqual([])
+  })
+
+  it('lets Send go again once the other conversation stops answering, without a reload', async () => {
+    vi.useFakeTimers()
+    conversations = [summary(), summary({ id: 'c-0', answering: true })]
+    await mountPanel()
+    expect(sendButton().attributes('aria-disabled')).toBe('true')
+
+    conversations = [summary(), summary({ id: 'c-0' })]
+    await vi.advanceTimersByTimeAsync(TURN_POLL_INTERVAL_MS)
+    await flushPromises()
+
+    expect(sendButton().attributes('aria-disabled')).toBeUndefined()
+    expect(wrapper!.find('[data-testid="inia-busy"]').exists()).toBe(false)
+  })
+
+  it('starts a conversation before the first message when the analyst has none', async () => {
+    conversations = []
+    onPost = request => {
+      if (request.url === CONVERSATIONS_URL) {
+        conversations = [summary()]
+        return { status: 201, data: conversations[0] }
+      }
+      const created = turn({ id: 'turn-new', message: (request.body as { message: string }).message, status: 'waiting', answer: null, completedAt: null })
+      thread = conversationOf(created)
+      return { status: 202, data: created }
+    }
+    await mountPanel()
+
+    await typeAndPressEnter('First question')
+
+    expect(posts().map(request => request.url)).toEqual([CONVERSATIONS_URL, MESSAGES_URL])
+    expect(wrapper!.findAll('[data-testid="inia-turn"]')).toHaveLength(1)
+  })
+
+  it('shows focus on the field as a one pixel colour change, not a glow', () => {
+    const focused = cssRules(sourceOf('components/organisms/IniaPanel/IniaPanel.vue')).filter(rule =>
+      rule.selector.includes('.inia-panel__field:focus-within'),
+    )
+
+    expect(focused.map(rule => rule.declarations.get('border-color'))).toEqual(['var(--ring)'])
+    expect(focused.some(rule => rule.declarations.has('box-shadow'))).toBe(false)
   })
 })
 

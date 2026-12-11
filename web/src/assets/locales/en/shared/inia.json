@@ -1,5 +1,6 @@
 {
   "button": "Inia",
+  "buttonToReview": "Inia · {count} to review | Inia · {count} to review",
   "shortcutApple": "⌘K",
   "shortcutOther": "Ctrl K",
   "back": "Report",
@@ -17,7 +18,6 @@
     "example3": "What does the report leave out that the documents cover?",
     "box": "Ask, or tell Inia what to change",
     "boxHere": "Ask, or say what to change here",
-    "hint": "Enter to send, Shift+Enter for a new line",
     "resize": "Resize Inia's panel"
   },
   "place": {
@@ -28,14 +28,27 @@
   },
   "askAboutThis": "Ask Inia about this",
   "thread": {
-    "send": "Send",
-    "busy": "Inia is still working on the last message on this report. Send yours when its answer arrives.",
+    "action": {
+      "send": "Send",
+      "sending": "Sending",
+      "stop": "Stop",
+      "stopping": "Stopping"
+    },
+    "actionTitle": {
+      "send": "Send (Enter)",
+      "sending": "Sending your message",
+      "stop": "Stop the answer",
+      "stopping": "Stopping the answer"
+    },
+    "busyLine": {
+      "sending": "Sending your message to Inia.",
+      "answering": "Inia is answering. Stop it, or wait to send.",
+      "stopping": "Stopping the message.",
+      "elsewhere": "Inia is answering in another of your conversations."
+    },
     "sending": "Sending",
     "waiting": "Waiting to start",
     "starting": "Starting",
-    "stop": "Stop",
-    "stopping": "Stopping the message.",
-    "stoppedBy": "Stopped by {name} before Inia answered. Send it again to ask Inia.",
     "tryAgain": "Try again",
     "tryAgainFor": "Try again: {message}",
     "answered": "Inia answered.",
@@ -51,8 +64,70 @@
     "stepsCount": "{count} step | {count} steps",
     "stepsSummary": "{count} step · {duration} | {count} steps · {duration}"
   },
+  "conversations": {
+    "title": "Conversations",
+    "new": "New conversation",
+    "startedNew": "Started a new conversation. Inia will not read your other conversations.",
+    "switched": "Opened the conversation. Your next message continues it.",
+    "newFailed": "Inia could not start a new conversation. Select New conversation again.",
+    "yoursOnly": "Only you can see your conversations with Inia about this report. Open one to continue it.",
+    "back": "Back to the conversation",
+    "empty": "No messages yet",
+    "started": "Started {date}",
+    "messages": "{count} message | {count} messages",
+    "answering": "Inia is answering",
+    "open": "Open now"
+  },
   "answer": {
     "quoted": "\"{quote}\"",
     "table": "Table {number} in Inia's answer to message {message}"
+  },
+  "changes": {
+    "step": "Change {number} of {count} in the text",
+    "previous": "Previous change",
+    "next": "Next change",
+    "removed": "removed:",
+    "added": "added:",
+    "why": "Why",
+    "whyFor": "Why Inia changed {place}",
+    "stale": "Changed since Inia proposed this.",
+    "staleReason": {
+      "handEdit": "The paragraph was edited by hand.",
+      "restore": "An earlier version of the paragraph was put back.",
+      "otherSet": "Other changes from Inia to the paragraph were accepted."
+    },
+    "staleCard": "The report changed since Inia proposed this, so these changes cannot be accepted. Ask Inia to redo them on the current text, or discard them.",
+    "incomplete": "Inia stopped before it finished these changes, so they cannot be accepted. Discard them, or ask Inia again.",
+    "summary": "Changes to {count} paragraph are marked in the report. | Changes to {count} paragraphs are marked in the report.",
+    "details": "Details",
+    "placesLabel": "Changed paragraphs",
+    "figures": "{before} to {after}",
+    "figuresAdded": "Adds {after}",
+    "figuresRemoved": "Removes {before}",
+    "kind": {
+      "fromYou": "From you",
+      "fromDocument": "From the document",
+      "reworded": "Reworded"
+    },
+    "source": "{figure}: {where}",
+    "sourceFromYou": "{figure}: from you in this conversation",
+    "explanation": "Inia's explanation:",
+    "dataDownload": "The report's data download keeps the figures from the original run.",
+    "accept": "Accept changes",
+    "discard": "Discard",
+    "redo": "Ask Inia to redo",
+    "undo": "Undo",
+    "accepted": "Accepted {count} change. | Accepted {count} changes.",
+    "discarded": "Discarded. Nothing changed.",
+    "restored": "Undone. The text is back as it was before.",
+    "failed": "Your choice was not saved. Try again.",
+    "page": "page {page}",
+    "unreached": "Your choice did not reach Inia. Check your connection, then try again.",
+    "working": "Inia is still answering in this conversation. Accept these changes when it has answered.",
+    "detailsFor": "Details of the changes for “{request}”",
+    "acceptFor": "Accept changes for “{request}”",
+    "discardFor": "Discard the changes for “{request}”",
+    "undoFor": "Undo the changes for “{request}”",
+    "redoFor": "Ask Inia to redo “{request}”"
   }
 }

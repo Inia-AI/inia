@@ -5,9 +5,11 @@ using IniaAi.Configuration.Platform;
 namespace IniaAi.Application.ReportAgent;
 
 /// <summary>
-/// Inia's conversations: one per report, shared by everyone in the report's organization, kept
-/// for the report's life and deleted with it. A message sent while another is waiting or running
-/// is refused, so two messages of one report never run at once, at most
+/// Inia's conversations: each analyst's own about a report, which nobody else reads, admins
+/// included. An analyst may hold several about one report and continue any of them; every one
+/// is kept for the report's life and deleted with it. A message sent while another of the same
+/// analyst's about the report is waiting or running is refused, so two analysts can ask about
+/// one report at once but one analyst's messages about it never run side by side. At most
 /// <see cref="ReportAgentSettings.MaxRunningTurnsPerDeployment"/> run on the deployment, and at most
 /// <see cref="ReportAgentSettings.MaxRunningTurnsPerOrganization"/> of them for one organization. A
 /// user has no cap of their own: a message over either cap waits.
@@ -23,6 +25,12 @@ public static class ReportAgentConversation
     /// </summary>
     public const int EVIDENCE_RETENTION_DAYS = 7;
 
+    /// <summary>The user's conversations about the report of run <paramref name="executionId"/>.</summary>
+    public static AgentConversationScope Scope(string organizationId, string userId, string executionId)
+    {
+        return new AgentConversationScope(organizationId, userId, PURPOSE, executionId);
+    }
+
     public static AgentConversationPolicy Policy(ReportAgentSettings settings)
     {
         return new AgentConversationPolicy(
@@ -30,7 +38,6 @@ public static class ReportAgentConversation
             MaxRunningTurnsPerUser: null,
             settings.Limits().TurnDeadline)
         {
-            SharedBySubject = true,
             EndsWhenIdle = false,
             RefusesWhileBusy = true,
             MaxRunningTurnsPerDeployment = settings.MaxRunningTurnsPerDeployment,

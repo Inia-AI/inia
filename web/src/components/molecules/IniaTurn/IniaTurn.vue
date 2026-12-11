@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Check, ChevronDown, MapPin } from '@lucide/vue'
 import AgentPresenceDot from '@/components/atoms/AgentPresenceDot/AgentPresenceDot.vue'
 import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
+import IniaProposalSet from '@/components/molecules/IniaProposalSet/IniaProposalSet.vue'
 import { Button } from '@/components/ui/button'
 import { isTurnInFlight, type ReportTurn, type ReportTurnStatus } from '@/api/reportConversation/schema'
 import { useFactTooltip } from '@/composables/useFactTooltip'
@@ -18,6 +19,7 @@ import {
   workingLineOf,
   type IniaPlace,
 } from '@/lib/iniaWorkspace'
+import { turnElementId } from '@/lib/proposalSets'
 import { vSafeHtml } from '@/lib/safeHtml'
 import { formatDurationMs, formatTime, parseServerDate } from '@/lib/utils'
 
@@ -26,35 +28,25 @@ const REVEAL_STAGGER_LIMIT = 12
 
 const {
   turn,
-  sender = null,
   placeLabel = null,
-  canStop = false,
-  stopping = false,
   canTryAgain = false,
   busyId = null,
 } = defineProps<{
   turn: Partial<Omit<ReportTurn, 'status'>> & { message: string; status: ReportTurnStatus | 'sending' }
-  sender?: string | null
   placeLabel?: string | null
-  canStop?: boolean
-  stopping?: boolean
   canTryAgain?: boolean
   busyId?: string | null
 }>()
 
-const emit = defineEmits<{ stop: []; tryAgain: []; openPlace: [place: IniaPlace, opener: HTMLElement] }>()
+const emit = defineEmits<{ tryAgain: []; openPlace: [place: IniaPlace, opener: HTMLElement] }>()
 
 const { t } = useI18n()
-const stoppingId = useId()
 const stepsId = useId()
 const answer = useTemplateRef<HTMLElement>('answer')
 useFactTooltip(answer)
 
 const inFlight = computed(() => turn.status === SENDING || isTurnInFlight(turn.status))
 const ended = computed(() => !inFlight.value && turn.status !== 'completed')
-const reasonLine = computed(() =>
-  turn.status === 'cancelled' && turn.stoppedBy ? t('shared.inia.thread.stoppedBy', { name: turn.stoppedBy }) : turn.reason,
-)
 
 const place = computed(() => (turn.place ? placeOfTurn(turn.place) : null))
 const placeText = computed(() => placeLabel ?? (turn.place ? describePlace(t, placeOfTurn(turn.place), whereOfTurn(turn.place)) : null))
@@ -130,10 +122,10 @@ const openPlace = (event: MouseEvent) => {
 </script>
 
 <template>
-  <li class="inia-turn" data-testid="inia-turn">
+  <li :id="turn.id ? turnElementId(turn.id) : undefined" class="inia-turn" tabindex="-1" data-testid="inia-turn">
     <div class="inia-turn__you">
       <p class="inia-turn__meta">
-        <span class="inia-turn__who" data-testid="inia-turn-sender">{{ sender ?? t('shared.inia.thread.you') }}</span>
+        <span class="inia-turn__who" data-testid="inia-turn-sender">{{ t('shared.inia.thread.you') }}</span>
         <time v-if="sentTime && turn.createdAt" :datetime="turn.createdAt">{{ sentTime }}</time>
       </p>
       <template v-if="placeText">
@@ -156,21 +148,7 @@ const openPlace = (event: MouseEvent) => {
           <time v-if="!inFlight && answeredTime && turn.completedAt" :datetime="turn.completedAt">{{ answeredTime }}</time>
         </p>
         <div class="inia-turn__head-end">
-          <template v-if="inFlight">
-            <span class="inia-turn__timer" data-testid="inia-turn-timer">{{ t('shared.inia.thread.workingFor', { duration: elapsed }) }}</span>
-            <Button
-              v-if="canStop && turn.status !== SENDING"
-              type="button"
-              variant="outline"
-              size="sm"
-              :disabled="stopping"
-              :aria-describedby="stopping ? stoppingId : undefined"
-              data-testid="inia-turn-stop"
-              @click="emit('stop')"
-            >
-              {{ t('shared.inia.thread.stop') }}
-            </Button>
-          </template>
+          <span v-if="inFlight" class="inia-turn__timer" data-testid="inia-turn-timer">{{ t('shared.inia.thread.workingFor', { duration: elapsed }) }}</span>
           <button
             v-else-if="steps.length"
             type="button"
@@ -185,7 +163,6 @@ const openPlace = (event: MouseEvent) => {
           </button>
         </div>
       </div>
-      <p v-if="stopping && canStop && inFlight" :id="stoppingId" class="inia-turn__stopping">{{ t('shared.inia.thread.stopping') }}</p>
       <ol
         v-if="showsSteps && shownSteps.length"
         :id="stepsId"
@@ -210,18 +187,19 @@ const openPlace = (event: MouseEvent) => {
         :data-citations="citationsJson"
         data-testid="inia-turn-answer"
       ></div>
+      <IniaProposalSet v-if="turn.proposalSet && turn.id" :set="turn.proposalSet" :turn-id="turn.id" />
       <template v-if="ended">
-        <p class="inia-turn__reason" data-testid="inia-turn-reason">{{ reasonLine }}</p>
+        <p class="inia-turn__reason" data-testid="inia-turn-reason">{{ turn.reason }}</p>
         <div v-if="canTryAgain">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            :disabled="!!busyId"
+            :aria-disabled="busyId ? 'true' : undefined"
             :aria-describedby="busyId ?? undefined"
             :aria-label="t('shared.inia.thread.tryAgainFor', { message: shortQuote(turn.message) })"
             data-testid="inia-turn-try-again"
-            @click="emit('tryAgain')"
+            @click="busyId || emit('tryAgain')"
           >
             {{ t('shared.inia.thread.tryAgain') }}
           </Button>
@@ -236,6 +214,11 @@ const openPlace = (event: MouseEvent) => {
   display: grid;
   gap: 14px;
   min-width: 0;
+}
+
+.inia-turn--flash .inia-turn__message {
+  box-shadow: 0 0 0 2px var(--ring);
+  transition: box-shadow 0.2s ease;
 }
 
 .inia-turn__you {
@@ -355,10 +338,6 @@ button.inia-turn__place:hover span {
   transform: rotate(180deg);
 }
 
-.inia-turn__stopping {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
 
 .inia-steps {
   display: grid;

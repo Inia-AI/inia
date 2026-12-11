@@ -1,10 +1,8 @@
 using System.Text.Json;
-using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common.Interfaces.Services.AgentRuntime.Activity;
 using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.ReportAgent;
-using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.WebApi.Contracts.Responses.WorkflowReports;
 using Microsoft.EntityFrameworkCore;
@@ -12,10 +10,10 @@ using Microsoft.EntityFrameworkCore;
 namespace IniaAi.Application.ReportAgent;
 
 /// <summary>
-/// A report conversation's turns as the API returns them: each with its sender, its place, how
-/// it stands or ended with a plain reason and, for a stopped one, who stopped it, Inia's sanitised
-/// answer and citations once it completed, and its steps: those so far while it runs, all of them
-/// once it settled, with the newest as the step line.
+/// A report conversation's turns as the API returns them: each with its place, how it stands or
+/// ended with a plain reason, Inia's sanitised answer and citations once it completed, its steps:
+/// those so far while it runs, all of them once it settled, with the newest as the step line, and
+/// the set of changes Inia proposed once the request settled.
 /// </summary>
 public sealed class ReportAgentTurnViews
 {
@@ -35,14 +33,14 @@ public sealed class ReportAgentTurnViews
     public const string REFUSED_ON_PARAGRAPH_REASON = "Inia declined this message. Reword it, or edit the paragraph yourself with the pencil beside it.";
 
     private readonly IUserDataUnitOfWork _userData;
-    private readonly IUserDisplayNameResolver _names;
     private readonly IAgentRunActivityFeed _feed;
+    private readonly ReportProposalSetViews _sets;
 
-    public ReportAgentTurnViews(IUserDataUnitOfWork userData, IUserDisplayNameResolver names, IAgentRunActivityFeed feed)
+    public ReportAgentTurnViews(IUserDataUnitOfWork userData, IAgentRunActivityFeed feed, ReportProposalSetViews sets)
     {
         _userData = userData;
-        _names = names;
         _feed = feed;
+        _sets = sets;
     }
 
     public async Task<List<ReportAgentTurnDto>> ViewsAsync(
@@ -56,10 +54,11 @@ public sealed class ReportAgentTurnViews
             .AsNoTracking()
             .Where(row => row.ConversationId == conversation.Id && ids.Contains(row.TurnId))
             .ToDictionaryAsync(static row => row.TurnId, StringComparer.Ordinal, cancellationToken);
-        HashSet<string> stoppers = await StoppersInOrganizationAsync(conversation.OrganizationId, turns, cancellationToken);
-        IReadOnlyDictionary<string, string> names = await _names.ResolveAsync(
-            [.. turns.Select(static turn => turn.UserId), .. stoppers], cancellationToken);
         IReadOnlyList<AgentRunActivityEntry> live = _feed.SnapshotForConversation(conversation.OrganizationId, conversation.Id);
+        Dictionary<string, string> joined = rows.Values
+            .Where(static row => row.ProposalSetId is not null)
+            .ToDictionary(static row => row.TurnId, static row => row.ProposalSetId!, StringComparer.Ordinal);
+        Dictionary<string, ReportProposalSetDto> sets = await _sets.ByTurnAsync(conversation.Id, ids, joined, cancellationToken);
 
         return [.. turns.OrderBy(static turn => turn.Number).Select(turn =>
         {
@@ -74,19 +73,17 @@ public sealed class ReportAgentTurnViews
             {
                 Id = turn.Id,
                 Number = turn.Number,
-                SenderId = turn.UserId,
-                SenderName = names.GetValueOrDefault(turn.UserId) ?? turn.UserId,
                 Message = turn.UserMessage,
                 Place = place,
                 Status = status,
                 Reason = ReasonOf(status, turn.LimitReached, place),
-                StoppedBy = StoppedByOf(turn, stoppers) is string stopper ? names.GetValueOrDefault(stopper) : null,
                 Answer = completed ? turn.AnswerMarkdown : null,
                 Citations = completed && row?.CitationsJson is string citations
                     ? JsonSerializer.Deserialize<List<ReportAgentCitationDto>>(citations, JsonSerializerOptions.Web) ?? []
                     : [],
                 Step = steps.LastOrDefault(),
                 Steps = steps,
+                ProposalSet = turn.Status.IsInFlight() ? null : sets.GetValueOrDefault(turn.Id),
                 CreatedAt = turn.CreatedAt,
                 CompletedAt = turn.CompletedAt,
             };
@@ -105,45 +102,6 @@ public sealed class ReportAgentTurnViews
             _ when turn.LimitReached is not null => STOPPED_AT_CAP,
             _ => FAILED,
         };
-    }
-
-    /// <summary>
-    /// The users who stopped a turn and belong to the conversation's organization, so a name from
-    /// another organization, such as a platform operator's, is never shown.
-    /// </summary>
-    private async Task<HashSet<string>> StoppersInOrganizationAsync(
-        string organizationId,
-        IReadOnlyList<AgentConversationTurn> turns,
-        CancellationToken cancellationToken)
-    {
-        List<string> stopperIds = [.. turns.Select(static turn => turn.StoppedByUserId).OfType<string>().Distinct(StringComparer.Ordinal)];
-        if (stopperIds.Count == 0)
-        {
-            return [];
-        }
-
-        List<string> members = await _userData.Repository<User>()
-            .GetAll()
-            .AsNoTracking()
-            .Where(user => stopperIds.Contains(user.Id)
-                && (user.OrganizationId == organizationId || user.UserOrganizations.Any(membership => membership.OrganizationId == organizationId)))
-            .Select(static user => user.Id)
-            .ToListAsync(cancellationToken);
-        return [.. members];
-    }
-
-    /// <summary>
-    /// The user who stopped a turn a stop request cancelled, when they belong to the organization.
-    /// A turn cancelled any other way, such as by a restart, names nobody.
-    /// </summary>
-    private static string? StoppedByOf(AgentConversationTurn turn, HashSet<string> stoppers)
-    {
-        return turn.Status == AgentConversationTurnStatus.Cancelled
-            && turn.Error == AgentConversationTurnErrors.CANCELLED
-            && turn.StoppedByUserId is string stopper
-            && stoppers.Contains(stopper)
-                ? stopper
-                : null;
     }
 
     private static string? ReasonOf(string status, AgentConversationTurnLimit? limit, ReportAgentPlaceDto? place)

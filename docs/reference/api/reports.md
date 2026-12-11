@@ -411,12 +411,12 @@ PUT /api/v{version}/workflow-reports/{id}/sections/{sectionId}
 
 Updates the editable fields of a report paragraph. A field left out or `null` stays as it is.
 
-Every paragraph write, this one, the paragraph delete and the section delete, goes through one writer (`ReportParagraphWriter`):
+Every paragraph write, this one, the paragraph delete, the section delete, Inia's Accept and Undo, and a restore from History, goes through one writer (`ReportParagraphWriter`):
 
 - **Base check.** Inside one transaction the writer locks the paragraph's row, reads it again and compares the hash of its `content` with `baseSha256`. When they differ, someone changed the paragraph after the client read it: the write is refused with `409` and writes nothing. A second writer that read the same text waits for the first, then reads the first's text and is refused. Without `baseSha256` the write goes ahead, so an older client still works. The base covers `content` only, so a heading edit sends the same base as a body edit.
 - **Removed.** A write to a paragraph that was removed answers `404` with the code `ReportParagraph.Removed`; for an edit its `title` reads "This paragraph was removed, so your edit was not saved. Copy your text before you close the editor." A paragraph whose section or report was removed is not found.
 - **HTML check.** `title`, `subtitle` and `content` are stored as the web app's report viewer shows them, so no visible character is lost (`ReportHtml.Clean`, after the length and nesting checks and before the row is locked). Every tag outside the report allowlist is escaped and stored as text, as the viewer already shows it: `<sup>`, `<Company name>`, an autolink `<https://...>`, and `<script>`, `<iframe>` or `<select>` too. So is a `<` left open at the end, as in `"rated <BBB- were excluded"`. HtmlSanitizer then drops what the viewer drops: comments, event attributes and `srcset`, a style that names a resource, an image address that is neither relative to the app nor an inline `data:image/` picture, and a link address other than http, https, mailto, tel or a relative path. When it drops nothing, the text is stored as sent, with only those tags escaped, so Markdown keeps its form. Nesting counts the allowlisted tags a browser keeps open, so text nested more than 512 deep answers `400`.
-- **Citations.** A numerical citation whose `<fact id>` marker is no longer in `content` is dropped; broad citations stay.
+- **Citations.** A numerical citation whose `<fact id>` marker is no longer in `content` is dropped; broad citations stay. The revision records each citation it dropped, so an Undo or a restore whose text brings the marker back brings the citation back too.
 - **Revision.** Each write appends one `ReportParagraphRevision` with the title, subtitle and content before and after, in the same transaction ([UserData database](../database/user-data-database.md)).
 
 ```http
@@ -500,6 +500,65 @@ DELETE /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}?baseSha256
 - **404 Not Found**: Report paragraph not found, or already removed (`ReportParagraph.Removed`, "This paragraph was already removed. Open the report again to see its paragraphs.")
 - **409 Conflict**: The paragraph changed after the base the request names; nothing was deleted. The `title` reads "This paragraph changed after you opened it, so it was not removed. Read the newer text, then remove it again if you still want to."
 - **500 Internal Server Error**: Server error
+
+### List a Paragraph's Versions
+
+```http
+GET /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}/versions
+```
+
+The paragraph's **History**: every version of its text, newest first. Version 1 is the text before
+the first recorded write, and each write that changed the text adds the next version: a hand edit, an accepted set of
+Inia's, the Undo of one, or a restore from History. A heading edit and a delete change no text and
+add no version. Revisions are only ever appended, so a version keeps its number.
+
+| Field | Description |
+|---|---|
+| `number` | The version's number |
+| `kind` | `original` or `earliest` for version 1, then `hand`, `accept`, `undo` or `restore` |
+| `by` | The name of the user who made it; `null` for version 1 or a user no longer found |
+| `at` | When it was made (UTC); for version 1, when the run wrote the paragraph |
+| `content` | The paragraph's text in this version |
+| `request` | For `accept`, the analyst's request to Inia that led to the set |
+| `restoredVersion` | For `restore`, the number of the version it made current |
+| `current` | `true` for the newest version, the paragraph's current text |
+
+Version 1 is `original`, the run's text, only when the paragraph was written after its
+organization's first revision: every write since then is recorded. A paragraph written before that
+may hold a hand edit made before revisions were kept, so its version 1 is `earliest`, the earliest
+text kept, shown as "Earliest kept text".
+
+**Response**: **200** with the list; **403** when the report's content is hidden; **404** when the
+paragraph is not in this report and run of the caller's organization.
+
+### Restore a Paragraph Version
+
+```http
+POST /api/v{version}/workflow-reports/{id}/paragraphs/{paragraphId}/versions/{number}/restore
+```
+
+```json
+{ "baseSha256": "3f1c0b6e0d2a4c8e9b7f5a1d2c3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f6" }
+```
+
+The body is optional: an empty body, or `{}`, restores without the base check.
+
+Makes version `number` the paragraph's text through the paragraph writer, with a revision of
+origin restore that names the version, and answers **204**. The text goes back exactly as that
+version had it, a numerical citation whose marker it brings back comes back, and the restore
+becomes the newest version, so nothing is lost. An open set of Inia's that changes the paragraph
+goes stale with `staleReason` `restore`. Restoring the text the paragraph already has writes nothing
+and answers 204. `baseSha256` is optional and works as for [Update Report Paragraph](#update-report-paragraph).
+Who may call it is as for a hand edit: any analyst of the organization.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | | `number` is below 1 ("There is no version 0 of a paragraph. Open History again and choose a version from its list.") |
+| 403 | | The report's content is hidden |
+| 404 | | The paragraph is not in this report and run of the caller's organization |
+| 404 | `ReportParagraph.Removed` | The paragraph was removed ("This paragraph was removed, so nothing was restored. Open the report again to see its paragraphs.") |
+| 404 | `ReportParagraph.VersionNotFound` | No such version ("This version is not in the paragraph's history. Open History again to see its versions.") |
+| 409 | `ReportParagraph.Changed` | The text changed after the base sent ("This paragraph changed after you opened its history, so nothing was restored. Read the newest version, then restore again if you still want to."); the body carries the current `baseSha256` |
 
 ### Export Report
 
@@ -711,19 +770,40 @@ GET /api/v{version}/workflow-types/{workflowTypeId}/feedback
 
 Inia answers questions about a completed report and proposes changes to its paragraphs: the
 feature, what a message stages and what Inia never sees are on [Inia on a Report](../../features/report-agent.md).
-These five routes are its API. Each
+These seven routes are its API. Each
 carries the report-content gate of the other report routes, answers 404 for a report of another
-organization, and carries no role gate: anyone who may read the report may send and read; stopping
-a message is the sender's, or an admin's. A route logs
-the organization, user, run and message ids, never a message or an answer.
+organization, and carries no role gate: anyone who may read the report may ask. Every conversation
+is its analyst's own, and an analyst may hold several about one report and continue any of them:
+each route acts only on the caller's conversations about the report, and another user's
+conversation or message answers 404, an admin's request included. A route logs the organization,
+user, run and conversation ids, never a message or an answer.
+
+### List the Caller's Conversations
+
+#### `GET /api/v1/workflow-reports/{id}/conversations`
+
+The caller's conversations about the report, newest first, each as
+`ReportAgentConversationSummaryDto`: `id`, `firstMessage` (its first 200 characters; null before its first message),
+`messageCount`, `startedAt`, and `answering`, whether a message of it waits or runs. Empty before
+the caller's first conversation.
+
+### Start a New Conversation
+
+#### `POST /api/v1/workflow-reports/{id}/conversations`
+
+Opens a new, empty conversation for the caller and answers **201** with its summary. When their
+newest conversation has no message yet, it answers with that one instead. Every conversation the
+caller already holds stays, and they can go back to it and continue it. A message of any of the
+caller's conversations about the report that waits or runs refuses it with 409
+(`AgentConversation.StillAnswering`): wait for the answer or stop it first.
 
 ### Send a Message
 
-#### `POST /api/v1/workflow-reports/{id}/conversation/messages`
+#### `POST /api/v1/workflow-reports/{id}/conversations/{conversationId}/messages`
 
-Records the message as the next turn of the report's one conversation, opening it on the first
-message, and answers **202 Accepted** with the message as `ReportAgentTurnDto` (below). The answer
-arrives on the conversation route.
+Records the message as the next turn of the named conversation, one of the caller's about the
+report, and answers **202 Accepted** with the message as `ReportAgentTurnDto` (below). The answer
+arrives on the conversation route. Sending to an older conversation continues it.
 
 ```json
 {
@@ -745,33 +825,33 @@ Refusals, as problem details with the code:
 |---|---|---|
 | 400 | validation | The message is empty or too long, or the place names both or neither of a paragraph and a document, a document without a page, or no selected text |
 | 400 | `ReportAgent.ParagraphNotFound`, `ReportAgent.DocumentNotFound`, `ReportAgent.PageNotFound` | The place is not this report's paragraph, not this run's document (or one hidden from the report's outputs), or not a page of the document |
-| 400 | `ReportAgent.ProposalSetNotOpen` | `proposalSetId` names no open set of this report: it was accepted, discarded or went stale |
+| 400 | `ReportAgent.ProposalSetNotOpen` | `proposalSetId` names no open set of this conversation: it was accepted, discarded or went stale, or it belongs to another conversation |
 | 403 | `ReportAgent.Off` | Inia is not switched on (`ReportAgent:Enabled` and `AgentRuntime:Enabled`) |
 | 404 | `ReportAgent.ReportNotFound` | No report of this run in the caller's organization |
+| 404 | `AgentConversation.NotFound` | The conversation is not one of the caller's about this report |
 | 409 | `ReportAgent.RunNotCompleted` | The run has not completed (`Draft` or `Confirmed`) |
-| 409 | `AgentConversation.AlreadyRunning` | Another message of this report waits or runs |
+| 409 | `AgentConversation.AlreadyRunning` | A message of any of the caller's conversations about this report waits or runs: one analyst runs one message at a time on a report, also across servers. The message reads "Inia is still answering your message in this or another of your conversations on this report. Wait for its answer or stop it, then send this one." Another analyst's message on the same report does not block it |
 | 409 | `ReportAgent.DailySpendCapReached`, `ReportAgent.MonthlySpendCapReached` | The organization's Inia spend today or this month, counting each waiting or running message at its ceiling, leaves no room for one more; the message says when the cap resets ([spending caps](../../features/report-agent.md#spending-caps)) |
 
 A message over the deployment's running cap is accepted and waits; it is never refused for it.
 
 ### Get the Conversation
 
-#### `GET /api/v1/workflow-reports/{id}/conversation`
+#### `GET /api/v1/workflow-reports/{id}/conversations/{conversationId}`
 
-The report's conversation (`ReportAgentConversationDto`): `executionId`, `enabled` (whether Inia
-takes messages on the deployment) and `turns`, every message oldest first. Before the first message
-`turns` is empty. The conversation can be read while Inia is off.
+One of the caller's conversations about the report (`ReportAgentConversationDto`): `id`,
+`executionId`, `enabled` (whether Inia takes messages on the deployment) and `turns`, every message
+oldest first; empty before its first message. Another user's conversation, or one about another
+report, answers 404 (`AgentConversation.NotFound`). The conversation can be read while Inia is off.
 
 Each message (`ReportAgentTurnDto`):
 
 | Field | Meaning |
 |---|---|
 | `id`, `number` | The message and its place in the conversation, counting from one |
-| `senderId`, `senderName` | Who sent it; the name falls back to the id when the user no longer exists |
 | `message`, `place` | What was asked, and the place it pointed at, named as the analyst sees it (`section` and `subheading`, or `document` and `page`) with the `quote` |
 | `status` | `waiting` (for a slot), `running`, `completed`, `failed`, `cancelled`, `stoppedAtCap` (stopped at its spending or time limit, which `reason` names), or `refused` (the model declined the message; `reason` names the pencil beside the paragraph when the message pointed at one) |
 | `reason` | Why it did not complete, in plain words with the next step; null when it completed or is in flight |
-| `stoppedBy` | For a `cancelled` message that a stop request ended, the name of the user who stopped it, the sender or an admin; null when that user is not of the report's organization or no longer exists, and for every other message |
 | `answer` | Inia's answer as Markdown, with no link, image or HTML; null until it completes |
 | `citations[]` | Each citation the answer prints: `text` as printed, `quote`, `document` (without the backticks, brackets or bold Inia may put around it; empty for a citation that named only a page and did not resolve), `page`, and the `documentId`, `pageId` and `pageNumber` it resolved to, null when the quoted line is on no page of the run |
 | `step` | What Inia is doing now, or did last, in plain words, such as "Reading FOCUS Part II.pdf, page 14"; the last of `steps` |
@@ -783,7 +863,7 @@ A set (`ReportProposalSetDto`):
 
 | Field | Meaning |
 |---|---|
-| `id` | The set, for Accept and Discard |
+| `id` | The set, for Accept, Discard and Undo |
 | `state` | `open`, `accepted`, `discarded`, `stale` or `restored` |
 | `staleReason` | Why a stale set can no longer be accepted: `handEdit` (a hand edit or removal of one of its paragraphs), `restore`, or `otherSet` (another set that changed one of its paragraphs was accepted); null unless stale |
 | `version` | Send it with Accept |
@@ -795,7 +875,7 @@ The gate's findings on a set join this model with the check gate.
 
 ### Accept a Set
 
-#### `POST /api/v1/workflow-reports/{id}/conversation/sets/{setId}/accept`
+#### `POST /api/v1/workflow-reports/{id}/proposal-sets/{setId}/accept`
 
 ```json
 { "version": "f2323578...", "confirmed": false }
@@ -812,7 +892,7 @@ Each write records a revision with the analyst's request, Inia's explanation, a 
 shown, and each figure's source. Another open set that changes one of the same paragraphs goes
 stale. The report, its Word download and its Markdown download hold the new text at once. Accepting
 the same version again writes nothing and answers 204. `confirmed` is needed only when the set has a
-`headlineWarning`. Every write of a set (a change added, Accept, Discard, going stale) gives it a new
+`headlineWarning`. Every write of a set (a change added, Accept, Discard, Undo, going stale) gives it a new
 `version`.
 
 | Status | Code | When |
@@ -820,7 +900,7 @@ the same version again writes nothing and answers 204. `confirmed` is needed onl
 | 400 | validation | No `version` |
 | 400 | `ReportProposalSet.NeedsConfirmation` | The set has a headline warning and `confirmed` is false |
 | 404 | `ReportProposalSet.NotFound` | No such set on this report in the caller's organization, or another analyst sent the request that made it |
-| 409 | `ReportProposalSet.Changed` | "The report changed since this was proposed": a paragraph changed (the message names it by its subheading) or was removed, or the set went stale; nothing is written |
+| 409 | `ReportProposalSet.Changed` | "The report changed since this was proposed": a paragraph changed (the message names it by section and subheading) or was removed, or the set went stale; nothing is written |
 | 409 | `ReportProposalSet.Revised` | The set is open but Inia added to it after the analyst opened it (**Update it too**): open the conversation again, review, then accept |
 | 409 | `ReportProposalSet.Incomplete` | A message that adds to the set failed or was stopped: the set stays open, to be discarded or asked again |
 | 409 | `ReportProposalSet.InProgress` | A message that adds to the set still waits or runs |
@@ -829,24 +909,42 @@ the same version again writes nothing and answers 204. `confirmed` is needed onl
 
 ### Discard a Set
 
-#### `POST /api/v1/workflow-reports/{id}/conversation/sets/{setId}/discard`
+#### `POST /api/v1/workflow-reports/{id}/proposal-sets/{setId}/discard`
 
 Closes an open or stale set without writing the report and answers **204**. Only the analyst who
 sent the request that made the set may discard it; anyone else gets 404; discarding it again also
 answers 204. A set already accepted answers 409 (`ReportProposalSet.Accepted`); another
 organization's set answers 404.
 
+### Undo an Accepted Set
+
+#### `POST /api/v1/workflow-reports/{id}/proposal-sets/{setId}/restore`
+
+Undoes an accepted set and answers **204**. This is **Undo** in the workspace. In one transaction
+it locks the set's paragraphs and then the set, checks that every paragraph still holds the text the
+Accept wrote, and writes back each paragraph's text from before the Accept through the paragraph
+writer, with a revision of origin undo. No revision is deleted. Another open set that changes one
+of the same paragraphs goes stale with `staleReason` `restore`. The set moves to `restored`, and the
+report and its Word and Markdown downloads hold the old text at once. Only the analyst who sent the
+request that made the set may undo it; anyone else gets 404. Undoing a restored set again writes
+nothing and answers 204. A numerical citation whose marker the accepted text removed comes back with
+the old text.
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `ReportProposalSet.NotFound` | No such set on this report in the caller's organization, or another analyst sent the request that made it |
+| 409 | `ReportProposalSet.NotAccepted` | The set is open, stale or discarded, so there is nothing to undo |
+| 409 | `ReportProposalSet.ChangedAfterAccept` | A paragraph changed after the Accept, or was removed ("was removed after these changes were accepted, so nothing was undone"); the message names it by section and subheading, and nothing is written |
+
 ### Stop a Message
 
-#### `POST /api/v1/workflow-reports/{id}/conversation/messages/{messageId}/cancel`
+#### `POST /api/v1/workflow-reports/{id}/conversations/{conversationId}/messages/{messageId}/cancel`
 
-Stops a message that waits or runs and answers **204**. The sender stops their own message; an
-`Admin` or `SuperAdmin` stops any message of the report. The caller is recorded as the one who
-stopped it, which the conversation shows as `stoppedBy`. What
-the message spent so far is recorded. A message that already ended is left as it is (204). A message
-that is not this report's, or that another user sent when the caller is not an admin, answers 404
-(`AgentConversation.NotFound`); one still starting on another
-server answers 409 (`AgentConversation.StartingElsewhere`).
+Stops one of the caller's own messages that waits or runs, in the named conversation about the
+report, and answers **204**. What the message spent so far is recorded. A message that already
+ended is left as it is (204). A message that is not one of the caller's in that conversation about
+this report answers 404 (`AgentConversation.NotFound`), an admin's request included; one still
+starting on another server answers 409 (`AgentConversation.StartingElsewhere`).
 
 ## Report Model
 

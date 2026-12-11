@@ -47,6 +47,7 @@
             </div>
             <div class="alert-sub">{{ $t('page.workflowExecutionLogs.clickToJump') }}</div>
           </div>
+          <p v-if="hasRefusal" class="refusal-explanation">{{ $t('shared.modelRefusal.explanation') }}</p>
 
           <div class="failed-list">
             <button
@@ -238,7 +239,9 @@ const groupedLogs = computed(() => {
   return grouped
 })
 
-const failedLogs = computed(() => logs.value.filter(log => log.status === 'Failed'))
+const failedLogs = computed(() => logs.value.filter(log => log.status === 'Failed' || !!log.refusalCategory))
+
+const hasRefusal = computed(() => failedLogs.value.some(log => !!log.refusalCategory))
 
 const variables = computed(() => executionData.value?.variables ?? {})
 
@@ -567,6 +570,13 @@ const toggleFullValues = (logId: string) => {
   color: var(--text-primary);
   font-weight: 700;
   font-size: 14px;
+}
+
+.refusal-explanation {
+  margin-bottom: var(--spacing-sm);
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .failure-refusal {

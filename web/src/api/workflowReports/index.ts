@@ -1,4 +1,4 @@
-import { computed, Ref } from 'vue'
+import { computed, MaybeRefOrGetter, Ref, toValue } from 'vue'
 import {
   useMutation,
   UseMutationReturnType,
@@ -20,6 +20,8 @@ export const WORKFLOW_REPORT_QUERY_KEYS = {
   sections: 'workflow-report-sections',
   dataOutputs: 'workflow-report-data-outputs',
   feedback: 'workflow-report-feedback',
+  paragraphVersions: 'workflow-report-paragraph-versions',
+  conversation: 'workflow-report-conversation',
 } as const
 
 export default class {
@@ -86,9 +88,33 @@ export default class {
         paragraphId: string
         params: UpdateReportParagraphRequest
       }) => this.service.updateReportParagraph(id, paragraphId, params),
-      onSettled: () => {
+      onSettled: (_data, _error, { id }) => {
         queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.sections] })
+        queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.conversation, id] })
       },
+    })
+  }
+
+  useGetParagraphVersions(id: string, paragraphId: MaybeRefOrGetter<string>, enabled: MaybeRefOrGetter<boolean>) {
+    return useQuery({
+      queryKey: computed(() => [WORKFLOW_REPORT_QUERY_KEYS.paragraphVersions, id, toValue(paragraphId)]),
+      queryFn: () => this.service.getParagraphVersions(id, toValue(paragraphId)),
+      enabled: computed(() => toValue(enabled) && !!toValue(paragraphId)),
+    })
+  }
+
+  useRestoreParagraphVersion() {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+      mutationFn: ({ id, paragraphId, number, baseSha256 }: { id: string; paragraphId: string; number: number; baseSha256?: string }) =>
+        this.service.restoreParagraphVersion(id, paragraphId, number, baseSha256),
+      onSettled: (_data, _error, { id, paragraphId }) =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.paragraphVersions, id, paragraphId] }),
+          queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.sections] }),
+          queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.conversation, id] }),
+        ]),
     })
   }
 
@@ -109,8 +135,9 @@ export default class {
     return useMutation({
       mutationFn: ({ id, paragraphId, baseSha256 }: { id: string; paragraphId: string; baseSha256?: string }) =>
         this.service.deleteReportParagraph(id, paragraphId, baseSha256),
-      onSettled: () => {
+      onSettled: (_data, _error, { id }) => {
         queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.sections] })
+        queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.conversation, id] })
       },
     })
   }

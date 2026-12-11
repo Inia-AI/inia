@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
 import { isApplePlatform } from '@/lib/iniaWorkspace'
 
+const { reviewCount = 0 } = defineProps<{ reviewCount?: number }>()
 const emit = defineEmits<{ open: [] }>()
 
 const { t } = useI18n()
@@ -12,6 +13,7 @@ const isApple = isApplePlatform()
 const shortcut = isApple ? t('shared.inia.shortcutApple') : t('shared.inia.shortcutOther')
 const keyShortcut = isApple ? 'Meta+K' : 'Control+K'
 const button = ref<HTMLButtonElement | null>(null)
+const label = computed(() => (reviewCount > 0 ? t('shared.inia.buttonToReview', { count: reviewCount }, reviewCount) : t('shared.inia.button')))
 
 defineExpose({ focus: () => button.value?.focus() })
 </script>
@@ -19,7 +21,7 @@ defineExpose({ focus: () => button.value?.focus() })
 <template>
   <button ref="button" type="button" class="inia-button focus-ring" :aria-keyshortcuts="keyShortcut" data-testid="inia-button" @click="emit('open')">
     <IniaMark />
-    <span>{{ t('shared.inia.button') }}</span>
+    <span>{{ label }}</span>
     <kbd class="inia-button__shortcut" aria-hidden="true">{{ shortcut }}</kbd>
   </button>
 </template>
@@ -42,6 +44,9 @@ defineExpose({ focus: () => button.value?.focus() })
   background: var(--primary);
   box-shadow: var(--shadow-panel);
   transition: background-color 0.15s ease-in-out;
+  --mark-tile: var(--primary-foreground);
+  --mark-ink: var(--primary);
+  --mark-dot: var(--mark-dot-inverse);
 }
 
 .inia-button:hover {

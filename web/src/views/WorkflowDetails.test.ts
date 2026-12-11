@@ -3,10 +3,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { WorkflowState } from '@/enums'
 
-const { executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, logsRef, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
+const { conversationRef, executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, getExecutionLogsMock, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
+  conversationRef: { value: null as unknown },
   tenantsRef: { value: null as unknown },
   routeRef: { value: null as unknown },
-  logsRef: { value: null as unknown },
+  getExecutionLogsMock: vi.fn(),
   refetchSectionsMock: vi.fn(),
   roles: { superAdmin: false },
   executionRef: { value: null as unknown },
@@ -27,8 +28,8 @@ vi.mock('@/api', async () => {
   executionRef.value = vueRef({ id: 'exec-1', workflowState: WorkflowState.Draft })
   sectionsRef.value = vueRef([])
   dataOutputsRef.value = vueRef([])
-  logsRef.value = vueRef([])
   tenantsRef.value = vueRef([])
+  conversationRef.value = vueRef(undefined)
   const noopQuery = () => ({ data: vueRef(undefined), isLoading: vueRef(false) })
   const noopMutation = () => ({ mutateAsync: vi.fn(), isPending: vueRef(false) })
   return {
@@ -58,13 +59,17 @@ vi.mock('@/api', async () => {
       Files: { useGetFile: noopMutation },
       WorkflowExecutions: {
         useCreateWorkflowExecution: noopMutation,
-        useGetWorkflowExecutionLogs: () => ({ data: logsRef.value, refetch: vi.fn() }),
+        useGetWorkflowExecutionLogs: getExecutionLogsMock,
       },
       Workflows: { useGetWorkflowSummaryByType: noopQuery },
       ReportConversation: {
-        useGetConversation: () => ({ data: vueRef(undefined), isError: vueRef(false), refetch: vi.fn() }),
+        useGetConversation: () => ({ data: conversationRef.value, isError: vueRef(false), refetch: vi.fn() }),
         useSendMessage: noopMutation,
         useCancelMessage: noopMutation,
+        useDecideSet: noopMutation,
+        useIsSendingMessage: () => vueRef(false),
+        useStartConversation: noopMutation,
+        useListConversations: () => ({ data: vueRef([]), isError: vueRef(false), refetch: vi.fn() }),
       },
       Users: {
         useResolveUsers: noopQuery,
@@ -164,6 +169,7 @@ import { createI18n } from 'vue-i18n'
 import { EN } from '@/assets/locales/en'
 import { ACTIVE_ORGANIZATION, EVERY_CAPABILITY, WITH_INIA } from '@/test/helpers/capabilities'
 import { INIA_ASK_EVENT, OPEN_INIA_KEY } from '@/lib/iniaWorkspace'
+import { INIA_REVIEW_KEY } from '@/lib/proposalSets'
 
 const setExecution = (patch: Record<string, unknown>) => {
   ;(executionRef.value as { value: Record<string, unknown> }).value = {
@@ -198,7 +204,6 @@ const factory = ({ stubs = {}, ...options }: { attachTo?: HTMLElement; stubs?: R
         WorkflowCredits2: true,
         IniaLoader: true,
         IniaIcon: true,
-        ModelRefusalNotice: true,
         ...stubs,
       },
     },
@@ -666,16 +671,14 @@ describe('WorkflowDetails run cost', () => {
 })
 
 describe('WorkflowDetails model refusals', () => {
-  it('hands the run logs to the refusal notice, so a refused block is named on the report', () => {
+  it('leaves refusals to the execution logs, so the report neither loads the logs nor flags a refused step', () => {
+    getExecutionLogsMock.mockClear()
     setExecution({ title: 'NomCorporates1' })
-    const refused = { id: 'log-1', blockName: 'Extract_Cash', status: 'Failed', refusalCategory: 'reasoning_extraction' }
-    ;(logsRef.value as { value: unknown[] }).value = [refused]
 
-    const notice = factory().findComponent({ name: 'ModelRefusalNotice' })
+    const wrapper = factory()
 
-    expect(notice.exists()).toBe(true)
-    expect(notice.props('executionId')).toBe('exec-1')
-    expect(notice.props('logs')).toEqual([refused])
+    expect(getExecutionLogsMock).not.toHaveBeenCalled()
+    expect(wrapper.html()).not.toContain('modelRefusal')
   })
 })
 
@@ -1142,3 +1145,163 @@ describe('WorkflowDetails paragraph writes', () => {
     expect(toastMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ description: CHANGED, variant: 'destructive' }))
   })
 })
+
+describe('WorkflowDetails changes Inia proposed', () => {
+  const english = createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false })
+  const translateKeys = i18n.translate
+  const route = () => routeRef.value as { query: Record<string, string> }
+  const TWO_SECTIONS = [
+    { id: 's1', title: 'Capital Adequacy', paragraphs: [{ id: 'p1', subtitle: 'Net capital', content: '<p>Net capital was $421.6m.</p>' }] },
+    { id: 's2', title: 'Liquidity', paragraphs: [{ id: 'p2', subtitle: 'Funding', content: '<p>Funding was $90m.</p>' }] },
+  ]
+  const item = (paragraphId: string, oldText: string, newText: string) => ({
+    id: `item-${paragraphId}`,
+    kind: 'paragraph',
+    paragraphId,
+    oldText,
+    newText,
+    explanation: 'Took the figure from page 14.',
+    sources: [],
+  })
+  const setConversation = (items: unknown[], state = 'open') => {
+    ;(conversationRef.value as { value: unknown }).value = {
+      executionId: 'exec-1',
+      enabled: true,
+      turns: [
+        {
+          id: 'turn-1',
+          number: 1,
+          message: 'Fix net capital.',
+          status: 'completed',
+          answer: 'Done.',
+          citations: [],
+          steps: [],
+          createdAt: '2026-12-09T10:00:00Z',
+          proposalSet: { id: 'set-1', state, version: 'v1', summary: '', items },
+        },
+      ],
+    }
+  }
+  const BOTH = [
+    item('p1', '<p>Net capital was $421.6m.</p>', '<p>Net capital was $412.6m.</p>'),
+    item('p2', '<p>Funding was $90m.</p>', '<p>Funding was $91m.</p>'),
+  ]
+  const shownSection = (wrapper: ReturnType<typeof factory>) => wrapper.get('.section-heading').text()
+  const count = () => document.querySelector('[data-testid="inia-change-count"]')!.textContent!.trim()
+  const previous = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-change-previous"]')!
+  const next = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-change-next"]')!
+
+  beforeEach(() => {
+    localStorage.setItem('selectedOrgId', ACTIVE_ORGANIZATION)
+    ;(tenantsRef.value as { value: unknown[] }).value = [{ id: ACTIVE_ORGANIZATION, name: 'Acme', capabilities: [...WITH_INIA] }]
+    i18n.translate = (key, values) => english.global.t(key, values ?? {})
+    setExecution({ title: 'Acme credit review', workflowState: WorkflowState.Draft })
+    setSections(TWO_SECTIONS)
+    route().query = {}
+  })
+
+  afterEach(() => {
+    i18n.translate = translateKeys
+    ;(conversationRef.value as { value: unknown }).value = undefined
+    setSections([])
+    localStorage.removeItem('selectedOrgId')
+    document.body.innerHTML = ''
+  })
+
+  it.each([
+    [[BOTH[0]], 'Inia · 1 to review'],
+    [BOTH, 'Inia · 2 to review'],
+  ])('counts the open changes on the corner button while the workspace is closed', async (items, label) => {
+    setConversation(items)
+    const wrapper = factory({ attachTo: document.body })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="inia-button"]').text()).toContain(label)
+    wrapper.unmount()
+  })
+
+  it('counts nothing to review once the set is accepted', async () => {
+    setConversation(BOTH, 'accepted')
+    const wrapper = factory({ attachTo: document.body })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="inia-button"]').text()).not.toContain('to review')
+    wrapper.unmount()
+  })
+
+  it('opens the conversation at the request from Why, focuses it and highlights it briefly', async () => {
+    vi.useFakeTimers()
+    setConversation(BOTH)
+    const Why = defineComponent({
+      setup: () => ({ review: inject(INIA_REVIEW_KEY)! }),
+      template: '<button type="button" data-testid="why" @click="review.showRequest(review.changeAt(\'p1\').entry.request.turnId)">Why</button>',
+    })
+    const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: Why } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="why"]').trigger('click')
+    await flushPromises()
+
+    const request = document.getElementById('inia-turn-turn-1')!
+    expect(route().query.inia).toBe('open')
+    expect(document.activeElement).toBe(request)
+    expect(request.classList).toContain('inia-turn--flash')
+    vi.runAllTimers()
+    expect(request.classList).not.toContain('inia-turn--flash')
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('drops the marks and shows the stale note once a hand edit of the paragraph is saved', async () => {
+    setConversation(BOTH)
+    const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: false } })
+    await flushPromises()
+    expect(document.querySelectorAll('#subsection-p1 del, #subsection-p1 ins').length).toBeGreaterThan(0)
+
+    setSections([{ ...TWO_SECTIONS[0], paragraphs: [{ ...TWO_SECTIONS[0]!.paragraphs[0], content: '<p>Net capital was $400m.</p>' }] }, TWO_SECTIONS[1]])
+    await flushPromises()
+
+    expect(document.querySelectorAll('#subsection-p1 del, #subsection-p1 ins')).toHaveLength(0)
+    expect(document.querySelector('#subsection-p1 [data-testid="inia-change-stale-note"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      'Changed since Inia proposed this. The paragraph was edited by hand.',
+    )
+    expect(wrapper.get('[data-testid="inia-button"]').text()).toContain('Inia · 1 to review')
+    wrapper.unmount()
+  })
+
+  it('steps through the changes across two sections, switching section, and stops at each end', async () => {
+    setConversation(BOTH)
+    route().query = { inia: 'open' }
+    const wrapper = factory({ attachTo: document.body })
+    await flushPromises()
+
+    expect(count()).toBe('Change 1 of 2 in the text')
+    expect(previous().getAttribute('aria-disabled')).toBe('true')
+    expect(next().getAttribute('aria-disabled')).toBeNull()
+    expect(previous().getAttribute('aria-label')).toBe('Previous change')
+
+    next().click()
+    await flushPromises()
+
+    expect(count()).toBe('Change 1 of 2 in the text')
+    expect(shownSection(wrapper)).toBe('Capital Adequacy')
+
+    next().click()
+    await flushPromises()
+
+    expect(count()).toBe('Change 2 of 2 in the text')
+    expect(shownSection(wrapper)).toBe('Liquidity')
+    expect(next().getAttribute('aria-disabled')).toBe('true')
+
+    next().click()
+    await flushPromises()
+    expect(count()).toBe('Change 2 of 2 in the text')
+
+    previous().click()
+    await flushPromises()
+    expect(count()).toBe('Change 1 of 2 in the text')
+    expect(shownSection(wrapper)).toBe('Capital Adequacy')
+    wrapper.unmount()
+  })
+})
+

@@ -193,6 +193,53 @@ describe('WorkflowExecutionLogs entry visibility', () => {
   })
 })
 
+describe('WorkflowExecutionLogs model refusals', () => {
+  const failedRows = (page: VueWrapper) =>
+    page.findAll('.failed-list .failure-row').map(row => [
+      row.find('.failure-section').text(),
+      row.find('.failure-row-name').text(),
+      row.find('.failure-refusal').exists() ? row.find('.failure-refusal').text() : null,
+    ])
+
+  it('lists refused pages and refused blocks with the other failed blocks, each with its file or block and the reason', async () => {
+    setLogs(
+      log({ id: 'log-1', blockName: 'id_card.jpg, page 1', sectionName: 'Document intake', status: 'Failed', refusalCategory: 'written' }),
+      log({ id: 'log-2', blockName: 'Extract_Cash', sectionName: 'Cash', status: 'Failed', refusalCategory: 'reasoning_extraction' }),
+      log({ id: 'log-3', blockName: 'Extract_Equity', sectionName: 'Equity', status: 'Failed', error: 'Timeout' }),
+      log({ id: 'log-4', blockName: 'PL_Revenue', sectionName: 'Revenue' }),
+    )
+
+    const page = await openLogs()
+
+    expect(page.get('.alert-title').text()).toContain('Failed Blocks (3)')
+    expect(failedRows(page)).toEqual([
+      ['Document intake', 'id_card.jpg, page 1', 'Refused by the model (it wrote a refusal in place of an answer)'],
+      ['Cash', 'Extract_Cash', 'Refused by the model (refusal category: reasoning_extraction)'],
+      ['Equity', 'Extract_Equity', null],
+    ])
+    expect(page.get('.refusal-explanation').text()).toBe(
+      'The model refused at least one step of this run. A refused block has no output, so a section that uses it may be empty or missing. A refused page has no text, so blocks read it as an image. Nothing was retried on another model.',
+    )
+  })
+
+  it('lists a refused step whatever status it carries', async () => {
+    setLogs(log({ id: 'log-1', blockName: 'Extract_Fund', sectionName: 'Funds', status: 'Completed', refusalCategory: 'cyber' }))
+
+    expect(failedRows(await openLogs())).toEqual([
+      ['Funds', 'Extract_Fund', 'Refused by the model (refusal category: cyber)'],
+    ])
+  })
+
+  it('explains no refusal when only ordinary failures happened', async () => {
+    setLogs(log({ id: 'log-1', status: 'Failed', error: 'Timeout' }))
+
+    const page = await openLogs()
+
+    expect(failedRows(page)).toHaveLength(1)
+    expect(page.find('.refusal-explanation').exists()).toBe(false)
+  })
+})
+
 describe('WorkflowExecutionLogs while the run goes on', () => {
   it('loads the logs again each time the run changes state', async () => {
     setReport({ id: REPORT_ID, title: 'QA graded run', workflowState: WorkflowState.Running })

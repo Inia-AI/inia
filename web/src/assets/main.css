@@ -205,7 +205,11 @@
   --text-tertiary: var(--text-muted);
   /* The live-agent accent for dots and carets: a graphic, so 3:1 is its bar. */
   --presence: #1565b8; /* stone 4.75 / sand 5.25 / white 5.86 */
-  --presence-ink: #ffffff; /* on presence 5.86 */
+
+  --mark-tile: var(--primary);
+  --mark-ink: var(--primary-foreground);
+  --mark-dot: #ad8977;
+  --mark-dot-inverse: #9c7664;
 
   /* The indigo->violet gradient is retired. It is the generic "AI purple" the
      brand guide names as the thing to avoid; navy->blue is the brand's own. */
@@ -358,7 +362,8 @@
   --text-muted: #b0bdc8; /* card 4.70 / ground 6.35 / sunken 8.27 */
   --text-tertiary: var(--text-muted);
   --presence: #6ea8dc; /* card 3.56 / ground 4.81 / sunken 6.26 */
-  --presence-ink: #112434; /* on presence 6.26 */
+  --mark-dot: #9c7664;
+  --mark-dot-inverse: #ad8977;
 
   /* Retired AI-purple gradient — see :root. */
   --accent-indigo-from: #c0d5ea;
@@ -1166,6 +1171,23 @@ input[type='radio']:focus-visible {
   outline: 2px solid var(--accent-info);
   outline-offset: 2px;
   border-radius: 2px;
+}
+
+.change-marks del {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--accent-error-light);
+  color: var(--accent-error);
+  text-decoration: line-through;
+}
+
+.change-marks ins {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--accent-info-light);
+  color: var(--accent-info);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .focus-ring:focus-visible {

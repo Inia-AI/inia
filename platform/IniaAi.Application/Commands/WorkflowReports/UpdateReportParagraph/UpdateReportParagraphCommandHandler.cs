@@ -1,7 +1,6 @@
 using ErrorOr;
 using IniaAi.Application.Common.Dispatching;
 using IniaAi.Application.ReportAgent;
-using IniaAi.Domain.Enums;
 
 namespace IniaAi.Application.Commands.WorkflowReports.UpdateReportParagraph;
 
@@ -26,8 +25,7 @@ public class UpdateReportParagraphCommandHandler : IRequestHandler<UpdateReportP
             request.Request.Subtitle,
             request.Request.Confidence,
             request.Request.Content,
-            request.Request.BaseSha256,
-            ReportParagraphRevisionOrigin.Hand);
+            request.Request.BaseSha256);
         return await _writer.EditAsync(
             new ParagraphTarget(request.OrganizationId, request.Id, request.ParagraphId, request.UserId),
             edit,

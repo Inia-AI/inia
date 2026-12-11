@@ -304,8 +304,9 @@ wait and settle: [Agent conversations](../architecture/services/infrastructure/a
 ### ReportAgent
 
 Inia, the agent an analyst asks about a completed report. It is on only when `Enabled` is true
-**and** `PlatformSettings:AgentRuntime:Enabled` is true. Inia's conversations run in WebApi, one per
-report, shared by the report's organization and kept for the report's life: [Agent conversations](../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations).
+**and** `PlatformSettings:AgentRuntime:Enabled` is true. Inia's conversations run in WebApi; each
+analyst holds their own about a report, which nobody else reads, and every one is kept for the
+report's life: [Agent conversations](../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations).
 
 **Model and effort.** Every message runs on `Model` at `Effort`, and on nothing else: the runtime's
 `AdvancedModel` and `BasicModel` and an organization's model overrides never apply to Inia. `Model`

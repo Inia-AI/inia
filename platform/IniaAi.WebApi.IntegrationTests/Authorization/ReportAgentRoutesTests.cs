@@ -10,7 +10,9 @@ using IniaAi.Domain.Entities.Documents;
 using IniaAi.Domain.Entities.Documents.Enums;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Enums;
+using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
+using IniaAi.Testing;
 using IniaAi.Testing.DependencyInjection.Mocks;
 using IniaAi.WebApi.IntegrationTests.Builders;
 using Microsoft.EntityFrameworkCore;
@@ -21,21 +23,28 @@ namespace IniaAi.WebApi.IntegrationTests.Authorization;
 
 /// <summary>
 /// Inia's routes on the real API with Inia on and a scripted runtime that holds each run: a
-/// message on a completed report is accepted with 202, a second one is refused while the first
-/// runs, a running report and another run's document are refused, and another organization's
-/// report answers 404.
+/// message on a completed report is accepted with 202; a second one, in that conversation or
+/// another of the analyst's, and New conversation are refused while it runs; an older
+/// conversation continues; a colleague of the same organization reaches none of the analyst's
+/// conversations; a running report and another run's document are refused, and another
+/// organization's report answers 404.
 /// </summary>
 public sealed class ReportAgentRoutesTests : IAsyncLifetime
 {
     private const string MODEL = "us.anthropic.claude-sonnet-5-5";
-    private const string MESSAGES = "api/v1/workflow-reports/{0}/conversation/messages";
-    private const string CONVERSATION = "api/v1/workflow-reports/{0}/conversation";
+    private const string CONVERSATIONS = "api/v1/workflow-reports/{0}/conversations";
+    private const string CONVERSATION = "api/v1/workflow-reports/{0}/conversations/{1}";
+    private const string MESSAGES = "api/v1/workflow-reports/{0}/conversations/{1}/messages";
+    private const string CANCEL = "api/v1/workflow-reports/{0}/conversations/{1}/messages/{2}/cancel";
+    private const string MISSING = "missing";
 
     private readonly StubAgentRuntimeClient _runtime = new();
     private readonly List<string> _executionIds = [];
     private ClientBuilder _api = default!;
     private TestAccount _account = default!;
+    private TestAccount _colleague = default!;
     private string _accessToken = string.Empty;
+    private string _colleagueToken = string.Empty;
 
     public async ValueTask InitializeAsync()
     {
@@ -58,6 +67,15 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
             });
         _account = await TestAccount.CreateAsync(_api, ("other", true, false));
         (_accessToken, _) = await _account.SignInAsync();
+        _colleague = await TestAccount.CreateAsync(_api);
+        using (IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope())
+        {
+            UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            _ = db.UserOrganizations.Add(new UserOrganization { UserId = _colleague.User.Id, OrganizationId = _account.OrganizationId });
+            _ = await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        (_colleagueToken, _) = await _colleague.SignInAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -79,28 +97,70 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
             _ = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).ExecuteDeleteAsync();
         }
 
+        await _colleague.DisposeAsync();
         await _account.DisposeAsync();
     }
 
     [Fact]
-    public async Task AMessageOnACompletedReport_IsAccepted_AndASecondIsRefusedWhileItRuns()
+    public async Task AMessage_IsAccepted_ASecondIsRefusedWhileItRuns_InAnyOfTheAnalystsConversations_AndAnOlderOneContinues()
     {
         Seeded run = await SeedAsync(_account.OrganizationId, WorkflowState.Draft);
+        string older = await StartAsync(run.ExecutionId);
 
-        using HttpResponseMessage first = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId), new { message = "Where is net capital?" });
-        using HttpResponseMessage second = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId), new { message = "And the ratio?" });
-        using HttpResponseMessage conversation = await SendAsync(HttpMethod.Get, string.Format(CONVERSATION, run.ExecutionId));
+        using HttpResponseMessage first = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, older), new { message = "Where is net capital?" });
+        using HttpResponseMessage second = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, older), new { message = "And the ratio?" });
+        using HttpResponseMessage newWhileRunning = await SendAsync(HttpMethod.Post, string.Format(CONVERSATIONS, run.ExecutionId));
+        string turnId = await IdOfAsync(first);
 
         Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         Assert.Contains(AgentConversationErrors.ALREADY_RUNNING_CODE, await second.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.OK, conversation.StatusCode);
-        using JsonDocument body = JsonDocument.Parse(await conversation.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        JsonElement turn = Assert.Single(body.RootElement.GetProperty("turns").EnumerateArray());
-        string turnId = turn.GetProperty("id").GetString()!;
+        Assert.Equal(HttpStatusCode.Conflict, newWhileRunning.StatusCode);
+        Assert.Contains(AgentConversationErrors.STILL_ANSWERING_CODE, await newWhileRunning.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
 
-        using HttpResponseMessage cancelled = await SendAsync(HttpMethod.Post, $"{string.Format(MESSAGES, run.ExecutionId)}/{turnId}/cancel");
+        using HttpResponseMessage cancelled = await SendAsync(HttpMethod.Post, string.Format(CANCEL, run.ExecutionId, older, turnId));
         Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+        await SettledAsync(turnId);
+        string newer = await StartAsync(run.ExecutionId);
+        using HttpResponseMessage inNewer = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, newer), new { message = "What changed?" });
+        using HttpResponseMessage intoOlder = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, older), new { message = "Back to capital" });
+        Assert.Equal(HttpStatusCode.Accepted, inNewer.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, intoOlder.StatusCode);
+
+        string newerTurn = await IdOfAsync(inNewer);
+        using HttpResponseMessage stopNewer = await SendAsync(HttpMethod.Post, string.Format(CANCEL, run.ExecutionId, newer, newerTurn));
+        await SettledAsync(newerTurn);
+        using HttpResponseMessage continued = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, older), new { message = "Back to capital" });
+        Assert.Equal(HttpStatusCode.Accepted, continued.StatusCode);
+
+        using HttpResponseMessage listed = await SendAsync(HttpMethod.Get, string.Format(CONVERSATIONS, run.ExecutionId));
+        using JsonDocument list = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal([newer, older], list.RootElement.EnumerateArray().Select(static row => row.GetProperty("id").GetString()));
+        using HttpResponseMessage read = await SendAsync(HttpMethod.Get, string.Format(CONVERSATION, run.ExecutionId, older));
+        using JsonDocument thread = JsonDocument.Parse(await read.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(2, thread.RootElement.GetProperty("turns").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task AColleagueInTheSameOrganization_ReachesNoneOfTheAnalystsConversations()
+    {
+        Seeded run = await SeedAsync(_account.OrganizationId, WorkflowState.Draft);
+        string mine = await StartAsync(run.ExecutionId);
+        using HttpResponseMessage sent = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, mine), new { message = "Where is net capital?" });
+        string turnId = await IdOfAsync(sent);
+
+        using HttpResponseMessage read = await SendAsync(HttpMethod.Get, string.Format(CONVERSATION, run.ExecutionId, mine), asColleague: true);
+        using HttpResponseMessage send = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, mine), new { message = "Mine now" }, asColleague: true);
+        using HttpResponseMessage stop = await SendAsync(HttpMethod.Post, string.Format(CANCEL, run.ExecutionId, mine, turnId), asColleague: true);
+        using HttpResponseMessage theirList = await SendAsync(HttpMethod.Get, string.Format(CONVERSATIONS, run.ExecutionId), asColleague: true);
+        using HttpResponseMessage theirNew = await SendAsync(HttpMethod.Post, string.Format(CONVERSATIONS, run.ExecutionId), asColleague: true);
+
+        Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, send.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, stop.StatusCode);
+        Assert.Equal("[]", await theirList.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.Created, theirNew.StatusCode);
+        Assert.True(TurnInFlight(turnId));
     }
 
     [Fact]
@@ -108,7 +168,7 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
     {
         Seeded run = await SeedAsync(_account.OrganizationId, WorkflowState.Running);
 
-        using HttpResponseMessage response = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId), new { message = "Where is net capital?" });
+        using HttpResponseMessage response = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, run.ExecutionId, await StartAsync(run.ExecutionId)), new { message = "Where is net capital?" });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains(ReportAgentErrors.NOT_COMPLETED_CODE, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
@@ -119,11 +179,15 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
     {
         Seeded theirs = await SeedAsync(_account.OrganizationNamed("other"), WorkflowState.Draft);
 
-        using HttpResponseMessage message = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, theirs.ExecutionId), new { message = "Where is net capital?" });
-        using HttpResponseMessage conversation = await SendAsync(HttpMethod.Get, string.Format(CONVERSATION, theirs.ExecutionId));
+        using HttpResponseMessage message = await SendAsync(HttpMethod.Post, string.Format(MESSAGES, theirs.ExecutionId, MISSING), new { message = "Where is net capital?" });
+        using HttpResponseMessage conversation = await SendAsync(HttpMethod.Get, string.Format(CONVERSATION, theirs.ExecutionId, MISSING));
+        using HttpResponseMessage started = await SendAsync(HttpMethod.Post, string.Format(CONVERSATIONS, theirs.ExecutionId));
+        using HttpResponseMessage listed = await SendAsync(HttpMethod.Get, string.Format(CONVERSATIONS, theirs.ExecutionId));
 
         Assert.Equal(HttpStatusCode.NotFound, message.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, conversation.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, started.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, listed.StatusCode);
     }
 
     [Fact]
@@ -131,6 +195,7 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
     {
         Seeded theirs = await SeedAsync(_account.OrganizationNamed("other"), WorkflowState.Draft);
         string turnId;
+        string conversationId;
         using (IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope())
         {
             UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
@@ -154,9 +219,10 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
             db.AddRange(conversation, turn);
             _ = await db.SaveChangesAsync(TestContext.Current.CancellationToken);
             turnId = turn.Id;
+            conversationId = conversation.Id;
         }
 
-        using HttpResponseMessage theirReport = await SendAsync(HttpMethod.Post, $"{string.Format(MESSAGES, theirs.ExecutionId)}/{turnId}/cancel");
+        using HttpResponseMessage theirReport = await SendAsync(HttpMethod.Post, string.Format(CANCEL, theirs.ExecutionId, conversationId, turnId));
 
         Assert.Equal(HttpStatusCode.NotFound, theirReport.StatusCode);
         Assert.Contains(AgentConversationErrors.NOT_FOUND_CODE, await theirReport.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
@@ -170,17 +236,42 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
 
         using HttpResponseMessage response = await SendAsync(
             HttpMethod.Post,
-            string.Format(MESSAGES, run.ExecutionId),
+            string.Format(MESSAGES, run.ExecutionId, await StartAsync(run.ExecutionId)),
             new { message = "Is this right?", place = new { documentId = other.DocumentId, page = 1, quote = "412,618" } });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(ReportAgentErrors.DOCUMENT_NOT_FOUND_CODE, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null)
+    private async Task<string> StartAsync(string executionId)
+    {
+        using HttpResponseMessage started = await SendAsync(HttpMethod.Post, string.Format(CONVERSATIONS, executionId));
+        Assert.Equal(HttpStatusCode.Created, started.StatusCode);
+        return await IdOfAsync(started);
+    }
+
+    private static async Task<string> IdOfAsync(HttpResponseMessage response)
+    {
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        return body.RootElement.GetProperty("id").GetString()!;
+    }
+
+    private bool TurnInFlight(string turnId)
+    {
+        using IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+            .Any(row => row.Id == turnId && (row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running));
+    }
+
+    private Task SettledAsync(string turnId)
+    {
+        return Eventually.UntilAsync(() => !TurnInFlight(turnId), "the stopped message to settle", TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool asColleague = false)
     {
         using var request = new HttpRequestMessage(method, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", asColleague ? _colleagueToken : _accessToken);
         request.Headers.Add("X-Tenant-Id", _account.OrganizationId);
         if (body is not null)
         {

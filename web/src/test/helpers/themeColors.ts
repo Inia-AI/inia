@@ -39,7 +39,6 @@ export const PAIRED_INKS: Record<string, string[]> = {
   '--destructive-foreground': ['--destructive'],
   '--nav-ink': ['--nav-bg', '--nav-active', '--nav-hover'],
   '--nav-ink-muted': ['--nav-bg'],
-  '--presence-ink': ['--presence'],
   '--text-info': ['--bg-info'],
   '--accent-success': ['--accent-success-light'],
   '--accent-warning': ['--accent-warning-light'],
@@ -48,6 +47,11 @@ export const PAIRED_INKS: Record<string, string[]> = {
 }
 
 export const GRAPHIC_INKS = ['--presence']
+
+export const GRAPHIC_PAIRS: Record<string, string[]> = {
+  '--mark-dot': ['--mark-tile'],
+  '--mark-dot-inverse': ['--mark-ink'],
+}
 
 export const VERIFIED_INKS = new Set([...PAGE_INKS, ...Object.keys(PAIRED_INKS)])
 export const BODY_TEXT_RATIO = 4.5

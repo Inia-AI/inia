@@ -8,10 +8,9 @@ namespace IniaAi.Domain.Entities.AgentRuntime;
 /// run that continues the previous turn's session. The shared agent-integration layer owns it, so
 /// any consumer can hold one; <see cref="Purpose"/> names the consumer and <see cref="SubjectId"/>
 /// the thing the conversation is about (for the workflow editor, the workflow type; for a report,
-/// its run). One user holds it, or, where the purpose shares conversations by subject, the whole
-/// organization does. It ends when the user starts a new one, when it has been idle past its
-/// purpose's retention window where the purpose ends idle conversations, or when its consumer
-/// deletes its subject; an ended conversation takes no more messages and is hard-deleted by the
+/// its run). One user holds it. It ends when the user starts a new one where its consumer ends the
+/// old one, when it has been idle past its purpose's retention window where the purpose ends idle
+/// conversations, or when its consumer deletes its subject; an ended conversation takes no more messages and is hard-deleted by the
 /// next retention sweep, its turns, drafts and session bundle rows with it by cascade.
 /// </summary>
 [Index(nameof(UserId), nameof(Purpose), nameof(SubjectId))]
@@ -30,10 +29,7 @@ public class AgentConversation
     [StringLength(450)]
     public string OrganizationId { get; set; } = string.Empty;
 
-    /// <summary>
-    /// The user who holds the conversation, or, in a conversation shared by subject, the user who
-    /// opened it. Each turn records its own sender.
-    /// </summary>
+    /// <summary>The user who holds the conversation, and the only one who reads it or sends to it.</summary>
     [Required]
     [StringLength(450)]
     public string UserId { get; set; } = string.Empty;

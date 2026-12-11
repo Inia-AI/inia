@@ -1,8 +1,11 @@
 namespace IniaAi.WebApi.Contracts.Responses.WorkflowReports;
 
-/// <summary>A report's conversation with Inia, shared by everyone who may read the report.</summary>
+/// <summary>One of the caller's conversations with Inia about a report, which nobody else reads.</summary>
 public sealed record ReportAgentConversationDto
 {
+    /// <summary>The conversation's id.</summary>
+    public string Id { get; init; } = string.Empty;
+
     /// <summary>The report's run.</summary>
     public string ExecutionId { get; init; } = string.Empty;
 
@@ -13,6 +16,25 @@ public sealed record ReportAgentConversationDto
     public IReadOnlyList<ReportAgentTurnDto> Turns { get; init; } = [];
 }
 
+/// <summary>One of the caller's conversations with Inia about a report, as the list of them shows it.</summary>
+public sealed record ReportAgentConversationSummaryDto
+{
+    /// <summary>The conversation's id, which reads it, sends to it and stops its messages.</summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary>The first message of the conversation; null before its first message.</summary>
+    public string? FirstMessage { get; init; }
+
+    /// <summary>How many messages the conversation holds.</summary>
+    public int MessageCount { get; init; }
+
+    /// <summary>When the conversation was started.</summary>
+    public DateTime StartedAt { get; init; }
+
+    /// <summary>Whether a message of the conversation waits or runs.</summary>
+    public bool Answering { get; init; }
+}
+
 /// <summary>One message to Inia and its answer.</summary>
 public sealed record ReportAgentTurnDto
 {
@@ -21,12 +43,6 @@ public sealed record ReportAgentTurnDto
 
     /// <summary>The message's position in the conversation, counting from one.</summary>
     public int Number { get; init; }
-
-    /// <summary>The user who sent the message.</summary>
-    public string SenderId { get; init; } = string.Empty;
-
-    /// <summary>The sender's name; their id when the user no longer exists.</summary>
-    public string SenderName { get; init; } = string.Empty;
 
     /// <summary>What the analyst asked.</summary>
     public string Message { get; init; } = string.Empty;
@@ -39,13 +55,6 @@ public sealed record ReportAgentTurnDto
 
     /// <summary>Why the message did not complete, in plain words; null when it completed or is in flight.</summary>
     public string? Reason { get; init; }
-
-    /// <summary>
-    /// The name of the user of this organization who stopped a <c>cancelled</c> message, the sender
-    /// or an admin; null for every other message, and when that user is not of the organization or
-    /// no longer exists.
-    /// </summary>
-    public string? StoppedBy { get; init; }
 
     /// <summary>Inia's answer as Markdown, with no link, image or HTML.</summary>
     public string? Answer { get; init; }
@@ -62,6 +71,12 @@ public sealed record ReportAgentTurnDto
     /// once it ends. Empty before Inia starts.
     /// </summary>
     public IReadOnlyList<string> Steps { get; init; } = [];
+
+    /// <summary>
+    /// The changes Inia proposed for this request, or the earlier request's set this message added
+    /// to; null when Inia proposed none or is still working.
+    /// </summary>
+    public ReportProposalSetDto? ProposalSet { get; init; }
 
     /// <summary>When the message was sent.</summary>
     public DateTime CreatedAt { get; init; }
@@ -121,4 +136,79 @@ public sealed record ReportAgentCitationDto
 
     /// <summary>The page number of <see cref="PageId"/>.</summary>
     public int? PageNumber { get; init; }
+}
+
+/// <summary>The changes Inia proposed for one request, which the analyst accepts or discards whole.</summary>
+public sealed record ReportProposalSetDto
+{
+    /// <summary>The set's id.</summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary><c>open</c>, <c>accepted</c>, <c>discarded</c>, <c>stale</c> or <c>restored</c>.</summary>
+    public string State { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Why a stale set can no longer be accepted: <c>handEdit</c>, <c>restore</c> or <c>otherSet</c>;
+    /// null unless the set is stale.
+    /// </summary>
+    public string? StaleReason { get; init; }
+
+    /// <summary>The version to send with Accept, so the set accepted is the set shown.</summary>
+    public string Version { get; init; } = string.Empty;
+
+    /// <summary>What the set changes in a few words, such as "1 paragraph".</summary>
+    public string Summary { get; init; } = string.Empty;
+
+    /// <summary>A warning Accept must confirm; null when there is none.</summary>
+    public string? HeadlineWarning { get; init; }
+
+    /// <summary>The changes, in report order.</summary>
+    public IReadOnlyList<ReportProposalItemDto> Items { get; init; } = [];
+}
+
+/// <summary>One change of a set: where it is, the text before and after, and Inia's explanation.</summary>
+public sealed record ReportProposalItemDto
+{
+    /// <summary>The change's id.</summary>
+    public string Id { get; init; } = string.Empty;
+
+    /// <summary><c>paragraph</c> or <c>workbook</c>.</summary>
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>The paragraph the change rewrites.</summary>
+    public string ParagraphId { get; init; } = string.Empty;
+
+    /// <summary>The title of the paragraph's section.</summary>
+    public string? Section { get; init; }
+
+    /// <summary>The paragraph's subheading.</summary>
+    public string? Subheading { get; init; }
+
+    /// <summary>The paragraph's text when Inia proposed the change.</summary>
+    public string? OldText { get; init; }
+
+    /// <summary>The text Inia proposes.</summary>
+    public string NewText { get; init; } = string.Empty;
+
+    /// <summary>What Inia changed and why.</summary>
+    public string Explanation { get; init; } = string.Empty;
+
+    /// <summary>Where each figure the change adds comes from.</summary>
+    public IReadOnlyList<ReportProposalSourceDto> Sources { get; init; } = [];
+}
+
+/// <summary>Where a figure a change adds comes from: a page of a run document, or the analyst (From you).</summary>
+public sealed record ReportProposalSourceDto
+{
+    /// <summary>The figure as the new text writes it.</summary>
+    public string Figure { get; init; } = string.Empty;
+
+    /// <summary>True when the analyst gave the figure in the conversation.</summary>
+    public bool FromYou { get; init; }
+
+    /// <summary>The document's name; null for a figure from the analyst.</summary>
+    public string? Document { get; init; }
+
+    /// <summary>The page of the document's file; null for a figure from the analyst.</summary>
+    public int? Page { get; init; }
 }

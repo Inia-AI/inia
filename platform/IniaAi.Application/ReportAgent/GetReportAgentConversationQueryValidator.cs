@@ -9,5 +9,6 @@ public sealed class GetReportAgentConversationQueryValidator : AbstractValidator
         _ = RuleFor(query => query.OrganizationId).NotEmpty();
         _ = RuleFor(query => query.UserId).NotEmpty();
         _ = RuleFor(query => query.ExecutionId).NotEmpty();
+        _ = RuleFor(query => query.ConversationId).NotEmpty();
     }
 }

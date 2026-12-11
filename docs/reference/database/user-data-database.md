@@ -982,13 +982,13 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `CreatedAt` | datetime (indexed) | When the platform took custody. The anchor the retention sweep measures from |
 
 ### AgentConversations
-**Purpose**: A conversation with an agent on the agent runtime, owned by the shared agent-integration layer so any consumer can hold one ([Agent conversations](../../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations)). `Purpose` names the consumer (the workflow editor's agent is `edchat`, Inia on a report is `report`) and prefixes every run id the conversation buys, so its runs' `AgentRunTraceFiles` rows are found by prefix. An editor conversation belongs to one user and ends when its user starts a new one or when it has been idle past its purpose's retention window. A report conversation is shared by the report's organization, one per run, never ends for being idle, and ends when the soft-delete sweep purges its run. The next retention sweep hard-deletes an ended conversation; its turns, drafts and session bundle rows go by cascade. Not soft-deletable. Indexed on `OrganizationId` + `Purpose` + `SubjectId`, the lookup of a shared conversation.
+**Purpose**: A conversation with an agent on the agent runtime, owned by the shared agent-integration layer so any consumer can hold one ([Agent conversations](../../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations)). `Purpose` names the consumer (the workflow editor's agent is `edchat`, Inia on a report is `report`) and prefixes every run id the conversation buys, so its runs' `AgentRunTraceFiles` rows are found by prefix. An editor conversation belongs to one user and ends when its user starts a new one or when it has been idle past its purpose's retention window. A report conversation also belongs to one user: an analyst holds several about a run and continues any of them, and **New conversation** adds one without ending another; a report conversation never ends for being idle, and every one of a run ends when the soft-delete sweep purges the run. The next retention sweep hard-deletes an ended conversation; its turns, drafts and session bundle rows go by cascade. Not soft-deletable. Indexed on `UserId` + `Purpose` + `SubjectId`, the lookup of a user's conversations about a subject, and on `OrganizationId` + `Purpose` + `SubjectId`.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `Id` | string (PK) | Conversation identifier |
 | `OrganizationId` | string | Direct tenant anchor |
-| `UserId` | string | The user the conversation belongs to, and another user's conversation reads as not found; in a conversation shared by subject, the user who opened it. Indexed with `Purpose` and `SubjectId` |
+| `UserId` | string | The user the conversation belongs to, and another user's conversation reads as not found. Indexed with `Purpose` and `SubjectId` |
 | `Purpose` | string (≤16) | The consumer's slug, in the run id alphabet |
 | `SubjectId` | string (nullable) | What the conversation is about; for the editor agent, the workflow type id; for a report, its `WorkflowExecutions` id. No foreign key |
 | `ModelId` | string (≤256) | The model the latest message ran on |
@@ -1016,7 +1016,7 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `CostUsd` | decimal(18,6) | The turn's billed spend |
 | `Error` | string (≤2000, nullable) | Plain-language reason a turn did not complete |
 | `LimitReached` | integer (nullable) | The limit the run stopped at before it answered: `Spending` (0) or `Time` (1); null when it hit none, also when the reaper abandoned it |
-| `StoppedByUserId` | string (≤450, nullable) | The user who last asked to stop the turn while it was in flight, the sender or an admin; put back as it was when the stop is refused because the turn is still starting on another host. Null when nobody asked |
+| `StoppedByUserId` | string (≤450, nullable) | No longer written or read: since conversations are personal, only the sender stops a turn. Release 2.2.30 wrote the user who stopped a turn here and reads it with every turn, so the column stays while 2.2.30 can be a rollback target; a later release drops it |
 | `ActivityJson` | text (nullable) | The settled activity digest, for the panel to replay |
 | `JobId` | string (≤64, nullable) | The in-memory job running the turn on its host |
 | `HostInstanceId` | string (≤128, nullable) | The host the turn was dispatched to; startup recovery abandons only its own host's turns |
@@ -1245,7 +1245,7 @@ There is no `Justification` or `Rating` column.
 | `IsDeleted`, `DeletedAt`, `DeletedByUserId` | audit | A paragraph an analyst removes is deleted softly, with who removed it; the soft-delete cleanup removes the row after the retention window, and its revisions stay |
 
 ### ReportParagraphRevisions
-**Purpose**: One row for every write to a report paragraph: a hand edit (**Edit paragraph** or **Edit heading**), a delete, and Inia's Accept and Restore. `ReportParagraphWriter` appends it in the same transaction as the write ([Update Report Paragraph](../api/reports.md#update-report-paragraph)). Each row stands alone: it copies in the text before and after, and the request and explanation of Inia's set, and depends on no conversation row. `ReportParagraphId` is a loose id with no foreign key, so a paragraph's history outlives the paragraph. Indexed on `(OrganizationId, WorkflowExecutionId)` and on `ReportParagraphId`. A plain row, not an `Entity<T>`: never edited and never soft-deleted. The rows go only with their report: within the organization, the soft-delete cleanup deletes them when it purges their run, their report or the section that held the paragraph, never when it purges a paragraph removed on its own. The regression run cleanup reaches them through the same purge, and the account purge deletes an organization's rows.
+**Purpose**: One row for every write to a report paragraph: a hand edit (**Edit paragraph** or **Edit heading**), a delete, Inia's Accept and its Undo, and a restore of an earlier version from History. `ReportParagraphWriter` appends it in the same transaction as the write ([Update Report Paragraph](../api/reports.md#update-report-paragraph)). Each row stands alone: it copies in the text before and after, and the request and explanation of Inia's set, and depends on no conversation row. `ReportParagraphId` is a loose id with no foreign key, so a paragraph's history outlives the paragraph. Indexed on `(OrganizationId, WorkflowExecutionId)` and on `ReportParagraphId`. A plain row, not an `Entity<T>`: never edited and never soft-deleted. The rows go only with their report: within the organization, the soft-delete cleanup deletes them when it purges their run, their report or the section that held the paragraph, never when it purges a paragraph removed on its own. The regression run cleanup reaches them through the same purge, and the account purge deletes an organization's rows.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -1253,17 +1253,19 @@ There is no `Justification` or `Rating` column.
 | `OrganizationId` | string (≤450) | Owning organization |
 | `WorkflowExecutionId` | string (≤450) | The run whose report holds the paragraph (loose id, no FK) |
 | `ReportParagraphId` | string (≤450) | The paragraph written (loose id, no FK) |
-| `Origin` | integer | `ReportParagraphRevisionOrigin` enum (Hand=0, Accept=1, Restore=2, Delete=3) |
+| `Origin` | integer | `ReportParagraphRevisionOrigin` enum (Hand=0, Accept=1, Undo=2, Delete=3, Restore=4). Undo puts an accepted set back; Restore makes an earlier version current from History |
 | `UserId` | string (≤450) | Who wrote |
 | `OldTitle`, `NewTitle` | text | The title before and after (nullable) |
 | `OldSubtitle`, `NewSubtitle` | text | The subtitle before and after (nullable) |
 | `OldContent`, `NewContent` | text | The content before and after; `NewContent` is null on a delete |
-| `ProposalSetId` | string (≤450) | The set of Inia's proposals that Accept or Restore wrote; null for a hand edit or a delete |
+| `ProposalSetId` | string (≤450) | The set of Inia's proposals that Accept or Undo wrote; null for any other write |
 | `TurnId` | string (≤450) | The conversation turn that proposed the set (nullable) |
 | `Request` | text | The analyst's request, copied in (nullable) |
 | `Explanation` | text | Inia's explanation of the set, copied in (nullable) |
 | `SeenSha256` | string (64) | SHA-256 of the set as the analyst saw it when accepting (nullable) |
 | `FigureSources` | text | JSON: the source of each figure the set added, a citation, a lookup, or the analyst's own figure with its turn id (nullable) |
+| `RestoredVersion` | integer | For a restore from History, the version it made current; versions number the writes that changed `NewContent`, with 1 for the text before the first ([List a Paragraph's Versions](../api/reports.md#list-a-paragraphs-versions)) (nullable) |
+| `DroppedCitations` | jsonb | Serialized `List<Citation>`: the numerical citations this write dropped because their markers left the text, so an Undo or restore that brings a marker back brings the citation back. `[]` for rows written before the column existed |
 | `CreatedAt` | datetime | When the write happened |
 
 ### ReportDataOutputs

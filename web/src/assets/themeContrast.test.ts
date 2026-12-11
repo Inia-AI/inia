@@ -3,6 +3,7 @@ import {
   BODY_TEXT_RATIO,
   contrastRatio,
   GRAPHIC_INKS,
+  GRAPHIC_PAIRS,
   GRAPHIC_RATIO,
   opaqueGround,
   PAGE_GROUNDS,
@@ -35,5 +36,11 @@ describe.each(THEMES)('the %s theme palette', theme => {
 
   it('gives every paired text token at least 4.5:1 on the grounds it is made for', () => {
     expect(Object.entries(PAIRED_INKS).flatMap(([ink, grounds]) => shortfalls(theme, [ink], grounds))).toEqual([])
+  })
+
+  it('gives every paired graphic token at least 3:1 on the grounds it is made for', () => {
+    expect(
+      Object.entries(GRAPHIC_PAIRS).flatMap(([ink, grounds]) => shortfalls(theme, [ink], grounds, GRAPHIC_RATIO)),
+    ).toEqual([])
   })
 })

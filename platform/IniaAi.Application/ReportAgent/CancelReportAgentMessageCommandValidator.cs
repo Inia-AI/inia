@@ -9,6 +9,7 @@ public sealed class CancelReportAgentMessageCommandValidator : AbstractValidator
         _ = RuleFor(command => command.OrganizationId).NotEmpty();
         _ = RuleFor(command => command.UserId).NotEmpty();
         _ = RuleFor(command => command.ExecutionId).NotEmpty();
+        _ = RuleFor(command => command.ConversationId).NotEmpty();
         _ = RuleFor(command => command.TurnId).NotEmpty();
     }
 }

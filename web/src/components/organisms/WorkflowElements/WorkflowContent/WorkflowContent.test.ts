@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { OPEN_INIA_KEY, type IniaEntry } from '@/lib/iniaWorkspace'
+import { INIA_REVIEW_KEY, type IniaReview, type ParagraphChange } from '@/lib/proposalSets'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { EN } from '@/assets/locales/en'
@@ -529,3 +530,102 @@ describe('WorkflowContent paragraph writes', () => {
   })
 
 })
+
+describe('WorkflowContent changes Inia proposed', () => {
+  const CURRENT = '<p>Net capital was <fact id="c0">$421.6m</fact> at the year end.</p>'
+  const PROPOSED = '<p>Net capital was <fact id="c0">$412.6m</fact> at the year end.</p>'
+  const changeOf = (state: ParagraphChange['state'], staleReason: 'handEdit' | null = null): ParagraphChange => ({
+    state,
+    item: { id: 'item-1', kind: 'paragraph', paragraphId: 'p1', section: 'Capital Adequacy', subheading: 'Net capital', oldText: CURRENT, newText: PROPOSED, explanation: 'Page 14.', sources: [] },
+    entry: {
+      set: { id: 'set-1', state: state === 'open' ? 'open' : 'stale', staleReason, version: 'v1', summary: '1 paragraph', items: [] },
+      request: { turnId: 'turn-7', message: 'Fix net capital.', place: null },
+      cardTurnId: 'turn-7',
+      incomplete: false,
+      working: false,
+    },
+  })
+
+  const mountWith = (change: ParagraphChange, showRequest = vi.fn(), content = CURRENT) =>
+    mount(WorkflowContent, {
+      props: {
+        elementId: 'p1',
+        workflowId: 'run-1',
+        content,
+        actions: ['edit'],
+        useEditor: false,
+        citations: [{ id: 'c0', isNumerical: true } as Citation],
+      },
+      global: {
+        plugins: [i18n, queries()],
+        stubs: { AiPanel: true },
+        provide: {
+          [INIA_REVIEW_KEY as symbol]: {
+            executionId: 'run-1',
+            conversationId: () => 'conv-1',
+            changeAt: id => (id === 'p1' ? change : null),
+            entryOf: () => null,
+            currentContentOf: () => null,
+            showRequest,
+            goToParagraph: vi.fn(),
+          } satisfies IniaReview,
+        },
+      },
+      attachTo: document.body,
+    })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('shows the proposed text in place, struck through and underlined, with the citation still working', async () => {
+    const wrapper = mountWith(changeOf('open'))
+    await flushPromises()
+
+    const shown = wrapper.get('.workflow-content-text')
+    expect(shown.get('del').text()).toBe('removed: $421.6m')
+    expect(shown.get('ins').text()).toBe('added: $412.6m')
+    expect(shown.get('del .sr-only').text()).toBe('removed:')
+    expect(shown.get('ins .sr-only').text()).toBe('added:')
+    expect(shown.get('ins fact').attributes('id')).toBe('c0')
+    expect(shown.attributes('data-citations')).toContain('"c0"')
+    wrapper.unmount()
+  })
+
+  it('scrolls the conversation to the request from Why', async () => {
+    const showRequest = vi.fn()
+    const wrapper = mountWith(changeOf('open'), showRequest)
+    await flushPromises()
+
+    const why = wrapper.get('[data-testid="inia-change-why"]')
+    expect(why.text()).toBe('Why')
+    expect(why.attributes('aria-label')).toBe('Why Inia changed Capital Adequacy · Net capital')
+    await why.trigger('click')
+
+    expect(showRequest).toHaveBeenCalledExactlyOnceWith('turn-7')
+    wrapper.unmount()
+  })
+
+  it('edits the current text, not the proposal', async () => {
+    const wrapper = mountWith(changeOf('open'))
+    await flushPromises()
+
+    ;(wrapper.get('button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+    await flushPromises()
+
+    expect((wrapper.get('input[aria-label="Paragraph text"]').element as HTMLInputElement).value).toBe('Net capital was $421.6m at the year end.')
+    wrapper.unmount()
+  })
+
+  it('shows a stale change as the current text, with no marks, and says why under the paragraph', async () => {
+    const wrapper = mountWith(changeOf('stale', 'handEdit'), vi.fn(), '<p>Net capital was $400m.</p>')
+    await flushPromises()
+
+    expect(wrapper.find('del, ins').exists()).toBe(false)
+    expect(wrapper.get('.workflow-content-text').text()).toBe('Net capital was $400m.')
+    expect(wrapper.get('[data-testid="inia-change-stale-note"]').text()).toBe('Changed since Inia proposed this. The paragraph was edited by hand.')
+    expect(wrapper.find('[data-testid="inia-change-why"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+

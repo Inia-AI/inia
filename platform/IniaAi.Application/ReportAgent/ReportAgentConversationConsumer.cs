@@ -21,23 +21,23 @@ namespace IniaAi.Application.ReportAgent;
 /// <summary>
 /// Inia's part of a report turn: the report's policy and billing, the run's files read only
 /// (<see cref="ReportTurnFiles"/>), the instructions, the place the message points at, and the
-/// answer made safe with its citations resolved when the turn completes. No MCP server, no
-/// token and no tool of the platform's: this release explains and suggests, and changes nothing.
+/// answer made safe with its citations resolved when the turn completes. The instructions tell Inia
+/// how to propose a change only when the turn is offered the tool (<see cref="ReportAgentTools.Offered"/>).
 /// </summary>
 public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
 {
     public const string BILLING_DESCRIPTION = "Inia message on a report";
     public const string SYSTEM_PROMPT_RESOURCE = "report-agent-system-prompt.md";
+    public const string PROPOSALS_RESOURCE = "report-agent-proposals.md";
+    public const string EXPLAIN_ONLY_RESOURCE = "report-agent-explain-only.md";
 
     private const string PARAGRAPH_PLACE = "The analyst points at the paragraph \"{0}\" of the section \"{1}\" (paragraph id {2}) and selected: \"{3}\"";
     private const string DOCUMENT_PLACE = "The analyst points at {0}, page {1}, and selected: \"{2}\"";
     private const string PLACE_SEPARATOR = "\n\n";
 
-    private static readonly Lazy<string> _systemPrompt = new(() =>
-    {
-        using var reader = new StreamReader(typeof(ReportAgentConversationConsumer).Assembly.ReadResource(SYSTEM_PROMPT_RESOURCE));
-        return reader.ReadToEnd();
-    });
+    private static readonly Lazy<string> _systemPrompt = new(() => ReadResource(SYSTEM_PROMPT_RESOURCE));
+    private static readonly Lazy<string> _proposals = new(() => ReadResource(PROPOSALS_RESOURCE));
+    private static readonly Lazy<string> _explainOnly = new(() => ReadResource(EXPLAIN_ONLY_RESOURCE));
 
     private readonly IUserDataUnitOfWork _userData;
     private readonly ReportAgentSettings _settings;
@@ -59,7 +59,25 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         _spend = spend;
     }
 
-    public static string SystemPrompt => _systemPrompt.Value;
+    /// <summary>The instructions of a turn offered <see cref="ReportAgentTools.Offered"/>.</summary>
+    public static string SystemPrompt => SystemPromptFor(ReportAgentTools.Offered);
+
+    /// <summary>
+    /// The instructions of a turn offered <paramref name="tools"/>: how to propose a change when the
+    /// turn may call <see cref="ReportAgentTools.PROPOSE_PARAGRAPH_EDIT"/>, otherwise that Inia
+    /// explains and suggests and changes nothing.
+    /// </summary>
+    public static string SystemPromptFor(IReadOnlyCollection<string> tools)
+    {
+        return _systemPrompt.Value + (tools.Contains(ReportAgentTools.PROPOSE_PARAGRAPH_EDIT) ? _proposals.Value : _explainOnly.Value);
+    }
+
+    /// <summary>The text of one of the instruction resources.</summary>
+    public static string ReadResource(string name)
+    {
+        using var reader = new StreamReader(typeof(ReportAgentConversationConsumer).Assembly.ReadResource(name));
+        return reader.ReadToEnd();
+    }
 
     public string Purpose => ReportAgentConversation.PURPOSE;
 

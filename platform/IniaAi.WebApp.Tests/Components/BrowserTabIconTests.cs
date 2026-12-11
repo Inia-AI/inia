@@ -10,6 +10,8 @@ public partial class BrowserTabIconTests
     private const string APP_PATH = "IniaAi.WebApp/Components/App.razor";
     private const string WWWROOT = "IniaAi.WebApp/wwwroot";
     private const string EDITOR_TILE_COPPER = "#AD8977";
+    private const int ICO_HEADER_BYTES = 6;
+    private const int ICO_ENTRY_BYTES = 16;
     private const int PNG_WIDTH_OFFSET = 16;
     private const int PNG_HEIGHT_OFFSET = 20;
     private const int PNG_COLOR_TYPE_OFFSET = 25;
@@ -38,18 +40,18 @@ public partial class BrowserTabIconTests
         XNamespace svgNamespace = svg.Name.Namespace;
 
         Assert.Equal("svg", svg.Name.LocalName);
-        Assert.Equal("0 0 64 64", svg.Attribute("viewBox")?.Value);
+        Assert.Equal("0 0 32 32", svg.Attribute("viewBox")?.Value);
         Assert.Equal(EDITOR_TILE_COPPER, svg.Element(svgNamespace + "rect")?.Attribute("fill")?.Value);
     }
 
     [Fact]
-    public void IcoFallback_HoldsOne32PxImage()
+    public void IcoFallback_HoldsA16PxAndA32PxImage()
     {
         byte[] ico = File.ReadAllBytes(WwwrootPath("favicon.ico"));
 
         Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(ico.AsSpan(2)));
-        Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(ico.AsSpan(4)));
-        Assert.Equal<byte[]>([32, 32], ico[6..8]);
+        Assert.Equal(2, BinaryPrimitives.ReadUInt16LittleEndian(ico.AsSpan(4)));
+        Assert.Equal<byte[]>([16, 32], [ico[ICO_HEADER_BYTES], ico[ICO_HEADER_BYTES + ICO_ENTRY_BYTES]]);
     }
 
     [Fact]

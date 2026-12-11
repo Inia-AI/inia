@@ -8,6 +8,11 @@ public enum ReportParagraphRevisionOrigin
 {
     Hand = 0,
     Accept = 1,
-    Restore = 2,
+
+    /// <summary>The Undo of an accepted set, which put back the text from before the Accept.</summary>
+    Undo = 2,
     Delete = 3,
+
+    /// <summary>A restore from History, which made an earlier version of the paragraph current.</summary>
+    Restore = 4,
 }

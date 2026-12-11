@@ -275,17 +275,22 @@ There is **no** `/block-templates` or `/template-categories` endpoint. Both were
 | `DELETE` | `/workflow-reports/{id}/sections/{sectionId}` | Delete a report section |
 | `PUT` | `/workflow-reports/{id}/paragraphs/{paragraphId}` | Edit a report paragraph |
 | `DELETE` | `/workflow-reports/{id}/paragraphs/{paragraphId}` | Delete a report paragraph |
+| `GET` | `/workflow-reports/{id}/paragraphs/{paragraphId}/versions` | A report paragraph's History: every version of its text, newest first, with what made each, who and when (any reader; org-scoped) |
+| `POST` | `/workflow-reports/{id}/paragraphs/{paragraphId}/versions/{number}/restore` | Make an earlier version of a report paragraph its current text, as a new version; 409 when the text changed since the base sent (any analyst; org-scoped) |
 | `DELETE` | `/workflow-reports/{id}` | Delete a report |
 | `GET` | `/workflow-reports/{id}/export/{format}` | Export a report (e.g. DOCX) |
 | `POST` | `/workflow-reports/{reportId}/feedback` | Leave feedback on a report (optionally quoting selected text) |
 | `GET` | `/workflow-reports/{reportId}/feedback` | List a report's feedback (org-scoped) |
 | `PATCH` | `/workflow-reports/{reportId}/feedback/{feedbackId}/status` | Set a feedback item's status (WorkflowEditor/SuperAdmin) |
 | `DELETE` | `/workflow-reports/{reportId}/feedback/{feedbackId}` | Delete a feedback item for good, whatever its status (any reader; org-scoped) |
-| `POST` | `/workflow-reports/{id}/conversation/messages` | Ask Inia about a completed report; 202 with the recorded message (any reader; org-scoped) |
-| `GET` | `/workflow-reports/{id}/conversation` | The report's conversation with Inia, every message with its answer and citations (any reader; org-scoped) |
-| `POST` | `/workflow-reports/{id}/conversation/messages/{messageId}/cancel` | Stop a message to Inia that waits or runs (its sender, or Admin/SuperAdmin; org-scoped) |
-| `POST` | `/workflow-reports/{id}/conversation/sets/{setId}/accept` | Accept a set of Inia's proposed changes whole, or 409 when the report changed since (the request's sender; org-scoped) |
-| `POST` | `/workflow-reports/{id}/conversation/sets/{setId}/discard` | Discard a set of Inia's proposed changes (the request's sender; org-scoped) |
+| `GET` | `/workflow-reports/{id}/conversations` | The caller's conversations with Inia about the report, newest first (any reader; the caller's own conversations) |
+| `POST` | `/workflow-reports/{id}/conversations` | Start a new conversation with Inia; every earlier one stays and can be continued (any reader; the caller's own conversations) |
+| `GET` | `/workflow-reports/{id}/conversations/{conversationId}` | One of the caller's conversations with Inia, every message with its answer and citations (any reader; the caller's own conversation) |
+| `POST` | `/workflow-reports/{id}/conversations/{conversationId}/messages` | Ask Inia about a completed report in one of the caller's conversations; 202 with the recorded message (any reader; the caller's own conversation) |
+| `POST` | `/workflow-reports/{id}/conversations/{conversationId}/messages/{messageId}/cancel` | Stop the caller's own message to Inia that waits or runs (its sender only; the caller's own conversation) |
+| `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/accept` | Accept a set of Inia's proposed changes whole, or 409 when the report changed since (the request's sender; org-scoped) |
+| `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/discard` | Discard a set of Inia's proposed changes (the request's sender; org-scoped) |
+| `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/restore` | Undo an accepted set of Inia's changes, or 409 when a paragraph changed after the Accept (the request's sender; org-scoped) |
 | `GET` | `/workflow-types/{workflowTypeId}/feedback` | Every organization's feedback on a workflow type, paged (SuperAdmin only; crosses the tenant boundary by design) |
 | `GET` | `/token-usage` | Token consumption metrics (Admin, SuperAdmin, Operator) |
 | `GET` | `/token-usage/me` | Current user's token usage |

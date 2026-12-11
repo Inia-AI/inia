@@ -100,6 +100,8 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
     public DbSet<EditorAgentChangeDecision> EditorAgentChangeDecisions { get; set; } = default!;
     public DbSet<EditorAgentSpendUnlock> EditorAgentSpendUnlocks { get; set; } = default!;
     public DbSet<ReportAgentTurn> ReportAgentTurns { get; set; } = default!;
+    public DbSet<ReportProposalSet> ReportProposalSets { get; set; } = default!;
+    public DbSet<ReportProposalItem> ReportProposalItems { get; set; } = default!;
     public DbSet<BlockCitationTrace> BlockCitationTraces { get; set; } = default!;
     public DbSet<VerificationCriterionRecord> VerificationCriterionRecords { get; set; } = default!;
     public DbSet<Block> Blocks { get; set; } = default!;
@@ -413,7 +415,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
             // Rows written before this column existed need a valid empty array: an empty string,
             // the default EF would pick for them, is not valid jsonb.
             _ = ConfigureCitationsJsonColumn(entity.Property(e => e.CitedSourcesByBlock), providerName)
-                .HasDefaultValueSql(providerName?.Contains("npgsql") == true ? "'[]'::jsonb" : "N'[]'");
+                .HasDefaultValueSql(EmptyJsonArraySql(providerName));
 
             _ = entity.HasMany(e => e.WorkflowExecutionLogs)
                 .WithOne()
@@ -427,6 +429,15 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
 
             _ = ConfigureCitationsJsonColumn(entity.Property(e => e.Citations), providerName);
             _ = ConfigureCitationsJsonColumn(entity.Property(e => e.CitedSourcesByBlock), providerName);
+        });
+
+        _ = modelBuilder.Entity<ReportParagraphRevision>(entity =>
+        {
+            string? providerName = Database.ProviderName?.ToLower();
+
+            // Rows written before this column existed need a valid empty array, as for CitedSourcesByBlock.
+            _ = ConfigureCitationsJsonColumn(entity.Property(e => e.DroppedCitations), providerName)
+                .HasDefaultValueSql(EmptyJsonArraySql(providerName));
         });
 
         _ = modelBuilder.Entity<Block>(entity =>
@@ -850,6 +861,12 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
             _ = entity.HasIndex(e => new { e.UserId, e.DeviceFingerprint });
             _ = entity.HasIndex(e => e.TrustedUntil);
         });
+    }
+
+    /// <summary>The SQL default of an empty JSON array, for rows written before a JSON list column existed.</summary>
+    private static string EmptyJsonArraySql(string? providerName)
+    {
+        return providerName?.Contains("npgsql") == true ? "'[]'::jsonb" : "N'[]'";
     }
 
     private static PropertyBuilder<List<T>> ConfigureCitationsJsonColumn<T>(PropertyBuilder<List<T>> property, string? providerName)

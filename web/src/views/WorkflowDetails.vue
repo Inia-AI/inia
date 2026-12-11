@@ -29,7 +29,6 @@ import {
   ReplayProvenanceBadge,
   ReRunChoiceDialog,
   RunFailureNotice,
-  ModelRefusalNotice,
   WorkflowActivityLine,
   WorkflowStatusPill,
   IniaButton,
@@ -71,8 +70,10 @@ import { focusFirstConnected } from '@/utils/focus'
 import { OPEN_REPORT_FEEDBACK_KEY } from '@/components/organisms/ReportFeedback/injectionKeys'
 import { useCanReviewSignatures, useCapabilities, useHasInia } from '@/composables/useCapabilities'
 import { useIniaWorkspace } from '@/composables/useIniaWorkspace'
+import { useOpenReportConversation } from '@/composables/useReportConversation'
 import { useElementSize, useMediaQuery } from '@vueuse/core'
 import { describePlace, INIA_READY_ATTRIBUTE, OPEN_INIA_KEY, paragraphElementId, placeWhere } from '@/lib/iniaWorkspace'
+import { INIA_REVIEW_KEY, openChangesInReportOrder, paragraphChangesOf, proposalSetsOf, turnElementId } from '@/lib/proposalSets'
 import { CAPABILITIES } from '@/constants/capabilities'
 import { useItemTitle } from '@/composables/useDocumentTitle'
 
@@ -103,16 +104,11 @@ const { data: executionData, isLoading: isLoadingExecution, isError: isErrorExec
 const has = useCapabilities()
 const canReadLogs = computed(() => has(CAPABILITIES.RUN_LOGS))
 const canReviewSignatures = useCanReviewSignatures()
-const { data: executionLogs, refetch: refetchExecutionLogs } =
-  API.WorkflowExecutions.useGetWorkflowExecutionLogs(id, canReadLogs)
 watch(
   () => executionData.value?.workflowState,
   (state, previous) => {
     if (state && previous && state !== previous) {
       void refetchOutput()
-      if (canReadLogs.value) {
-        void refetchExecutionLogs()
-      }
       void refetchDataOutputs()
     }
   },
@@ -533,6 +529,50 @@ const goToIniaPlace = async (paragraphId: string) => {
   await onSubsectionClick(section.id, paragraphId)
 }
 
+const REQUEST_FLASH_MS = 1_600
+const REQUEST_FLASH_CLASS = 'inia-turn--flash'
+const { openId: openConversationId, conversation: openConversation } = useOpenReportConversation(id, canOpenInia)
+const proposalSets = computed(() => proposalSetsOf(openConversation.data.value?.turns ?? []))
+const currentContents = computed(
+  () => new Map(sections.value.flatMap(section => section.paragraphs ?? []).map(paragraph => [paragraph.id, paragraph.content ?? null])),
+)
+const currentContentOf = (paragraphId: string) => currentContents.value.get(paragraphId) ?? null
+const paragraphChanges = computed(() => paragraphChangesOf(proposalSets.value.values(), currentContentOf))
+const openChanges = computed(() => openChangesInReportOrder(sections.value, paragraphChanges.value))
+const changeIndex = ref<number | null>(null)
+const shownChangeIndex = computed(() => Math.min(changeIndex.value ?? 0, Math.max(0, openChanges.value.length - 1)))
+
+const stepChange = (by: number) => {
+  const next = changeIndex.value === null ? 0 : Math.max(0, Math.min(openChanges.value.length - 1, shownChangeIndex.value + by))
+  changeIndex.value = next
+  void goToIniaPlace(openChanges.value[next]!)
+}
+
+const showRequest = async (turnId: string) => {
+  if (!isIniaOpen.value) {
+    await openInia()
+  }
+  await nextTick()
+  const request = document.getElementById(turnElementId(turnId))
+  if (!request) {
+    return
+  }
+  request.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  request.focus({ preventScroll: true })
+  request.classList.add(REQUEST_FLASH_CLASS)
+  window.setTimeout(() => request.classList.remove(REQUEST_FLASH_CLASS), REQUEST_FLASH_MS)
+}
+
+provide(INIA_REVIEW_KEY, {
+  executionId: id,
+  conversationId: () => openConversationId.value,
+  changeAt: paragraphId => paragraphChanges.value.get(paragraphId) ?? null,
+  entryOf: setId => proposalSets.value.get(setId) ?? null,
+  currentContentOf,
+  showRequest: turnId => void showRequest(turnId),
+  goToParagraph: paragraphId => void goToIniaPlace(paragraphId),
+})
+
 const iniaPlaceLabel = computed(() => {
   const place = iniaPlace.value
   if (!place) {
@@ -731,7 +771,11 @@ const onReRun = async () => {
         v-if="isIniaOpen"
         :title="workflowOutput?.title ?? ''"
         :type-name="executionData?.title ? workflowOutput?.workflowTypeName : null"
+        :change-number="shownChangeIndex + 1"
+        :change-count="openChanges.length"
+        :change-visited="changeIndex !== null"
         @close="closeInia()"
+        @step-change="stepChange"
       />
       <div v-else class="workflow-header-section">
         <div class="workflow-info">
@@ -897,7 +941,6 @@ const onReRun = async () => {
             @change-documents="onChangeDocuments"
             @run-again="onReRunClick"
           />
-          <ModelRefusalNotice class="model-refusal" :execution-id="id" :logs="executionLogs" />
           <WorkflowActivityLine
             v-if="detailsActivity"
             class="workflow-activity"
@@ -1074,6 +1117,7 @@ const onReRun = async () => {
                 :element="element"
                 :execution-id="id"
                 :section-id="activeSection.id"
+                :section-title="activeSection.title ?? ''"
                 :class="[getElementGridStyles(element), { 'inia-place': iniaPlace?.paragraphId === element?.id }]"
                 class="grid-item scroll-mt-8"
                 :on-save="onSaveParagraph"
@@ -1091,6 +1135,7 @@ const onReRun = async () => {
                 :element="element"
                 :execution-id="id"
                 :section-id="activeSection.id"
+                :section-title="activeSection.title ?? ''"
                 :class="{ 'inia-place': iniaPlace?.paragraphId === element?.id }"
                 class="workflow-element-spacing scroll-mt-8"
                 :on-save="onSaveParagraph"
@@ -1132,6 +1177,7 @@ const onReRun = async () => {
       <IniaButton
         v-if="canOpenInia && !isIniaOpen"
         ref="iniaButton"
+        :review-count="openChanges.length"
         @open="openInia()"
       />
     </div>
@@ -1262,11 +1308,6 @@ const onReRun = async () => {
 
 .refused-run-failure :deep(p) {
   margin-bottom: 0;
-}
-
-.model-refusal {
-  margin-top: 0.75rem;
-  max-width: 48rem;
 }
 
 .workflow-type {

@@ -20,21 +20,20 @@ public sealed class CancelReportAgentMessageCommandHandler : IRequestHandler<Can
 
     public async Task<ErrorOr<Success>> Handle(CancelReportAgentMessageCommand request, CancellationToken cancellationToken)
     {
-        AgentConversation? conversation = await _turns.FindSharedAsync(
-            request.OrganizationId, request.UserId, ReportAgentConversation.PURPOSE, request.ExecutionId, cancellationToken);
-        bool ofThisReport = conversation is not null && await _userData.Repository<AgentConversationTurn>()
+        bool ofThisReport = await _userData.Repository<AgentConversationTurn>()
             .GetAll()
-            .AnyAsync(row => row.Id == request.TurnId && row.ConversationId == conversation.Id, cancellationToken);
+            .AnyAsync(
+                row => row.Id == request.TurnId
+                    && row.ConversationId == request.ConversationId
+                    && row.Conversation!.SubjectId == request.ExecutionId,
+                cancellationToken);
         if (!ofThisReport)
         {
             return AgentConversationErrors.NotFound;
         }
 
         return await _turns.CancelAsync(
-            new AgentConversationTurnKey(request.OrganizationId, request.UserId, ReportAgentConversation.PURPOSE, request.TurnId)
-            {
-                IsAdmin = request.CallerIsAdmin,
-            },
+            new AgentConversationTurnKey(request.OrganizationId, request.UserId, ReportAgentConversation.PURPOSE, request.TurnId),
             cancellationToken);
     }
 }

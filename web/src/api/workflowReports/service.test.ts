@@ -59,3 +59,28 @@ describe('WorkflowReportsService paragraph writes', () => {
     })
   })
 })
+
+describe('WorkflowReportsService paragraph history', () => {
+  let service: Service
+  let getSpy: ReturnType<typeof vi.fn>
+  let postSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    service = new Service({ base: 'http://test', withCredentials: false })
+    getSpy = vi.fn().mockResolvedValue({ data: [] })
+    postSpy = vi.fn().mockResolvedValue({ data: undefined })
+    ;(service as unknown as { instance: unknown }).instance = { get: getSpy, post: postSpy }
+  })
+
+  it('reads the versions of a paragraph', async () => {
+    await service.getParagraphVersions('exec-1', 'p1')
+
+    expect(getSpy).toHaveBeenCalledWith('api/v1/workflow-reports/exec-1/paragraphs/p1/versions')
+  })
+
+  it('restores a version with the base the analyst saw', async () => {
+    await service.restoreParagraphVersion('exec-1', 'p1', 2, 'base-1')
+
+    expect(postSpy).toHaveBeenCalledWith('api/v1/workflow-reports/exec-1/paragraphs/p1/versions/2/restore', { baseSha256: 'base-1' })
+  })
+})

@@ -27,6 +27,10 @@ import TiptapEditor from '@/components/organisms/TiptapEditor/TiptapEditor.vue'
 import { OPEN_REPORT_FEEDBACK_KEY } from '@/components/organisms/ReportFeedback/injectionKeys'
 import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
 import { OPEN_INIA_KEY } from '@/lib/iniaWorkspace'
+import { useChangeMarks } from '@/composables/useChangeMarks'
+import { INIA_REVIEW_KEY, staleReasonKey } from '@/lib/proposalSets'
+import IniaWarning from '@/components/atoms/IniaWarning/IniaWarning.vue'
+import ParagraphHistoryDialog from '@/components/molecules/ParagraphHistoryDialog/ParagraphHistoryDialog.vue'
 import { textWithoutSources } from '@/lib/factText'
 
 import { renderContent, sanitizeHtml, sanitizeModelHtml } from '@/lib/renderContent'
@@ -53,6 +57,7 @@ const {
   citations,
   citedSourcesByBlock,
   baseSha256,
+  place,
   onSave,
 } = defineProps({
   elementId: {
@@ -104,6 +109,10 @@ const {
   baseSha256: {
     type: String,
   },
+  place: {
+    type: String,
+    default: '',
+  },
   onSave: {
     type: Function as PropType<SaveReportParagraph>,
   },
@@ -114,6 +123,9 @@ const $emits = defineEmits(['terminal', 'remove', 'editing'])
 const openReportFeedback = inject(OPEN_REPORT_FEEDBACK_KEY, null)
 const inia = inject(OPEN_INIA_KEY, null)
 const offersInia = computed(() => !!inia?.canOpen.value)
+const review = inject(INIA_REVIEW_KEY, null)
+const change = computed(() => (propKey === 'content' && elementId ? (review?.changeAt(elementId) ?? null) : null))
+const changePlace = computed(() => [change.value?.item.section, change.value?.item.subheading].filter(Boolean).join(' · '))
 
 const { toast } = useToast()
 
@@ -141,6 +153,8 @@ const openEditor = () => {
   isEditing.value = true
 }
 const isTerminalDialogOpen = ref(false)
+const isHistoryOpen = ref(false)
+const historyOpened = ref(false)
 const canAskAi = useCanAskAi()
 const isAiPanelOpen = ref(false)
 const aiPanelInitialTab = ref<'explore' | 'refine'>('explore')
@@ -155,6 +169,12 @@ const text = ref(contentOrigin.value)
 watch(contentOrigin, current => {
   if (!isEditing.value) text.value = current
 })
+const proposedItem = computed(() => (change.value?.state === 'open' ? change.value.item : null))
+const markChanges = useChangeMarks()
+const markedHtml = computed(() =>
+  proposedItem.value ? markChanges(renderContent(proposedItem.value.oldText), renderContent(proposedItem.value.newText)) : null,
+)
+const shownHtml = computed(() => markedHtml.value ?? text.value)
 const terminalForm = ref({
   systemMessage: '',
   humanMessage: '',
@@ -327,6 +347,11 @@ const onRemove = () => {
   $emits('remove')
 }
 
+const onHistory = () => {
+  historyOpened.value = true
+  isHistoryOpen.value = true
+}
+
 const onTrace = async () => {
   if (!workflowId || !replacementTag) {
     toast({
@@ -399,8 +424,11 @@ const onTerminalSubmit = () => {
     @copy="onCopy"
     @terminal="onTerminal"
     @remove="onRemove"
+    @history="onHistory"
     :actions="actions"
     :showActions="!isEditing"
+    :place="place"
+    :dialog-open="isHistoryOpen"
   >
     <template v-if="isEditing">
       <!-- eslint-disable-next-line vuejs-accessibility/no-autofocus -- the editor replaces the paragraph whose Edit the user pressed, so focus moves into it -->
@@ -417,14 +445,31 @@ const onTerminalSubmit = () => {
       </div>
     </template>
     <template v-else>
-      <div
-        ref="contentRef"
-        class="group overflow-x-auto max-w-full workflow-content-text"
-        :class="contentClass"
-        :data-citations="citations && citations.length > 0 ? JSON.stringify(citations) : undefined"
-        :data-cited-sources-by-block="citedSourcesByBlock.length > 0 ? JSON.stringify(citedSourcesByBlock) : undefined"
-        v-safe-html="text"
-      />
+      <div :class="{ 'inia-change change-marks': change?.state === 'open' }" :data-testid="change ? `inia-change-${change.state}` : undefined">
+        <div
+          ref="contentRef"
+          class="group overflow-x-auto max-w-full workflow-content-text"
+          :class="contentClass"
+          :data-citations="citations && citations.length > 0 ? JSON.stringify(citations) : undefined"
+          :data-cited-sources-by-block="citedSourcesByBlock.length > 0 ? JSON.stringify(citedSourcesByBlock) : undefined"
+          v-safe-html="shownHtml"
+        />
+        <p v-if="change?.state === 'open'" class="inia-change__row">
+          <button
+            type="button"
+            class="inia-change__why focus-ring"
+            :aria-label="$t('shared.inia.changes.whyFor', { place: changePlace })"
+            data-testid="inia-change-why"
+            @click="review?.showRequest(change.entry.request.turnId)"
+          >
+            {{ $t('shared.inia.changes.why') }}
+          </button>
+        </p>
+        <IniaWarning v-else-if="change?.state === 'stale'" class="inia-change__stale" data-testid="inia-change-stale-note">
+          <strong>{{ $t('shared.inia.changes.stale') }}</strong>
+          {{ $t(staleReasonKey(change.entry.set)) }}
+        </IniaWarning>
+      </div>
       <template v-if="showMeta">
         <div class="flex items-center">
           <TooltipProvider v-if="confidence > 0">
@@ -464,6 +509,16 @@ const onTerminalSubmit = () => {
         </div>
       </template>
     </template>
+
+    <ParagraphHistoryDialog
+      v-if="historyOpened && elementId && workflowId"
+      v-model:open="isHistoryOpen"
+      :execution-id="workflowId"
+      :paragraph-id="elementId"
+      :place="place"
+      :base-sha256="baseSha256"
+      @closed="elementWrapper?.focusAction('history')"
+    />
 
     <Dialog v-model:open="isTerminalDialogOpen as boolean">
       <DialogContent>
@@ -560,6 +615,33 @@ const onTerminalSubmit = () => {
   font-size: 16px;
   color: var(--text-primary);
   min-height: 40px;
+}
+
+.inia-change {
+  margin-left: -14px;
+  padding: 6px 10px 8px 11px;
+  border-left: 3px solid var(--accent-info-border);
+  border-radius: 0 var(--radius-small) var(--radius-small) 0;
+  background: var(--bg-1);
+}
+
+.inia-change__row {
+  margin: 4px 0 0;
+}
+
+.inia-change__why {
+  border-radius: var(--radius-small);
+  color: var(--accent-info);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.inia-change__stale {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .save-refusal:empty {

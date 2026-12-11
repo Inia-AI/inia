@@ -1,0 +1,98 @@
+import type { InjectionKey } from 'vue'
+import {
+  isTurnInFlight,
+  type ReportProposalItem,
+  type ReportProposalSet,
+  type ReportTurn,
+  type ReportTurnPlace,
+} from '@/api/reportConversation/schema'
+import type { ReportSection } from '@/api/workflowReports/schema'
+
+export interface ProposalRequest {
+  turnId: string
+  message: string
+  place: ReportTurnPlace | null
+}
+
+export interface ProposalSetEntry {
+  set: ReportProposalSet
+  request: ProposalRequest
+  cardTurnId: string
+  incomplete: boolean
+  working: boolean
+}
+
+export interface ParagraphChange {
+  item: ReportProposalItem
+  entry: ProposalSetEntry
+  state: 'open' | 'stale'
+}
+
+export interface IniaReview {
+  executionId: string
+  conversationId: () => string | null
+  changeAt: (paragraphId: string) => ParagraphChange | null
+  entryOf: (setId: string) => ProposalSetEntry | null
+  currentContentOf: (paragraphId: string) => string | null
+  showRequest: (turnId: string) => void
+  goToParagraph: (paragraphId: string) => void
+}
+
+export const INIA_REVIEW_KEY = Symbol('iniaReview') as InjectionKey<IniaReview>
+
+const endedUnfinished = (turn: ReportTurn) => !isTurnInFlight(turn.status) && turn.status !== 'completed'
+
+export function proposalSetsOf(turns: readonly ReportTurn[]): Map<string, ProposalSetEntry> {
+  const entries = new Map<string, ProposalSetEntry>()
+  turns.forEach((turn, index) => {
+    const set = turn.proposalSet
+    if (!set) {
+      return
+    }
+    const known = entries.get(set.id)
+    entries.set(set.id, {
+      set,
+      request: known?.request ?? { turnId: turn.id, message: turn.message, place: turn.place ?? null },
+      cardTurnId: turn.id,
+      incomplete: (known?.incomplete ?? false) || endedUnfinished(turn),
+      working: turns.slice(index).some(feeding => isTurnInFlight(feeding.status)),
+    })
+  })
+  return entries
+}
+
+export const isReviewable = (entry: ProposalSetEntry) => entry.set.state === 'open' && !entry.incomplete
+
+export const paragraphItems = (set: ReportProposalSet) => set.items.filter(item => item.kind === 'paragraph')
+
+export const hasMoved = (item: ReportProposalItem, currentContent: string | null): boolean =>
+  currentContent !== null && currentContent !== (item.oldText ?? '')
+
+export const staleReasonKey = (set: ReportProposalSet) => `shared.inia.changes.staleReason.${set.staleReason ?? 'handEdit'}`
+
+export function paragraphChangesOf(
+  entries: Iterable<ProposalSetEntry>,
+  currentContentOf: (paragraphId: string) => string | null,
+): Map<string, ParagraphChange> {
+  const changes = new Map<string, ParagraphChange>()
+  for (const entry of entries) {
+    const live = isReviewable(entry) || entry.set.state === 'stale'
+    for (const item of live ? paragraphItems(entry.set) : []) {
+      const moved = hasMoved(item, currentContentOf(item.paragraphId))
+      if (isReviewable(entry) && !moved) {
+        changes.set(item.paragraphId, { item, entry, state: 'open' })
+      } else if (moved && changes.get(item.paragraphId)?.state !== 'open') {
+        changes.set(item.paragraphId, { item, entry, state: 'stale' })
+      }
+    }
+  }
+  return changes
+}
+
+export function openChangesInReportOrder(sections: readonly ReportSection[], changes: ReadonlyMap<string, ParagraphChange>): string[] {
+  return sections.flatMap(section =>
+    (section.paragraphs ?? []).filter(paragraph => changes.get(paragraph.id)?.state === 'open').map(paragraph => paragraph.id),
+  )
+}
+
+export const turnElementId = (turnId: string) => `inia-turn-${turnId}`

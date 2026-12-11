@@ -8,6 +8,12 @@ public sealed record SendReportAgentMessageRequest
 
     /// <summary>The place in the report or in a run document the message points at; null for none.</summary>
     public ReportAgentPlaceRequest? Place { get; init; }
+
+    /// <summary>
+    /// An open set of Inia's proposed changes that this request adds to (Update it too), so the
+    /// earlier request keeps one Accept; null for a request whose changes form their own set.
+    /// </summary>
+    public string? ProposalSetId { get; init; }
 }
 
 /// <summary>

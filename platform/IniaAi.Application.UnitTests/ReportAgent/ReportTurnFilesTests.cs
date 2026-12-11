@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Application.Common.Services;
+using ErrorOr;
 using IniaAi.Application.ReportAgent;
 using IniaAi.Application.RunDocuments;
 using IniaAi.Common.Enums;
@@ -9,10 +11,12 @@ using IniaAi.Common.Interfaces.Persistence;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Configuration.Platform;
 using IniaAi.Configuration.Storage;
+using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.Citations;
 using IniaAi.Domain.Entities.Citations.Sources;
 using IniaAi.Domain.Entities.Documents;
 using IniaAi.Domain.Entities.Documents.Enums;
+using IniaAi.Domain.Entities.ReportAgent;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.Domain.Entities.Workflows;
@@ -21,6 +25,7 @@ using IniaAi.Domain.Entities.Workflows.Blocks.Properties;
 using IniaAi.Domain.Entities.Workflows.Enums;
 using IniaAi.Domain.Entities.Workflows.Responses;
 using IniaAi.Domain.Enums;
+using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using IniaAi.Testing.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection;
@@ -77,6 +82,7 @@ public sealed class ReportTurnFilesTests : IDisposable
             Options.Create(new FileStorageSettings { DefaultProvider = "Database" })));
         _ = services.AddScoped<RunDocumentStager>();
         _ = services.AddSingleton(Options.Create(new ReportAgentSettings()));
+        _ = services.AddScoped<IUserDisplayNameResolver, UserDisplayNameResolver>();
         _ = services.AddScoped<ReportTurnFiles>();
         _provider = services.BuildServiceProvider();
 
@@ -102,7 +108,7 @@ public sealed class ReportTurnFilesTests : IDisposable
         string prefix = $"report-{run.ExecutionId}";
         Assert.Equal(
             [
-                ReportTurnFiles.REPORT_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, RunDocumentFiles.ManifestName(run.ExecutionId),
+                ReportTurnFiles.REPORT_FILE, ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, RunDocumentFiles.ManifestName(run.ExecutionId),
                 $"{prefix}.in.acme-2025.pdf.pages.txt", $"{prefix}.out.Acme spread.xlsx", $"{prefix}.in.acme-2025.pdf", $"{prefix}.in.board-pack.pdf",
             ],
             files.Select(static file => file.Name));
@@ -224,6 +230,124 @@ public sealed class ReportTurnFilesTests : IDisposable
             ORG_ID, run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100),
             new RunDocumentRules(1024 * 1024, RequiresText: true, ClassDisplayNames: false), TestContext.Current.CancellationToken);
         Assert.Contains(editor!.Documents, static file => file.Name.Contains(HIDDEN_NAME, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ChangesMd_ListsOnlyTheAcceptedSetsNotRestored_WithWhereWhenAndWhoseRequest_AndNoEmailAddress()
+    {
+        Run run = await SeedRunAsync();
+        const string ACCEPTED_TEXT = "Revenue rose to $412m in 2025, up 8%.";
+        const string RESTORED_TEXT = "Revenue fell.";
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            _ = context.Users.Add(new User { Id = "asker", UserName = "asker", FirstName = "Jane", LastName = "Analyst", Email = "jane@example.com", OrganizationId = ORG_ID });
+            _ = context.Users.Add(new User { Id = "accepter", UserName = "lead@example.com", Email = "lead@example.com", OrganizationId = ORG_ID });
+            var conversation = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            _ = context.AgentConversations.Add(conversation);
+            foreach ((int number, ReportProposalSetState state, string text) in new[] { (1, ReportProposalSetState.Accepted, ACCEPTED_TEXT), (2, ReportProposalSetState.Restored, RESTORED_TEXT) })
+            {
+                var turn = new AgentConversationTurn { ConversationId = conversation.Id, UserId = "asker", Number = number, UserMessage = "Add growth", ModelId = "model", Status = AgentConversationTurnStatus.Completed };
+                _ = context.AgentConversationTurns.Add(turn);
+                var set = new ReportProposalSet
+                {
+                    OrganizationId = ORG_ID,
+                    WorkflowExecutionId = run.ExecutionId,
+                    ConversationId = conversation.Id,
+                    TurnId = turn.Id,
+                    State = state,
+                    DecidedByUserId = "accepter",
+                    DecidedAt = new DateTime(2026, 12, 9, 14, 3, 0, DateTimeKind.Utc),
+                };
+                set.Items.Add(new ReportProposalItem
+                {
+                    SetId = set.Id,
+                    TargetId = run.ParagraphId,
+                    BaseSha256 = new string('0', 64),
+                    OldContent = CONTENT,
+                    NewContent = text,
+                    Explanation = "Added the growth rate.",
+                    ArgumentsSha256 = new string('0', 64),
+                });
+                _ = context.ReportProposalSets.Add(set);
+            }
+
+            _ = context.SaveChanges();
+        }
+
+        string changes = Text(await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100)), ReportTurnFiles.CHANGES_FILE);
+
+        Assert.Contains("## 2026-12-09 14:03 UTC, asked by Jane Analyst, accepted by an analyst: 1 paragraph", changes, StringComparison.Ordinal);
+        Assert.Contains($"### {SECTION_TITLE} / {SUBHEADING} (paragraph {run.ParagraphId})", changes, StringComparison.Ordinal);
+        Assert.Contains("Explanation: Added the growth rate.", changes, StringComparison.Ordinal);
+        Assert.Contains("> " + CONTENT, changes, StringComparison.Ordinal);
+        Assert.Contains("> " + ACCEPTED_TEXT, changes, StringComparison.Ordinal);
+        Assert.DoesNotContain(RESTORED_TEXT, changes, StringComparison.Ordinal);
+        Assert.DoesNotContain("@", changes, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("acme-2025.pdf", 2, null)]
+    [InlineData("acme-2025.pdf", 7, ReportProposalErrors.SOURCE_NOT_FOUND)]
+    [InlineData("annual-report.pdf", 1, ReportProposalErrors.SOURCE_NOT_FOUND)]
+    [InlineData(HIDDEN_NAME, 1, ReportProposalErrors.SOURCE_NOT_FOUND)]
+    [InlineData("theirs.pdf", 1, ReportProposalErrors.SOURCE_NOT_FOUND)]
+    public async Task AProposalsDocumentSource_MustBeAPageOfADocumentTheReportsReaderSees(string document, int page, string? code)
+    {
+        Run run = await SeedRunAsync();
+        string turnId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            string jobId = context.WorkflowExecutions.Single(row => row.Id == run.ExecutionId).JobId!;
+            Document hidden = AddDocument(context, jobId, ORG_ID, HIDDEN_NAME, OUTPUT_CLASS, MediaType.TextPlain, 6, hidden: true);
+            _ = new Page(hidden, 1, 1) { Text = "working figures", Status = PageStatus.ProcessedSuccessfully };
+            var conversation = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            var turn = new AgentConversationTurn { ConversationId = conversation.Id, UserId = "asker", Number = 1, UserMessage = "Add growth", ModelId = "model", Status = AgentConversationTurnStatus.Running };
+            _ = context.AgentConversations.Add(conversation);
+            _ = context.AgentConversationTurns.Add(turn);
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            turnId = turn.Id;
+        }
+
+        using IServiceScope propose = _provider.CreateScope();
+        ErrorOr<ProposeParagraphEditResult> result = await new ProposeParagraphEditCommandHandler(
+            propose.ServiceProvider.GetRequiredService<IUserDataUnitOfWork>(),
+            propose.ServiceProvider.GetRequiredService<RunDocumentStager>())
+            .Handle(
+                new ProposeParagraphEditCommand(
+                    ORG_ID,
+                    run.ExecutionId,
+                    turnId,
+                    run.ParagraphId,
+                    Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(CONTENT))),
+                    "<p>Revenue rose to <fact id=\"c0\">$412m</fact> in 2025, up 9%.</p>",
+                    "Added the growth rate.",
+                    [new ProposedFigureSource("9%", ReportAgentTools.FROM_DOCUMENT, document, page)]),
+                TestContext.Current.CancellationToken);
+
+        if (code is null)
+        {
+            Assert.False(result.IsError);
+        }
+        else
+        {
+            Assert.Equal(code, result.FirstError.Code);
+            Assert.Equal(
+                "SOURCE_NOT_FOUND: sources item 1 names a document or page that is not one of this report's. Take the name and page from the documents list and call again.",
+                result.FirstError.Description);
+        }
+    }
+
+    [Fact]
+    public async Task ChangesMd_SaysSoWhenNoSetWasAccepted()
+    {
+        Run run = await SeedRunAsync();
+
+        string changes = Text(await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100)), ReportTurnFiles.CHANGES_FILE);
+
+        Assert.StartsWith("# Changes accepted on this report", changes, StringComparison.Ordinal);
+        Assert.Contains("No change Inia proposed has been accepted on this report.", changes, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -25,14 +25,14 @@ public interface IAgentConversationTurns
     /// restart. Refused with <see cref="AgentConversationErrors.TooManyRunning"/> only when the
     /// turn would start now and the user already has the purpose's cap of turns running, and with
     /// <see cref="AgentConversationErrors.AlreadyRunning"/> when the purpose refuses a message
-    /// while one is in flight (<see cref="AgentConversationPolicy.RefusesWhileBusy"/>). A turn
+    /// while one of the user's about the same subject is in flight, in this conversation or
+    /// another (<see cref="AgentConversationPolicy.RefusesWhileBusy"/>). A turn
     /// over the purpose's deployment cap is recorded and waits; it is never refused for it. The
     /// purpose's consumer admits each message last (<see cref="IAgentConversationConsumer.AdmitAsync"/>),
     /// and its refusal is returned as it is.
     /// <para>
-    /// The sender is <see cref="AgentConversationSubmission.UserId"/>. A conversation shared by
-    /// subject takes a message from any user of its organization; any other takes one only from
-    /// the user who holds it.
+    /// The sender is <see cref="AgentConversationSubmission.UserId"/>; a conversation takes a
+    /// message only from the user who holds it.
     /// </para>
     /// </summary>
     Task<ErrorOr<AgentConversationTurn>> SubmitAsync(
@@ -40,35 +40,25 @@ public interface IAgentConversationTurns
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The live conversation of a purpose shared by subject for the organization and subject that
-    /// <paramref name="userId"/> may reach (as <see cref="SubmitAsync"/> reaches one), the oldest
-    /// when two hosts opened one at once; null before the first message.
+    /// The user's live conversations about the subject, newest first, each with how many messages
+    /// it holds, its first message and whether one of them waits or runs.
     /// </summary>
-    Task<AgentConversation?> FindSharedAsync(
-        string organizationId,
-        string userId,
-        string purpose,
-        string subjectId,
-        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AgentConversationSummary>> ListAsync(AgentConversationScope scope, CancellationToken cancellationToken = default);
+
+    /// <summary>One of the user's live conversations about the subject; null for any other.</summary>
+    Task<AgentConversation?> FindAsync(AgentConversationScope scope, string conversationId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Opens the one live conversation of a purpose shared by subject
-    /// (<see cref="AgentConversationPolicy.SharedBySubject"/>) for the organization and subject, or
-    /// returns it when it exists. <paramref name="userId"/> is recorded as the opener only. Each
-    /// message names its own model, and its request its effort, so a change to the consumer's
-    /// settings reaches a conversation already open.
+    /// Opens a new, empty conversation about the subject for the user and returns it, or returns
+    /// their newest one when it has no message yet. Every earlier conversation stays live, so the
+    /// user can go back to it and continue it; its retention is its purpose's. Refused with
+    /// <see cref="AgentConversationErrors.StillAnswering"/> while a message of any of the user's
+    /// conversations about the subject waits or runs.
     /// </summary>
-    Task<AgentConversation> OpenSharedAsync(
-        string organizationId,
-        string purpose,
-        string subjectId,
-        string userId,
-        CancellationToken cancellationToken = default);
+    Task<ErrorOr<AgentConversation>> StartNewAsync(AgentConversationScope scope, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Stops a turn of a conversation the user may reach (as <see cref="SubmitAsync"/> reaches one)
-    /// when the user sent it, or any turn there for an admin (<see cref="AgentConversationTurnKey.IsAdmin"/>), and records that
-    /// user as <see cref="AgentConversationTurn.StoppedByUserId"/>. A waiting turn is marked Cancelled. A turn this host runs is cancelled
+    /// Stops a turn of a conversation the user holds. A waiting turn is marked Cancelled. A turn this host runs is cancelled
     /// through its job, which bills the spend and settles the row. A turn another host runs is
     /// cancelled on the runtime by its run id, and that host settles it; one that has no run id
     /// yet is refused with <see cref="AgentConversationErrors.StartingElsewhere"/>. A turn whose
@@ -113,12 +103,15 @@ public sealed record AgentConversationSubmission(
     public string? TurnId { get; init; }
 }
 
+/// <summary>One user's conversations of a purpose about one subject.</summary>
+public sealed record AgentConversationScope(string OrganizationId, string UserId, string Purpose, string SubjectId);
+
+/// <param name="FirstMessage">The first 200 characters of the first message; null while the conversation has no message.</param>
+/// <param name="Answering">Whether a message of the conversation waits or runs.</param>
+public sealed record AgentConversationSummary(string Id, DateTime CreatedAt, int MessageCount, string? FirstMessage, bool Answering);
+
 /// <param name="UserId">The user acting on the turn.</param>
-public sealed record AgentConversationTurnKey(string OrganizationId, string UserId, string Purpose, string TurnId)
-{
-    /// <summary>The user is an admin of the organization, who may stop any sender's turn.</summary>
-    public bool IsAdmin { get; init; }
-}
+public sealed record AgentConversationTurnKey(string OrganizationId, string UserId, string Purpose, string TurnId);
 
 /// <summary>
 /// What a consumer of agent conversations supplies to the shared layer, registered once per
@@ -172,21 +165,15 @@ public interface IAgentConversationConsumer
 public sealed record AgentConversationPolicy(int RetentionDays, int? MaxRunningTurnsPerUser, TimeSpan TurnDeadline)
 {
     /// <summary>
-    /// One live conversation per organization, purpose and subject, opened with
-    /// <see cref="IAgentConversationTurns.OpenSharedAsync"/>: any user of the organization sends,
-    /// and each turn records its sender. False gives each user conversations of their own.
-    /// </summary>
-    public bool SharedBySubject { get; init; }
-
-    /// <summary>
     /// Whether retention ends a conversation idle past <see cref="RetentionDays"/>. False keeps it
     /// until its consumer deletes its subject; its old turns still lose what the agent read.
     /// </summary>
     public bool EndsWhenIdle { get; init; } = true;
 
     /// <summary>
-    /// Whether a message sent while a turn of the conversation is waiting or running is refused
-    /// with <see cref="AgentConversationErrors.AlreadyRunning"/> instead of waiting its turn.
+    /// Whether a message sent while a turn of any of the user's conversations about the same
+    /// subject is waiting or running is refused with <see cref="AgentConversationErrors.AlreadyRunning"/>
+    /// instead of waiting its turn, so one user's messages about a subject never run side by side.
     /// </summary>
     public bool RefusesWhileBusy { get; init; }
 
@@ -250,6 +237,7 @@ public static class AgentConversationErrors
     public const string BUSY_CODE = "AgentConversation.Busy";
     public const string STARTING_ELSEWHERE_CODE = "AgentConversation.StartingElsewhere";
     public const string ALREADY_RUNNING_CODE = "AgentConversation.AlreadyRunning";
+    public const string STILL_ANSWERING_CODE = "AgentConversation.StillAnswering";
 
     public static Error NotFound => Error.NotFound(
         NOT_FOUND_CODE, "That conversation does not exist, has ended, or is not yours.");
@@ -264,7 +252,10 @@ public static class AgentConversationErrors
         STARTING_ELSEWHERE_CODE, "The message is still starting on another server. Try again in a moment.");
 
     public static Error AlreadyRunning => Error.Conflict(
-        ALREADY_RUNNING_CODE, "Another message in this conversation has not been answered yet. Wait for its answer, then send yours.");
+        ALREADY_RUNNING_CODE, "Inia is still answering your message in this or another of your conversations on this report. Wait for its answer or stop it, then send this one.");
+
+    public static Error StillAnswering => Error.Conflict(
+        STILL_ANSWERING_CODE, "Your last message has not been answered yet. Wait for its answer or stop it, then start a new conversation.");
 }
 
 /// <summary>The plain-language reasons a turn shows when it did not complete.</summary>

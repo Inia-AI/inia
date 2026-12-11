@@ -1,30 +1,33 @@
 ---
 type: explanation
 status: current
-description: "Inia, the agent an analyst asks about a completed report: who may ask, what a message stages and what Inia never sees, what Inia is told, how Inia proposes paragraph changes as one set per request that the analyst accepts or discards whole, page citations, how a reply is made safe, its model, spend and time limits, the organization's daily and monthly spending caps, and how long the conversation is kept. Read when you use, support or switch on Inia, or need to say what Inia can and cannot read."
+description: "Inia, the agent an analyst asks about a completed report: who may ask, whose conversations are personal, what a message stages and what Inia never sees, what Inia is told, how Inia proposes paragraph changes as one set per request that the analyst accepts or discards whole, page citations, how a reply is made safe, its model, spend and time limits, the organization's daily and monthly spending caps, and how long the conversation is kept. Read when you use, support or switch on Inia, or need to say what Inia can and cannot read."
 ---
 
 # Inia on a Report
 
-**On this page:** Who may ask · What Inia reads · What Inia never sees · What Inia is told · Proposed changes · Citations · Safe replies · Limits and spend · Spending caps · Keeping and deleting · Switching it on · Related pages
+**On this page:** Who may ask · What Inia reads · What Inia never sees · What Inia is told · Proposed changes · Citations · Safe replies · Limits and spend · Spending caps · Several conversations · Keeping and deleting · Switching it on · Related pages
 
 **Inia** answers an analyst's questions about a completed report: where a figure comes from,
 whether a sentence is right, what a document says. Inia can also propose new text for a paragraph,
-which changes nothing until the analyst accepts it (see [Proposed changes](#proposed-changes)). Each report has one conversation with Inia, and each
-message runs as a turn on the [agent runtime](../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations).
+which changes nothing until the analyst accepts it (see [Proposed changes](#proposed-changes)). Each
+analyst has their own conversations with Inia about a report, switches between them and continues
+any of them, and each message runs as a turn on the [agent runtime](../architecture/services/infrastructure/agent-runtime-integration.md#agent-conversations).
 The API routes are on [Workflow Reports API](../reference/api/reports.md#inia).
 
 ## Who may ask
 
 Inia answers on a **completed** report only: a run in `Draft` (ready to review) or `Confirmed`. A
 message on a run still running, queued or failed is refused with `ReportAgent.RunNotCompleted`
-(409). Anyone who may read the report may send a message and read the conversation: the report's
-conversation belongs to the report's organization, and everyone who reads the report reads the same
-thread, each message with its sender. The sender may stop their own message while it waits or runs;
-an `Admin` or `SuperAdmin` may stop any message of the report. Another organization's report answers 404.
+(409). Anyone who may read the report may ask. Each analyst's conversations are their own: nobody
+else reads them, sends to them or stops their messages, an `Admin` or `SuperAdmin` included, and
+another analyst's conversation or message answers 404. The sender may stop their own message while
+it waits or runs. Another organization's report answers 404.
 
-One message of a report runs at a time. A message sent while another of the same report waits or
-runs is refused with `AgentConversation.AlreadyRunning` (409). Across the deployment at most
+One analyst runs one message at a time on a report. A message sent while another of any of their
+conversations about the report waits or runs is refused with `AgentConversation.AlreadyRunning`
+(409), so switching conversations never lets two of their messages run side by side. Another
+analyst's message on the same report does not block it, so two analysts can ask at once. Across the deployment at most
 `ReportAgent:MaxRunningTurnsPerDeployment` (4) messages run at once, and at most
 `ReportAgent:MaxRunningTurnsPerOrganization` (2) of them for one organization; a message over either
 number is accepted and waits for a slot, oldest first. It is never refused for that, and a message
@@ -125,11 +128,27 @@ transaction through the paragraph writer, each with a revision that keeps the re
 explanation and a hash of the set as shown; or it writes none and says "The report changed since this
 was proposed", naming the paragraph that moved. It accepts only a set whose every request completed,
 that holds only paragraph changes, and that has not grown since the analyst opened it. The Word and Markdown downloads hold the new text at once. **Discard** closes the set
-and writes nothing. Only the analyst who sent the request that made a set may accept or discard
-it; to anyone else in the organization the set does not exist. A set goes **stale**, and can no longer be accepted, when one of its paragraphs is
+and writes nothing. **Undo** puts back each paragraph's text from before an Accept, with a revision of
+its own; it writes nothing and answers 409 when a paragraph changed or was removed after the Accept,
+naming it by section and subheading. A numerical citation whose marker the accepted text removed
+comes back with the old text: each revision records the citations its write dropped. A citation
+dropped by a write before this release is not recorded, so it does not come back, and neither does
+one on the Undo of a set accepted before it. Only the analyst who sent the request that made a set may
+accept, discard or undo it; to anyone else in the organization the set does not exist. A set goes **stale**, and can no longer be accepted, when one of its paragraphs is
 edited or removed by hand, restored, or changed by another accepted set. Sets from different
 requests can be open at once; the check at Accept keeps them apart. The routes are on
 [Workflow Reports API](../reference/api/reports.md#accept-a-set).
+
+Every text paragraph also keeps a **History**: version 1 is the run's text ("Earliest kept text"
+when the paragraph is older than its organization's first revision, since a hand edit from before
+revisions were kept may be in it), and each hand edit,
+Accept, Undo and restore that changed the text adds the next version. Any earlier version can be
+restored from it, by anyone who may edit the paragraph by hand: the restore goes through the same
+writer as a new version that names the one it restored, brings back the citations whose markers the
+text holds, and makes every open set on the paragraph stale with the reason restore. Nothing is ever
+deleted. The routes are [List a Paragraph's Versions](../reference/api/reports.md#list-a-paragraphs-versions)
+and [Restore a Paragraph Version](../reference/api/reports.md#restore-a-paragraph-version). The stale-text
+check that will look for a changed figure elsewhere in the report does not run on a restore yet.
 
 A developer machine (`LocalDevelopment`) has a test hook, `POST /api/v1/test-hooks/workflow-reports/{id}/proposal-sets`,
 that seeds a set on a completed report through the same checks with no model call. It is not in the
@@ -185,10 +204,7 @@ before answering. Ask a narrower question." or "Inia reached the time limit for 
 answering. Ask a narrower question." when the run stopped at that limit. As `refused`, a message
 the model declined reads "Inia declined this message. Reword it, or edit the paragraph yourself
 with the pencil beside it." when it pointed at a paragraph, and "Inia declined this message. Reword
-it and send it again." otherwise. A message that someone
-stopped also names them, the sender or the admin who pressed Stop, in `stoppedBy`. The name is shown
-only for a user of the report's organization, so a platform operator who stopped it is not named,
-and only when the stop request ended the message, not a restart. A message the platform abandons
+it and send it again." otherwise. A message the platform abandons
 because its run went silent shows as `failed`. Its spend
 is recorded with the report's run under its own usage type, `LlmReportAgentChat`, and counts as model
 work on the usage dashboard. It is not part of what the run cost: the report's **Run cost**, the
@@ -241,12 +257,25 @@ The caps are the open build's default behind the spend seam `IReportAgentSpend`,
 module may replace or wrap. The shared count, `AgentSpend`, also serves the workflow editor's agent,
 which counts its own daily spend from the usage rows of its usage type.
 
+## Several conversations
+
+Inia reads the whole conversation on every message, so an analyst can start afresh with **New
+conversation**, which adds a new, empty conversation that holds none of their other messages. It
+is refused with `AgentConversation.StillAnswering` (409) while a message of any of their
+conversations about the report waits or runs, and it returns the newest when that one has no
+message yet. New conversation does not end or clear the conversation the analyst was in: every
+conversation stays live and is kept with the report. **Conversations** lists them, newest first;
+opening one makes it the one the analyst is in, and their next message continues it. The browser
+remembers which conversation was open on each report and opens it again, or the newest when that
+one is gone.
+
 ## Keeping and deleting
 
-The conversation is kept for the report's life: it does not end when idle. What Inia read for a
-message (its session, run evidence and step labels) is dropped 7 days after the message settled;
-the messages, answers, citations and proposed sets stay. When the report is deleted for good, its
-conversation ends and the next retention pass deletes it with every message and set.
+Every conversation is kept for the report's life: none ends when idle, and New conversation ends none. What
+Inia read for a message (its session, run evidence and step labels) is dropped 7 days after the
+message settled; the messages, answers, citations and proposed sets stay. When the report is
+deleted for good, its conversations end and the next retention pass deletes them with every
+message and set; deleting the organization's account deletes them too.
 
 ## Switching it on
 

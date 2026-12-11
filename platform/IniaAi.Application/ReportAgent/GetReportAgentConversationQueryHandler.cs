@@ -3,7 +3,6 @@ using IniaAi.Application.Common.Capabilities;
 using IniaAi.Application.Common.Dispatching;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Domain.Entities.AgentRuntime;
-using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.WebApi.Contracts.Responses.WorkflowReports;
 using Microsoft.EntityFrameworkCore;
@@ -11,8 +10,9 @@ using Microsoft.EntityFrameworkCore;
 namespace IniaAi.Application.ReportAgent;
 
 /// <summary>
-/// The report's conversation, every message in order; empty before the first message. Readable
-/// while Inia is off, so the history stays.
+/// One of the caller's conversations about the report, every message in order; empty before its
+/// first message. Another user's conversation is not found. Readable while Inia is off, so the
+/// history stays.
 /// </summary>
 public sealed class GetReportAgentConversationQueryHandler
     : IRequestHandler<GetReportAgentConversationQuery, ErrorOr<ReportAgentConversationDto>>
@@ -32,30 +32,28 @@ public sealed class GetReportAgentConversationQueryHandler
 
     public async Task<ErrorOr<ReportAgentConversationDto>> Handle(GetReportAgentConversationQuery request, CancellationToken cancellationToken)
     {
-        bool exists = await _userData.Repository<WorkflowReport>()
-            .GetAll()
-            .AnyAsync(row => row.WorkflowExecutionId == request.ExecutionId && row.OrganizationId == request.OrganizationId, cancellationToken);
-        if (!exists)
+        AgentConversation? conversation = await _turns.FindAsync(
+            ReportAgentConversation.Scope(request.OrganizationId, request.UserId, request.ExecutionId), request.ConversationId, cancellationToken);
+        if (conversation is null)
         {
-            return ReportAgentErrors.ReportNotFound;
+            return await ReportAgentReports.ExistsAsync(_userData, request.OrganizationId, request.ExecutionId, cancellationToken)
+                ? AgentConversationErrors.NotFound
+                : ReportAgentErrors.ReportNotFound;
         }
 
-        AgentConversation? conversation = await _turns.FindSharedAsync(
-            request.OrganizationId, request.UserId, ReportAgentConversation.PURPOSE, request.ExecutionId, cancellationToken);
-        List<AgentConversationTurn> turns = conversation is null
-            ? []
-            : await _userData.Repository<AgentConversationTurn>()
-                .GetAll()
-                .AsNoTracking()
-                .Where(row => row.ConversationId == conversation.Id)
-                .OrderBy(static row => row.Number)
-                .ToListAsync(cancellationToken);
+        List<AgentConversationTurn> turns = await _userData.Repository<AgentConversationTurn>()
+            .GetAll()
+            .AsNoTracking()
+            .Where(row => row.ConversationId == conversation.Id)
+            .OrderBy(static row => row.Number)
+            .ToListAsync(cancellationToken);
 
         return new ReportAgentConversationDto
         {
+            Id = conversation.Id,
             ExecutionId = request.ExecutionId,
             Enabled = _inia.IsOn,
-            Turns = conversation is null ? [] : await _views.ViewsAsync(conversation, turns, cancellationToken),
+            Turns = await _views.ViewsAsync(conversation, turns, cancellationToken),
         };
     }
 }

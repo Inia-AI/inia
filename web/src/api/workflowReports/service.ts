@@ -4,6 +4,7 @@ import type {
   CreateReportFeedbackRequest,
   ReportExportFormat,
   ReportFeedbackItem,
+  ReportParagraphVersion,
   UpdateReportFeedbackStatusRequest,
   UpdateReportParagraphRequest,
   WorkflowReportSummary,
@@ -76,6 +77,20 @@ export default class Service extends BaseService {
         params,
       )) || {}
     return data
+  }
+
+  async getParagraphVersions(id: string, paragraphId: string) {
+    const { data } = await this.instance.get<ReportParagraphVersion[]>(
+      this.getApiPath(`workflow-reports/${id}/paragraphs/${paragraphId}/versions`),
+    )
+    return data
+  }
+
+  async restoreParagraphVersion(id: string, paragraphId: string, number: number, baseSha256?: string) {
+    await this.instance.post(
+      this.getApiPath(`workflow-reports/${id}/paragraphs/${paragraphId}/versions/${number}/restore`),
+      { baseSha256 },
+    )
   }
 
   async deleteReportSection(id: string, sectionId: string) {

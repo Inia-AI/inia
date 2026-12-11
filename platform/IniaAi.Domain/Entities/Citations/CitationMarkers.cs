@@ -20,9 +20,7 @@ public static partial class CitationMarkers
             return citations;
         }
 
-        HashSet<string> markedIds = string.IsNullOrEmpty(content)
-            ? []
-            : [.. FactIdRegex().Matches(content).Select(match => match.Groups[1].Value)];
+        HashSet<string> markedIds = IdsIn(content);
         var kept = new List<Citation>(citations.Count);
         foreach (Citation citation in citations)
         {
@@ -37,6 +35,20 @@ public static partial class CitationMarkers
         }
 
         return kept;
+    }
+
+    /// <summary>The id of every <c>&lt;fact id="…"&gt;</c> marker in <paramref name="content"/>.</summary>
+    public static HashSet<string> IdsIn(string? content)
+    {
+        return string.IsNullOrEmpty(content)
+            ? []
+            : [.. FactIdRegex().Matches(content).Select(match => match.Groups[1].Value)];
+    }
+
+    /// <summary>How many markers <paramref name="content"/> writes exactly as <c>&lt;fact id="…"&gt;</c>.</summary>
+    public static int ExactCount(string content)
+    {
+        return FactIdRegex().Count(content);
     }
 
     [GeneratedRegex(@"<fact\s+id=""([^""]+)"">")]

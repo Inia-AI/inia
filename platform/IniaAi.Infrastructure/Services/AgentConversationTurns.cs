@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using ErrorOr;
 using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
@@ -13,9 +14,8 @@ namespace IniaAi.Infrastructure.Services;
 
 /// <summary>
 /// The shared conversation turn service. A singleton: the process-wide lock serializes the
-/// numbering, the cap checks, the consumer's admission, opening a shared conversation and every
-/// dispatch, and each call
-/// opens its own scope for the database. A dispatch claims its turn with a conditional update, so
+/// numbering, the cap checks, the consumer's admission, starting a new conversation and every dispatch,
+/// and each call opens its own scope for the database. A dispatch claims its turn with a conditional update, so
 /// a second host can never start the same turn twice. It dispatches only the purposes its host
 /// serves (<see cref="AgentConversationHostPurposes"/>).
 /// </summary>
@@ -24,6 +24,7 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
     private const string JOB_DESCRIPTION = "Agent conversation message";
     private const string DEPLOYMENT_CAP = "deployment";
     private const string ORGANIZATION_CAP = "organization";
+    private const int FIRST_MESSAGE_MAX_LENGTH = 200;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IJobsService _jobs;
@@ -81,12 +82,9 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
 
             conversation = live;
             IQueryable<AgentConversationTurn> turns = context.Set<AgentConversationTurn>();
-            busy = await turns.AnyAsync(
-                row => row.ConversationId == conversation.Id
-                    && (row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running),
-                cancellationToken);
+            busy = await turns.Where(InFlight).AnyAsync(row => row.ConversationId == conversation.Id, cancellationToken);
 
-            if (busy && policy.RefusesWhileBusy)
+            if (policy.RefusesWhileBusy && await InFlightAbout(context, conversation).AnyAsync(cancellationToken))
             {
                 return AgentConversationErrors.AlreadyRunning;
             }
@@ -165,64 +163,85 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
         return await ReadTurnAsync(turn.Id) ?? turn;
     }
 
-    public async Task<AgentConversation?> FindSharedAsync(
-        string organizationId,
-        string userId,
-        string purpose,
-        string subjectId,
-        CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<AgentConversationSummary>> ListAsync(AgentConversationScope scope, CancellationToken cancellationToken = default)
     {
-        using IServiceScope scope = _scopeFactory.CreateScope();
-        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
-        return await LiveShared(context, organizationId, userId, purpose, subjectId).FirstOrDefaultAsync(cancellationToken);
+        using IServiceScope serviceScope = _scopeFactory.CreateScope();
+        UserDataDbContext context = serviceScope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        return await LiveAbout(context, scope)
+            .Select(static row => new AgentConversationSummary(
+                row.Id,
+                row.CreatedAt,
+                row.Turns.Count(),
+                row.Turns.OrderBy(static turn => turn.Number).Select(static turn => turn.UserMessage.Substring(0, FIRST_MESSAGE_MAX_LENGTH)).FirstOrDefault(),
+                row.Turns.AsQueryable().Any(InFlight)))
+            .ToListAsync(cancellationToken);
     }
 
-    /// <summary>
-    /// The subject's live conversations the user may reach, oldest first, so a second host that
-    /// opened one at the same moment still leaves every reader on the same conversation.
-    /// </summary>
-    private IQueryable<AgentConversation> LiveShared(UserDataDbContext context, string organizationId, string userId, string purpose, string subjectId)
+    public async Task<AgentConversation?> FindAsync(AgentConversationScope scope, string conversationId, CancellationToken cancellationToken = default)
     {
-        return Reachable(context, organizationId, userId, purpose)
+        using IServiceScope serviceScope = _scopeFactory.CreateScope();
+        UserDataDbContext context = serviceScope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        return await LiveAbout(context, scope).FirstOrDefaultAsync(row => row.Id == conversationId, cancellationToken);
+    }
+
+    /// <summary>Whether a turn waits or runs.</summary>
+    private static readonly Expression<Func<AgentConversationTurn, bool>> InFlight =
+        static turn => turn.Status == AgentConversationTurnStatus.Queued || turn.Status == AgentConversationTurnStatus.Running;
+
+    /// <summary>The turns that wait or run in any of the user's conversations about the subject, ended ones included.</summary>
+    private static IQueryable<AgentConversationTurn> InFlightAbout(UserDataDbContext context, AgentConversationScope scope)
+    {
+        return context.Set<AgentConversationTurn>()
+            .Where(InFlight)
+            .Where(row => row.Conversation!.OrganizationId == scope.OrganizationId
+                && row.Conversation.UserId == scope.UserId
+                && row.Conversation.Purpose == scope.Purpose
+                && row.Conversation.SubjectId == scope.SubjectId);
+    }
+
+    private static IQueryable<AgentConversationTurn> InFlightAbout(UserDataDbContext context, AgentConversation conversation)
+    {
+        return InFlightAbout(context, new AgentConversationScope(conversation.OrganizationId, conversation.UserId, conversation.Purpose, conversation.SubjectId ?? string.Empty));
+    }
+
+    /// <summary>The user's live conversations about the subject, newest first.</summary>
+    private static IQueryable<AgentConversation> LiveAbout(UserDataDbContext context, AgentConversationScope scope)
+    {
+        return Reachable(context, scope.OrganizationId, scope.UserId, scope.Purpose)
             .AsNoTracking()
-            .Where(row => row.SubjectId == subjectId && row.EndedAt == null)
-            .OrderBy(static row => row.CreatedAt);
+            .Where(row => row.SubjectId == scope.SubjectId && row.EndedAt == null)
+            .OrderByDescending(static row => row.CreatedAt)
+            .ThenByDescending(static row => row.Id);
     }
 
-    public async Task<AgentConversation> OpenSharedAsync(
-        string organizationId,
-        string purpose,
-        string subjectId,
-        string userId,
-        CancellationToken cancellationToken = default)
+    public async Task<ErrorOr<AgentConversation>> StartNewAsync(AgentConversationScope scope, CancellationToken cancellationToken = default)
     {
-        if (!_policies.Of(purpose).SharedBySubject)
-        {
-            throw new InvalidOperationException($"Agent conversations of purpose '{purpose}' are not shared by subject");
-        }
-
         await _lock.WaitAsync(cancellationToken);
         try
         {
-            using IServiceScope scope = _scopeFactory.CreateScope();
-            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            using IServiceScope serviceScope = _scopeFactory.CreateScope();
+            UserDataDbContext context = serviceScope.ServiceProvider.GetRequiredService<UserDataDbContext>();
 
-            AgentConversation? live = await LiveShared(context, organizationId, userId, purpose, subjectId).FirstOrDefaultAsync(cancellationToken);
-            if (live is not null)
+            if (await InFlightAbout(context, scope).AnyAsync(cancellationToken))
             {
-                return live;
+                return AgentConversationErrors.StillAnswering;
+            }
+
+            AgentConversation? newest = await LiveAbout(context, scope).FirstOrDefaultAsync(cancellationToken);
+            if (newest is not null && !await context.Set<AgentConversationTurn>().AnyAsync(row => row.ConversationId == newest.Id, cancellationToken))
+            {
+                return newest;
             }
 
             var opened = new AgentConversation
             {
-                OrganizationId = organizationId,
-                UserId = userId,
-                Purpose = purpose,
-                SubjectId = subjectId,
+                OrganizationId = scope.OrganizationId,
+                UserId = scope.UserId,
+                Purpose = scope.Purpose,
+                SubjectId = scope.SubjectId,
             };
             _ = context.Set<AgentConversation>().Add(opened);
             _ = await context.SaveChangesAsync(cancellationToken);
-
             return opened;
         }
         finally
@@ -241,7 +260,7 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
             .AsNoTracking()
             .Include(static row => row.Conversation)
             .SingleOrDefaultAsync(
-                row => row.Id == key.TurnId && reachable.Contains(row.ConversationId) && (key.IsAdmin || row.UserId == key.UserId),
+                row => row.Id == key.TurnId && reachable.Contains(row.ConversationId),
                 cancellationToken);
 
         if (turn is null)
@@ -253,11 +272,6 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
         {
             return Result.Success;
         }
-
-        // Written before the stop, outside the status token, so whichever party settles the turn
-        // Cancelled finds who asked for it; put back when this stop is refused.
-        string? stoppedBefore = turn.StoppedByUserId;
-        await RecordStopperAsync(context, turn.Id, key.UserId, cancellationToken);
 
         AgentConversationLedger ledger = scope.ServiceProvider.GetRequiredService<AgentConversationLedger>();
 
@@ -296,7 +310,6 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
         IAgentRunExecutor? executor = scope.ServiceProvider.GetService<IAgentRunExecutor>();
         if (turn.RunExecutionId is null || executor is null)
         {
-            await RecordStopperAsync(context, turn.Id, stoppedBefore, cancellationToken);
             return AgentConversationErrors.StartingElsewhere;
         }
 
@@ -474,6 +487,11 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
         }
 
         string turnId = next.Id;
+        // A purpose that refuses while busy runs one turn per holder and subject at a time, so the
+        // claim also loses to a turn of another of that holder's conversations a second host started.
+        IQueryable<AgentConversationTurn> rivals = _policies.Of(conversation.Purpose).RefusesWhileBusy
+            ? InFlightAbout(context, conversation)
+            : context.Set<AgentConversationTurn>().Where(other => other.ConversationId == conversationId).Where(InFlight);
         var job = new DelegatedJob(
             conversation.OrganizationId,
             next.UserId,
@@ -485,9 +503,7 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
             .Where(row => row.Id == turnId
                 && row.Status == AgentConversationTurnStatus.Queued
                 && row.DispatchedAt == null
-                && !context.Set<AgentConversationTurn>().Any(other => other.ConversationId == row.ConversationId
-                    && other.DispatchedAt != null
-                    && (other.Status == AgentConversationTurnStatus.Queued || other.Status == AgentConversationTurnStatus.Running)))
+                && !rivals.Any(other => other.DispatchedAt != null))
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(row => row.DispatchedAt, now)
@@ -531,23 +547,13 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
     }
 
     /// <summary>
-    /// The purpose's conversations of the organization that <paramref name="userId"/> may send to,
-    /// cancel in and end: every one when the purpose shares conversations by subject, otherwise
-    /// only those the user holds.
+    /// The purpose's conversations of the organization that <paramref name="userId"/> may read,
+    /// send to, cancel in and end: those the user holds.
     /// </summary>
-    private IQueryable<AgentConversation> Reachable(UserDataDbContext context, string organizationId, string userId, string purpose)
+    private static IQueryable<AgentConversation> Reachable(UserDataDbContext context, string organizationId, string userId, string purpose)
     {
-        bool shared = _policies.Of(purpose).SharedBySubject;
         return context.Set<AgentConversation>()
-            .Where(row => row.OrganizationId == organizationId && row.Purpose == purpose && (shared || row.UserId == userId));
-    }
-
-    private static Task RecordStopperAsync(UserDataDbContext context, string turnId, string? userId, CancellationToken cancellationToken)
-    {
-        return context.Set<AgentConversationTurn>()
-            .Where(row => row.Id == turnId
-                && (row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running))
-            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.StoppedByUserId, userId), cancellationToken);
+            .Where(row => row.OrganizationId == organizationId && row.Purpose == purpose && row.UserId == userId);
     }
 
     /// <summary>

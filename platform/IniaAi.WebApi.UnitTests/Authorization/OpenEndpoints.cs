@@ -25,7 +25,7 @@ public static class OpenEndpoints
     private const string RUN_EVIDENCE = "The handler admits staff roles and the service user that started the run; the run-evidence capability governs it.";
     private const string REPORT_READ = "Analysts read and export their organization's reports.";
     private const string REPORT_EDIT = "Analysts edit their organization's reports before they confirm them.";
-    private const string INIA = "Anyone who may read a report may ask Inia about it and read its conversation, and stop their own message (an Admin or SuperAdmin any); the handler limits each to the report's organization.";
+    private const string INIA = "Anyone who may read a report may ask Inia about it in conversations of their own, which nobody else reads; the handler limits each to the caller's own conversations about a report of their organization.";
     private const string FEEDBACK = "Any reader of a report leaves, reads and deletes feedback on it, within the organization.";
     private const string EXPLORE = "Explains where a report's figure came from; the explore capability governs it.";
     private const string META = "Deployment metadata for monitoring and support; it names no customer data.";
@@ -105,6 +105,8 @@ public static class OpenEndpoints
         new("WorkflowReports.Export", false, REPORT_READ),
         new("WorkflowReports.GetCost", false, "The handler limits it to the report's organization; the run-evidence capability governs it."),
         new("WorkflowReports.UpdateReportParagraph", false, REPORT_EDIT),
+        new("WorkflowReports.ListReportParagraphVersions", false, REPORT_READ),
+        new("WorkflowReports.RestoreReportParagraphVersion", false, REPORT_EDIT),
         new("WorkflowReports.UpdateReportSection", false, REPORT_EDIT),
         new("WorkflowReports.DeleteReportParagraph", false, REPORT_EDIT),
         new("WorkflowReports.DeleteReportSection", false, REPORT_EDIT),
@@ -115,6 +117,12 @@ public static class OpenEndpoints
         new("WorkflowReports.SendReportAgentMessage", false, INIA),
         new("WorkflowReports.GetReportAgentConversation", false, INIA),
         new("WorkflowReports.CancelReportAgentMessage", false, INIA),
+        new("WorkflowReports.StartReportAgentConversation", false, INIA),
+        new("WorkflowReports.ListReportAgentConversations", false, INIA),
+        new("WorkflowReports.AcceptReportProposalSet", false, "The analyst who asked Inia accepts the changes it proposed for that request; the handler limits it to the request's sender in the report's organization."),
+        new("WorkflowReports.DiscardReportProposalSet", false, "The analyst who asked Inia discards the changes it proposed for that request; the handler limits it to the request's sender in the report's organization."),
+        new("WorkflowReports.RestoreReportProposalSet", false, "The analyst who accepted Inia's changes for their request undoes them; the handler limits it to the request's sender in the report's organization."),
+        new("ReportProposalTestHook.SeedProposalSet", false, "A test hook served only on a developer machine (LocalDevelopment); on every other host its first filter answers 404 before any other check."),
         new("WorkflowTemplates.GetSummary", false, "The run form reads a workflow's variables and document classes."),
     ];
 }

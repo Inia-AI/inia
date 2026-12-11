@@ -35,6 +35,7 @@ using IniaAi.WebApi.Models.Enums;
 using IniaAi.WebApi.Swagger;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.OData.Query;
 
 namespace IniaAi.WebApi.Controllers.v1;
@@ -422,6 +423,80 @@ public sealed class WorkflowReportsController : ApiController
     }
 
     /// <summary>
+    /// Lists the versions of a report paragraph's text, newest first.
+    /// </summary>
+    /// <remarks>
+    /// Version 1 is the original text, and every hand edit, accepted set, Undo and restore that
+    /// changed the text adds the next version. Each says what made it, who and when; the newest is
+    /// the current text.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="paragraphId">The paragraph.</param>
+    /// <response code="200">The versions, newest first.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The paragraph is not in this report.</response>
+    [HttpGet("{id}/paragraphs/{paragraphId}/versions")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<ReportParagraphVersionDto>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ListReportParagraphVersions(string id, string paragraphId)
+    {
+        ErrorOr<List<ReportParagraphVersionDto>> result = await _sender.Send(new ListReportParagraphVersionsQuery(OrganizationId, id, paragraphId));
+
+        _logger.LogInformation(
+            "Paragraph versions request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, ParagraphId: {ParagraphId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(paragraphId),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
+    /// Makes an earlier version of a report paragraph its current text.
+    /// </summary>
+    /// <remarks>
+    /// Writes the version's text back with a restore revision that names the version, so the
+    /// restore becomes the newest version and nothing is lost. A citation whose marker the text
+    /// brings back comes back too. Another open set of Inia's that changes the paragraph goes stale.
+    /// Restoring the text the paragraph already has writes nothing.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="paragraphId">The paragraph.</param>
+    /// <param name="number">The version's number, from the paragraph's versions.</param>
+    /// <param name="request">Optional: the paragraph's base from the report read, so a newer text is not replaced unseen. An empty body restores without the check.</param>
+    /// <response code="204">The version is the current text.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The paragraph is not in this report, or has no such version.</response>
+    /// <response code="409">The paragraph's text changed since the base the request names; nothing was written.</response>
+    [HttpPost("{id}/paragraphs/{paragraphId}/versions/{number:int}/restore")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreReportParagraphVersion(string id, string paragraphId, int number, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RestoreReportParagraphVersionRequest? request)
+    {
+        ErrorOr<Success> result = await _sender.Send(new RestoreReportParagraphVersionCommand(OrganizationId, UserId, id, paragraphId, number, request?.BaseSha256));
+
+        _logger.LogInformation(
+            "Paragraph version restore request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, ParagraphId: {ParagraphId}, Version: {Version}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(paragraphId),
+            number,
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
     /// Deletes a workflow report by ID.
     /// </summary>
     /// <param name="id">The ID of the workflow report to delete.</param>
@@ -651,27 +726,114 @@ public sealed class WorkflowReportsController : ApiController
     }
 
     /// <summary>
+    /// Lists the caller's conversations with Inia about the report.
+    /// </summary>
+    /// <remarks>
+    /// Newest first, each with its first message, how many messages it holds, when it started and
+    /// whether a message of it waits or runs. Only the caller's own conversations are listed:
+    /// nobody else reads them, an admin included. Empty before the caller's first conversation.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <returns>The caller's conversations.</returns>
+    /// <response code="200">The conversations; empty when there are none.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The report does not exist in the caller's organization.</response>
+    [HttpGet("{id}/conversations")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<ReportAgentConversationSummaryDto>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ListReportAgentConversations(string id)
+    {
+        ErrorOr<List<ReportAgentConversationSummaryDto>> result = await _sender.Send(new ListReportAgentConversationsQuery(OrganizationId, UserId, id));
+        LogIniaRequest("conversations", id, null, result.IsError);
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
+    /// Starts a new conversation with Inia about the report.
+    /// </summary>
+    /// <remarks>
+    /// Opens a new, empty conversation for the caller and returns it; when their newest has no
+    /// message yet, returns that one instead. Every conversation they already hold stays, and they
+    /// can go back to it and continue it.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <returns>The new conversation.</returns>
+    /// <response code="201">The new conversation, or the newest when it has no message yet.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The report does not exist in the caller's organization.</response>
+    /// <response code="409">A message of any of the caller's conversations about the report waits or runs.</response>
+    [HttpPost("{id}/conversations")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status201Created, Type = typeof(ReportAgentConversationSummaryDto))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> StartReportAgentConversation(string id)
+    {
+        ErrorOr<ReportAgentConversationSummaryDto> result = await _sender.Send(new StartReportAgentConversationCommand(OrganizationId, UserId, id));
+        LogIniaRequest("new conversation", id, null, result.IsError);
+        return result.Match<IActionResult>(conversation => StatusCode(StatusCodes.Status201Created, conversation), Problem);
+    }
+
+    /// <summary>
+    /// Retrieves one of the caller's conversations with Inia about the report.
+    /// </summary>
+    /// <remarks>
+    /// Every message in order, with how it stands or how it ended (completed, failed, cancelled,
+    /// stopped at its spending or time limit, or refused) with a plain reason, Inia's answer with
+    /// no link, image or HTML, its page citations, the step Inia is on or took last, and, once it
+    /// settled, the set of changes Inia proposed: each change's section, subheading, text before
+    /// and after, explanation and sources, and the set's state with the reason it went stale. Empty
+    /// before its first message. Readable while Inia is off.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="conversationId">The conversation, one of the caller's about this report.</param>
+    /// <returns>The conversation.</returns>
+    /// <response code="200">The conversation.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The report does not exist in the caller's organization, or the conversation is not one of the caller's about it.</response>
+    [HttpGet("{id}/conversations/{conversationId}")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ReportAgentConversationDto))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetReportAgentConversation(string id, string conversationId)
+    {
+        ErrorOr<ReportAgentConversationDto> result = await _sender.Send(new GetReportAgentConversationQuery(OrganizationId, UserId, id, conversationId));
+        LogIniaRequest("conversation", id, conversationId, result.IsError);
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
     /// Asks Inia about a completed report.
     /// </summary>
     /// <remarks>
-    /// The message becomes the next turn of the report's one conversation, which everyone who may
-    /// read the report shares. Inia reads the report and the run's documents, read only, with no
-    /// internet, and answers with page citations. The answer arrives on the conversation route.
-    /// A message may point at a paragraph of the report or a page of one of the run's documents,
-    /// with the words the analyst selected there. A message sent while the deployment's running
-    /// messages are at their cap is recorded and waits for a slot. A message is refused, with the
-    /// cap and when it resets, while the organization's spend today or this month, counting each
-    /// waiting or running message at its per-message ceiling, leaves no room for one more.
+    /// The message becomes the next turn of the named conversation, one of the caller's about the
+    /// report, which nobody else reads. Inia reads the report and the run's documents, read only,
+    /// with no internet, and answers with page citations. The answer arrives on the conversation
+    /// route. A message may point at a paragraph of the report or a page of one of the run's
+    /// documents, with the words the analyst selected there. A message sent while the
+    /// deployment's running messages are at their cap is recorded and waits for a slot. A message
+    /// is refused, with the cap and when it resets, while the organization's spend today or this
+    /// month, counting each waiting or running message at its per-message ceiling, leaves no room
+    /// for one more. A message may name an earlier request's open set of proposed changes in the
+    /// same conversation, so the changes it brings join that set and the request keeps one Accept.
     /// </remarks>
     /// <param name="id">The report's run.</param>
+    /// <param name="conversationId">The conversation, one of the caller's about this report.</param>
     /// <param name="request">The message and the place it points at.</param>
     /// <returns>The recorded message.</returns>
     /// <response code="202">The message is recorded and runs, or waits for a slot.</response>
-    /// <response code="400">The message is empty or too long, or the place is not in this report.</response>
+    /// <response code="400">The message is empty or too long, the place is not in this report, or the named set is not open.</response>
     /// <response code="403">Inia is off on this deployment, or the report's content is hidden.</response>
-    /// <response code="404">The report does not exist in the caller's organization.</response>
-    /// <response code="409">The run has not completed, another message of this report waits or runs, or the organization's Inia spend is at its daily or monthly cap.</response>
-    [HttpPost("{id}/conversation/messages")]
+    /// <response code="404">The report does not exist in the caller's organization, or the conversation is not one of the caller's about it.</response>
+    /// <response code="409">The run has not completed, a message of any of the caller's conversations about the report waits or runs, or the organization's Inia spend is at its daily or monthly cap.</response>
+    [HttpPost("{id}/conversations/{conversationId}/messages")]
     [ReportContent]
     [ProducesResponseType(StatusCodes.Status202Accepted, Type = typeof(ReportAgentTurnDto))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -679,87 +841,165 @@ public sealed class WorkflowReportsController : ApiController
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> SendReportAgentMessage(string id, [FromBody] SendReportAgentMessageRequest request)
+    public async Task<IActionResult> SendReportAgentMessage(string id, string conversationId, [FromBody] SendReportAgentMessageRequest request)
     {
-        ErrorOr<ReportAgentTurnDto> result = await _sender.Send(new SendReportAgentMessageCommand(OrganizationId, UserId, id, request));
-
-        _logger.LogInformation(
-            "Inia message request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, Success: {Success}",
-            OrganizationId,
-            UserId,
-            LogSanitizer.ForLog(id),
-            result.IsError ? "No" : "Yes");
-
+        ErrorOr<ReportAgentTurnDto> result = await _sender.Send(new SendReportAgentMessageCommand(OrganizationId, UserId, id, conversationId, request));
+        LogIniaRequest("message", id, conversationId, result.IsError);
         return result.Match<IActionResult>(turn => StatusCode(StatusCodes.Status202Accepted, turn), Problem);
-    }
-
-    /// <summary>
-    /// Retrieves the report's conversation with Inia.
-    /// </summary>
-    /// <remarks>
-    /// Every message in order, with its sender, how it stands or how it ended (completed, failed,
-    /// cancelled or stopped at its spending or time limit) with a plain reason, Inia's answer with
-    /// no link, image or HTML, its page citations, and the step Inia is on or took last. Empty
-    /// before the first message. Readable while Inia is off.
-    /// </remarks>
-    /// <param name="id">The report's run.</param>
-    /// <returns>The conversation.</returns>
-    /// <response code="200">The conversation.</response>
-    /// <response code="403">The report's content is hidden.</response>
-    /// <response code="404">The report does not exist in the caller's organization.</response>
-    [HttpGet("{id}/conversation")]
-    [ReportContent]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ReportAgentConversationDto))]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetReportAgentConversation(string id)
-    {
-        ErrorOr<ReportAgentConversationDto> result = await _sender.Send(new GetReportAgentConversationQuery(OrganizationId, UserId, id));
-
-        _logger.LogInformation(
-            "Inia conversation request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, Success: {Success}",
-            OrganizationId,
-            UserId,
-            LogSanitizer.ForLog(id),
-            result.IsError ? "No" : "Yes");
-
-        return result.Match<IActionResult>(Ok, Problem);
     }
 
     /// <summary>
     /// Stops a message to Inia that waits or runs.
     /// </summary>
     /// <remarks>
-    /// The sender stops their own message, and an Admin or SuperAdmin any message of the report.
-    /// What the message spent so far is recorded. A message that already ended is left as it is.
+    /// The caller stops their own message in one of their conversations about the report. What the
+    /// message spent so far is recorded. A message that already ended is left as it is.
     /// </remarks>
     /// <param name="id">The report's run.</param>
+    /// <param name="conversationId">The conversation, one of the caller's about this report.</param>
     /// <param name="messageId">The message.</param>
     /// <response code="204">The message is stopped, or had already ended.</response>
     /// <response code="403">The report's content is hidden.</response>
-    /// <response code="404">The message is not one of this report's, or was sent by another user and the caller is not an admin.</response>
+    /// <response code="404">The message is not one of the caller's in that conversation about this report.</response>
     /// <response code="409">The message is still starting on another server.</response>
-    [HttpPost("{id}/conversation/messages/{messageId}/cancel")]
+    [HttpPost("{id}/conversations/{conversationId}/messages/{messageId}/cancel")]
     [ReportContent]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> CancelReportAgentMessage(string id, string messageId)
+    public async Task<IActionResult> CancelReportAgentMessage(string id, string conversationId, string messageId)
     {
-        ErrorOr<Success> result = await _sender.Send(new CancelReportAgentMessageCommand(OrganizationId, UserId, id, messageId)
-        {
-            CallerIsAdmin = User.IsInRole(Roles.ADMIN) || User.IsInRole(Roles.SUPER_ADMIN),
-        });
+        ErrorOr<Success> result = await _sender.Send(new CancelReportAgentMessageCommand(OrganizationId, UserId, id, conversationId, messageId));
+        LogIniaRequest("cancel", id, conversationId, result.IsError, messageId);
+        return result.Match<IActionResult>(_ => NoContent(), Problem);
+    }
+
+    private void LogIniaRequest(string request, string executionId, string? conversationId, bool failed, string? messageId = null)
+    {
+        _logger.LogInformation(
+            "Inia {Request} request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, ConversationId: {ConversationId}, MessageId: {MessageId}, Success: {Success}",
+            request,
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(executionId),
+            LogSanitizer.ForLog(conversationId),
+            LogSanitizer.ForLog(messageId),
+            failed ? "No" : "Yes");
+    }
+
+    /// <summary>
+    /// Accepts a set of Inia's proposed changes whole.
+    /// </summary>
+    /// <remarks>
+    /// Send the set's version from the conversation. Every change is checked again against the
+    /// report as it is now and written in one transaction, with a revision of each paragraph that
+    /// records the request, Inia's explanation and the set as the analyst saw it; or nothing is
+    /// written. Another open set that changes one of the same paragraphs goes stale. Accepting the
+    /// same version again writes nothing and succeeds. A set with a headline warning needs
+    /// <c>confirmed</c>. The Word export holds the new text at once. Only the analyst who sent the
+    /// request that made the set may accept it.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="setId">The set, from the conversation.</param>
+    /// <param name="request">The version the analyst saw, and the confirmation of a headline warning.</param>
+    /// <response code="204">Every change is written, or was already.</response>
+    /// <response code="400">No version, or the set has a headline warning and the request does not confirm it.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The set is not one of this report's, or another analyst sent the request that made it.</response>
+    /// <response code="409">The report or the set changed since this was proposed, the set was discarded, or Inia is still working on it; nothing was written.</response>
+    [HttpPost("{id}/proposal-sets/{setId}/accept")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> AcceptReportProposalSet(string id, string setId, [FromBody] AcceptReportProposalSetRequest request)
+    {
+        ErrorOr<Success> result = await _sender.Send(new AcceptReportProposalSetCommand(OrganizationId, UserId, id, setId, request));
 
         _logger.LogInformation(
-            "Inia cancel request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, MessageId: {MessageId}, Success: {Success}",
+            "Inia set accept request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, SetId: {SetId}, Success: {Success}",
             OrganizationId,
             UserId,
             LogSanitizer.ForLog(id),
-            LogSanitizer.ForLog(messageId),
+            LogSanitizer.ForLog(setId),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// Discards a set of Inia's proposed changes.
+    /// </summary>
+    /// <remarks>
+    /// Closes an open or stale set and writes nothing to the report. Discarding a discarded set
+    /// again succeeds. Only the analyst who sent the request that made the set may discard it.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="setId">The set, from the conversation.</param>
+    /// <response code="204">The set is discarded, or already was.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The set is not one of this report's, or another analyst sent the request that made it.</response>
+    /// <response code="409">The set was already accepted.</response>
+    [HttpPost("{id}/proposal-sets/{setId}/discard")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DiscardReportProposalSet(string id, string setId)
+    {
+        ErrorOr<Success> result = await _sender.Send(new DiscardReportProposalSetCommand(OrganizationId, UserId, id, setId));
+
+        _logger.LogInformation(
+            "Inia set discard request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, SetId: {SetId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(setId),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// Undoes an accepted set of Inia's proposed changes.
+    /// </summary>
+    /// <remarks>
+    /// Writes back each paragraph's text from before the Accept, in one transaction, with a restore
+    /// revision of each paragraph; no revision is deleted. Refused, writing nothing, when a paragraph
+    /// changed after the Accept; the refusal names it by section and subheading. Another open set
+    /// that changes one of the same paragraphs goes stale. Undoing a restored set again succeeds.
+    /// Only the analyst who sent the request that made the set may undo it.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="setId">The set, from the conversation.</param>
+    /// <response code="204">Every paragraph is back as it was before the Accept, or already was.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The set is not one of this report's, or another analyst sent the request that made it.</response>
+    /// <response code="409">The set was not accepted, or a paragraph changed after the Accept; nothing was written.</response>
+    [HttpPost("{id}/proposal-sets/{setId}/restore")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreReportProposalSet(string id, string setId)
+    {
+        ErrorOr<Success> result = await _sender.Send(new RestoreReportProposalSetCommand(OrganizationId, UserId, id, setId));
+
+        _logger.LogInformation(
+            "Inia set restore request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, SetId: {SetId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(setId),
             result.IsError ? "No" : "Yes");
 
         return result.Match<IActionResult>(_ => NoContent(), Problem);

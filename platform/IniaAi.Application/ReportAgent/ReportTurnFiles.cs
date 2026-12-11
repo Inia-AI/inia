@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using IniaAi.Application.Common.Interfaces.Services;
 using IniaAi.Application.RunDocuments;
 using IniaAi.Common;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
@@ -10,9 +12,11 @@ using IniaAi.Core.Workflows.Strategies.ParallelAi;
 using IniaAi.Core.Workflows.Strategies.Perplexity;
 using IniaAi.Domain.Entities.Citations;
 using IniaAi.Domain.Entities.Citations.Sources;
+using IniaAi.Domain.Entities.ReportAgent;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Entities.Workflows.Blocks;
 using IniaAi.Domain.Entities.Workflows.Enums;
+using IniaAi.Domain.Enums;
 using IniaAi.Domain.Specifications.WorkflowExecutions;
 using IniaAi.Domain.UserData.Interfaces;
 using Microsoft.EntityFrameworkCore;
@@ -22,7 +26,8 @@ namespace IniaAi.Application.ReportAgent;
 
 /// <summary>
 /// The files a report turn stages, read only, and nothing of the workflow: <c>report.json</c>, a map
-/// of the report's sections and paragraphs; <c>data.json</c>, the run's data outputs under neutral
+/// of the report's sections and paragraphs; <c>changes.md</c>, the sets of Inia's changes accepted
+/// on the report; <c>data.json</c>, the run's data outputs under neutral
 /// names; <c>search.json</c>, the stored search responses; and the run's documents through
 /// <see cref="RunDocumentStager"/>, each class by its display name. No file holds a block's id,
 /// name or tag, a class key, a prompt or a stored key.
@@ -32,8 +37,23 @@ public sealed class ReportTurnFiles
     public const string REPORT_FILE = "report.json";
     public const string DATA_FILE = "data.json";
     public const string SEARCH_FILE = "search.json";
+    public const string CHANGES_FILE = "changes.md";
 
     private const string JSON_MEDIA_TYPE = "application/json";
+    private const string MARKDOWN_MEDIA_TYPE = "text/markdown";
+    private const string CHANGES_TITLE = "# Changes accepted on this report";
+    private const string NO_CHANGES = "No change Inia proposed has been accepted on this report. Its text is as the run wrote it, or as analysts edited it by hand.";
+    private const string CHANGES_INTRO = "Each set below was proposed by Inia and accepted by an analyst, oldest first. The text in report.json already holds every change. A change an analyst later restored is not listed.";
+    private const string SET_HEADING = "## {0:yyyy-MM-dd HH:mm} UTC, asked by {1}, accepted by {2}: {3}";
+    private const string ITEM_HEADING = "### {0} / {1} (paragraph {2})";
+    private const string UNNAMED = "(no title)";
+    private const string AN_ANALYST = "an analyst";
+    private const string EMAIL_SIGN = "@";
+    private const string BLANK_LINE = "\n\n";
+    private const string EXPLANATION_LABEL = "Explanation: ";
+    private const string BEFORE_LABEL = "Before:";
+    private const string AFTER_LABEL = "After:";
+    private const string QUOTE_PREFIX = "> ";
     private const string DATA_NAME = "data-{0}";
     private const string SEARCH_NAME = "search-{0}";
     /// <summary>A Parallel task result's run: who asked and with what metadata, nothing of the answer.</summary>
@@ -51,11 +71,13 @@ public sealed class ReportTurnFiles
     private readonly IUserDataUnitOfWork _userData;
     private readonly RunDocumentStager _documents;
     private readonly RunDocumentRules _rules;
+    private readonly IUserDisplayNameResolver _names;
 
-    public ReportTurnFiles(IUserDataUnitOfWork userData, RunDocumentStager documents, IOptions<ReportAgentSettings> settings)
+    public ReportTurnFiles(IUserDataUnitOfWork userData, RunDocumentStager documents, IOptions<ReportAgentSettings> settings, IUserDisplayNameResolver names)
     {
         _userData = userData;
         _documents = documents;
+        _names = names;
         _rules = new RunDocumentRules(MessageBytes(settings.Value), RequiresText: false, ClassDisplayNames: true)
         {
             ReportReaderView = true,
@@ -70,7 +92,8 @@ public sealed class ReportTurnFiles
 
     /// <summary>
     /// The report's files within <paramref name="budget"/>; null when the organization has no report
-    /// for the run. <c>report.json</c> is always staged and lists a data or search file left out.
+    /// for the run. <c>report.json</c> and <c>changes.md</c> are always staged, and count toward the
+    /// budget; <c>report.json</c> lists a data or search file left out.
     /// Only the documents the report's reader sees are staged, and no file names a citation of another.
     /// </summary>
     public async Task<ReportTurnStaged?> StageAsync(
@@ -90,6 +113,8 @@ public sealed class ReportTurnFiles
         HashSet<string> visible = [.. documents.Select(static document => document.Id)];
         var staged = new List<AgentRunDocument>();
         var leftOut = new List<LeftOutFile>();
+        AgentRunDocument changes = new(CHANGES_FILE, Encoding.UTF8.GetBytes(await ChangesAsync(organizationId, executionId, cancellationToken)), MARKDOWN_MEDIA_TYPE);
+        budget.Charge(changes.Content.Length);
         if (report.DataOutputs.Count > 0)
         {
             StageIfItFits(Json(DATA_FILE, Data(report.DataOutputs, visible)), budget, staged, leftOut);
@@ -113,10 +138,85 @@ public sealed class ReportTurnFiles
 
         AgentRunDocument map = Json(REPORT_FILE, Map(executionId, report, leftOut, visible));
         budget.Charge(map.Content.Length);
-        staged.Insert(0, map);
+        staged.InsertRange(0, [map, changes]);
 
         RunDocumentFiles files = await _documents.StageAsync(executionId, documents, budget, _rules, cancellationToken);
         return new ReportTurnStaged([.. staged, .. files.Documents], files.DocumentNames);
+    }
+
+    /// <summary>
+    /// <c>changes.md</c>: each set accepted on the run and not restored, oldest first, with when it
+    /// was accepted, who asked and who accepted by name (never an email address), and for each
+    /// paragraph where it is, Inia's explanation, and the text before and after.
+    /// </summary>
+    private async Task<string> ChangesAsync(string organizationId, string executionId, CancellationToken cancellationToken)
+    {
+        List<ReportProposalSet> sets = await _userData.Repository<ReportProposalSet>()
+            .GetAll()
+            .AsNoTracking()
+            .Include(static set => set.Items)
+            .Include(static set => set.Turn)
+            .Where(set => set.OrganizationId == organizationId && set.WorkflowExecutionId == executionId && set.State == ReportProposalSetState.Accepted)
+            .OrderBy(static set => set.DecidedAt)
+            .ToListAsync(cancellationToken);
+        var text = new StringBuilder(CHANGES_TITLE).Append(BLANK_LINE);
+        if (sets.Count == 0)
+        {
+            return text.Append(NO_CHANGES).Append('\n').ToString();
+        }
+
+        Dictionary<string, ProposalPlace> places = await ReportProposalSetViews.PlacesAsync(
+            _userData, organizationId, executionId, sets.SelectMany(static set => set.Items), cancellationToken);
+        IReadOnlyDictionary<string, string> names = await _names.ResolveAsync(
+            [.. sets.SelectMany(static set => new[] { set.Turn?.UserId ?? string.Empty, set.DecidedByUserId ?? string.Empty })],
+            cancellationToken);
+
+        _ = text.Append(CHANGES_INTRO).Append(BLANK_LINE);
+        foreach (ReportProposalSet set in sets)
+        {
+            int count = set.Items.Count(static item => item.Kind == ReportProposalItemKind.Paragraph);
+            _ = text.AppendFormat(
+                CultureInfo.InvariantCulture,
+                SET_HEADING,
+                set.DecidedAt ?? set.CreatedAt,
+                NameOf(names, set.Turn?.UserId),
+                NameOf(names, set.DecidedByUserId),
+                ReportProposalSetViews.Summary(count)).Append(BLANK_LINE);
+            foreach (ReportProposalItem item in set.Items.OrderBy(static item => item.TargetId, StringComparer.Ordinal))
+            {
+                ProposalPlace? place = places.GetValueOrDefault(item.TargetId);
+                _ = text.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    ITEM_HEADING,
+                    string.IsNullOrWhiteSpace(place?.Section) ? UNNAMED : place.Section,
+                    string.IsNullOrWhiteSpace(place?.Subheading) ? UNNAMED : place.Subheading,
+                    item.TargetId).Append(BLANK_LINE);
+                _ = text.Append(EXPLANATION_LABEL).Append(item.Explanation).Append(BLANK_LINE);
+                AppendQuoted(text, BEFORE_LABEL, item.OldContent);
+                AppendQuoted(text, AFTER_LABEL, item.NewContent);
+            }
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>The user's name, or "an analyst" when the user is gone or the only name known is an email address.</summary>
+    private static string NameOf(IReadOnlyDictionary<string, string> names, string? userId)
+    {
+        return userId is not null && names.TryGetValue(userId, out string? name) && !name.Contains(EMAIL_SIGN, StringComparison.Ordinal) && name != userId
+            ? name
+            : AN_ANALYST;
+    }
+
+    private static void AppendQuoted(StringBuilder text, string label, string? content)
+    {
+        _ = text.Append(label).Append('\n');
+        foreach (string line in (content ?? string.Empty).Split('\n'))
+        {
+            _ = text.Append(QUOTE_PREFIX).Append(line.TrimEnd('\r')).Append('\n');
+        }
+
+        _ = text.Append('\n');
     }
 
     private static void StageIfItFits(AgentRunDocument file, RunDocumentBudget budget, List<AgentRunDocument> staged, List<LeftOutFile> leftOut)

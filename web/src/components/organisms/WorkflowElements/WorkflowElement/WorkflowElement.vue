@@ -5,10 +5,15 @@ import DynamicChartRenderer from '@/components/organisms/DynamicChart/DynamicCha
 import { ReportParagraph } from '@/api/schema'
 import type { SaveReportParagraph } from '@/api/workflowReports/schema'
 import { ReportParagraphKind } from '@/enums'
+import { whereOf } from '@/lib/iniaWorkspace'
 
 const props = defineProps({
   sectionId: {
     type: String,
+  },
+  sectionTitle: {
+    type: String,
+    default: '',
   },
   executionId: {
     type: String,
@@ -32,6 +37,8 @@ const isTableElement = computed(
 const isDivider = computed(
   () => props.element?.kind === ReportParagraphKind.Divider,
 )
+
+const place = computed(() => whereOf(props.sectionTitle, props.element?.subtitle) ?? '')
 
 const chartConfig = computed(() => props.element?.chartPayload?.chartConfig ?? null)
 const table = computed(() => props.element?.tablePayload ?? null)
@@ -92,12 +99,13 @@ const table = computed(() => props.element?.tablePayload ?? null)
       :workflow-id="props.executionId"
       :content="props.element?.content ?? undefined"
       :replacement-tag="props.element?.replacementTag ?? undefined"
-      :actions="['trace', 'edit', 'copy', 'remove']"
+      :actions="['trace', 'edit', 'copy', 'history', 'remove']"
       :sources="props.element?.sources"
       :citations="props.element?.citations"
       :cited-sources-by-block="props.element?.citedSourcesByBlock"
       :confidence="props.element?.confidence ?? undefined"
       :base-sha256="props.element?.baseSha256"
+      :place="place"
       :on-save="props.onSave"
       @remove="$emits('remove')"
       @editing="$emits('editing', $event)"

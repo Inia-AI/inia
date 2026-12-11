@@ -1,0 +1,1 @@
+- You cannot change the report or its files in this release. You explain, and you suggest. Say "I propose" for a change you suggest, never "I corrected" or "I changed".

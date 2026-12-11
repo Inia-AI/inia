@@ -9,6 +9,7 @@ using IniaAi.Core.Services.AgentRuntime;
 using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Specifications.WorkflowExecutions;
 using IniaAi.Domain.Entities.ReportAgent;
+using IniaAi.Domain.Enums;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.WebApi.Contracts.Requests.WorkflowReports;
@@ -19,10 +20,12 @@ using Microsoft.Extensions.Options;
 namespace IniaAi.Application.ReportAgent;
 
 /// <summary>
-/// Records a message as the next turn of the report's one conversation, opened on the first
-/// message. Anyone who may read the report may send. Refused while Inia is off, while the run has
-/// not completed, and while another message of the report waits or runs. A message over the
-/// deployment's running cap is recorded and waits for a slot.
+/// Records a message as the next turn of one of the sender's conversations about the report. Anyone
+/// who may read the report may send, to a conversation of their own only. Refused while Inia is
+/// off, while the run has not completed, and while another message of any of the sender's
+/// conversations about the report waits or runs. A message over the deployment's running cap is
+/// recorded and waits for a slot. A message may add to an earlier request's open set of proposals
+/// in the same conversation, so that request keeps one Accept.
 /// </summary>
 public sealed class SendReportAgentMessageCommandHandler : IRequestHandler<SendReportAgentMessageCommand, ErrorOr<ReportAgentTurnDto>>
 {
@@ -63,10 +66,7 @@ public sealed class SendReportAgentMessageCommandHandler : IRequestHandler<SendR
             .GetAll()
             .AsNoTracking()
             .SingleOrDefaultAsync(row => row.Id == request.ExecutionId && row.OrganizationId == request.OrganizationId, cancellationToken);
-        bool hasReport = execution is not null && await _userData.Repository<WorkflowReport>()
-            .GetAll()
-            .AnyAsync(row => row.WorkflowExecutionId == request.ExecutionId && row.OrganizationId == request.OrganizationId, cancellationToken);
-        if (execution is null || !hasReport)
+        if (execution is null || !await ReportAgentReports.ExistsAsync(_userData, request.OrganizationId, request.ExecutionId, cancellationToken))
         {
             return ReportAgentErrors.ReportNotFound;
         }
@@ -82,16 +82,34 @@ public sealed class SendReportAgentMessageCommandHandler : IRequestHandler<SendR
             return place.Errors;
         }
 
-        AgentConversation conversation = await _turns.OpenSharedAsync(
-            request.OrganizationId, ReportAgentConversation.PURPOSE, request.ExecutionId, request.UserId, cancellationToken);
+        AgentConversation? conversation = await _turns.FindAsync(
+            ReportAgentConversation.Scope(request.OrganizationId, request.UserId, request.ExecutionId), request.ConversationId, cancellationToken);
+        if (conversation is null)
+        {
+            return AgentConversationErrors.NotFound;
+        }
+
+        string? setId = request.Request.ProposalSetId;
+        if (setId is not null && !await _userData.Repository<ReportProposalSet>().GetAll().AnyAsync(
+            row => row.Id == setId
+                && row.OrganizationId == request.OrganizationId
+                && row.WorkflowExecutionId == request.ExecutionId
+                && row.ConversationId == conversation.Id
+                && row.State == ReportProposalSetState.Open,
+            cancellationToken))
+        {
+            return ReportAgentErrors.SetNotOpen;
+        }
+
         string turnId = Guid.NewGuid().ToString();
-        if (place.Value is ReportAgentPlaceDto pointed)
+        if (place.Value is not null || setId is not null)
         {
             _userData.Repository<ReportAgentTurn>().Add(new ReportAgentTurn
             {
                 TurnId = turnId,
                 ConversationId = conversation.Id,
-                PlaceJson = JsonSerializer.Serialize(pointed, JsonSerializerOptions.Web),
+                PlaceJson = place.Value is ReportAgentPlaceDto pointed ? JsonSerializer.Serialize(pointed, JsonSerializerOptions.Web) : null,
+                ProposalSetId = setId,
             });
             _ = await _userData.CompleteAsync(cancellationToken);
         }

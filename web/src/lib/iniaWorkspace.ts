@@ -46,7 +46,7 @@ export const placeOfTurn = (place: ReportTurnPlace): IniaPlace => ({
   page: place.documentId && place.page ? { documentId: place.documentId, documentName: place.document ?? '', page: place.page } : undefined,
 })
 
-export const whereOfTurn = (place: ReportTurnPlace): string | null => [place.section, place.subheading].filter(Boolean).join(' · ') || null
+export const whereOfTurn = (place: Pick<ReportTurnPlace, 'section' | 'subheading'>): string | null => [place.section, place.subheading].filter(Boolean).join(' · ') || null
 
 export function describePlace(t: Translate, place: IniaPlace, where: string | null): string {
   const quote = shortQuote(place.quote)
@@ -86,6 +86,9 @@ export function shortQuote(quote: string): string {
 const plainText = (html: string | null | undefined): string =>
   html ? (new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '').replace(/\s+/g, ' ').trim() : ''
 
+export const whereOf = (title: string | null | undefined, subtitle: string | null | undefined): string | null =>
+  [plainText(title), plainText(subtitle)].filter(Boolean).join(' · ') || null
+
 export function placeWhere(sections: readonly ReportSection[], paragraphId: string | null): string | null {
   if (!paragraphId) {
     return null
@@ -93,7 +96,7 @@ export function placeWhere(sections: readonly ReportSection[], paragraphId: stri
   for (const section of sections) {
     const paragraph = section.paragraphs?.find(candidate => candidate.id === paragraphId)
     if (paragraph) {
-      return [plainText(section.title), plainText(paragraph.subtitle)].filter(Boolean).join(' · ') || null
+      return whereOf(section.title, paragraph.subtitle)
     }
   }
   return null

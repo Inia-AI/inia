@@ -1636,11 +1636,137 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Property<string>("PlaceJson")
                         .HasColumnType("text");
 
+                    b.Property<string>("ProposalSetId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
                     b.HasKey("TurnId");
 
                     b.HasIndex("ConversationId");
 
                     b.ToTable("ReportAgentTurns", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportProposalItem", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("ArgumentsSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("BaseSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Explanation")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("NewContent")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OldContent")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SetId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("SourcesJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TargetId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SetId", "Kind", "TargetId")
+                        .IsUnique();
+
+                    b.ToTable("ReportProposalItems", "UserData");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportProposalSet", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("AcceptedVersion")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ConversationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DecidedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("HeadlineWarning")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OrganizationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int?>("StaleReason")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TurnId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("WorkflowExecutionId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TurnId")
+                        .IsUnique();
+
+                    b.HasIndex("OrganizationId", "WorkflowExecutionId");
+
+                    b.ToTable("ReportProposalSets", "UserData");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.ReportFeedback.ReportFeedbackItem", b =>
@@ -4869,6 +4995,12 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DroppedCitations")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'[]'::jsonb");
+
                     b.Property<string>("Explanation")
                         .HasColumnType("text");
 
@@ -4912,6 +5044,9 @@ namespace IniaAi.Migrations.PostgreSql.UserData
 
                     b.Property<string>("Request")
                         .HasColumnType("text");
+
+                    b.Property<int?>("RestoredVersion")
+                        .HasColumnType("integer");
 
                     b.Property<string>("SeenSha256")
                         .HasMaxLength(64)
@@ -6833,6 +6968,28 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Navigation("Conversation");
                 });
 
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportProposalItem", b =>
+                {
+                    b.HasOne("IniaAi.Domain.Entities.ReportAgent.ReportProposalSet", "Set")
+                        .WithMany("Items")
+                        .HasForeignKey("SetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Set");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportProposalSet", b =>
+                {
+                    b.HasOne("IniaAi.Domain.Entities.AgentRuntime.AgentConversationTurn", "Turn")
+                        .WithMany()
+                        .HasForeignKey("TurnId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Turn");
+                });
+
             modelBuilder.Entity("IniaAi.Domain.Entities.SelfServe.CreditEntry", b =>
                 {
                     b.HasOne("IniaAi.Domain.Entities.SelfServe.CreditPack", "CreditPack")
@@ -7390,6 +7547,11 @@ namespace IniaAi.Migrations.PostgreSql.UserData
             modelBuilder.Entity("IniaAi.Domain.Entities.Documents.FileMetadata", b =>
                 {
                     b.Navigation("Document");
+                });
+
+            modelBuilder.Entity("IniaAi.Domain.Entities.ReportAgent.ReportProposalSet", b =>
+                {
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("IniaAi.Domain.Entities.SelfServe.HelpRequest", b =>

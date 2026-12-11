@@ -250,6 +250,19 @@ export interface UpdateReportParagraphRequest {
   baseSha256?: string
 }
 
+export type ReportParagraphVersionKind = 'original' | 'earliest' | 'hand' | 'accept' | 'undo' | 'restore'
+
+export interface ReportParagraphVersion {
+  number: number
+  kind: ReportParagraphVersionKind
+  by: string | null
+  at: string
+  content: string
+  request: string | null
+  restoredVersion: number | null
+  current: boolean
+}
+
 export interface ReportParagraphSave extends UpdateReportParagraphRequest {
   id: string
 }

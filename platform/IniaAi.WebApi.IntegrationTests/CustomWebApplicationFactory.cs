@@ -1,6 +1,7 @@
 ﻿using FluentValidation;
 using IniaAi.AiConnection.Abstractions;
 using IniaAi.Application.Commands.WorkflowExecutions.StartWorkflowExecution;
+using IniaAi.Configuration.Platform;
 using IniaAi.Core.Services;
 using IniaAi.Core.Services.Abstraction;
 using IniaAi.Testing;
@@ -43,6 +44,10 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         _ = builder.UseEnvironment("Tests");
+
+        // Every test host shares the machine and application name, so without a name of its own a
+        // host that starts settles, as left over, the turns another test's host is still running.
+        _ = builder.UseSetting($"{AgentConversationSettings.SECTION_NAME}:{nameof(AgentConversationSettings.HostInstanceId)}", Guid.NewGuid().ToString("N"));
 
         _ = builder.ConfigureAppConfiguration((context, config) =>
          {

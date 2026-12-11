@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { placeRequest } from './iniaWorkspace'
+import { placeRequest, whereOf } from './iniaWorkspace'
 
 describe('placeRequest', () => {
   it('sends a source page as its document and the page of the file', () => {
@@ -18,5 +18,13 @@ describe('placeRequest', () => {
     ['an empty selection', { quote: '  ', paragraphId: 'p1' }],
   ])('sends no place for %s', (_, place) => {
     expect(placeRequest(place)).toBeNull()
+  })
+})
+
+describe('whereOf', () => {
+  it('names a place by the plain text of its section and subheading', () => {
+    expect(whereOf('Capital <em>Adequacy</em>', '<p>Net  capital</p>')).toBe('Capital Adequacy · Net capital')
+    expect(whereOf('Capital Adequacy', null)).toBe('Capital Adequacy')
+    expect(whereOf('', '')).toBeNull()
   })
 })

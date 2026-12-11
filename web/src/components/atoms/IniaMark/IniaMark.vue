@@ -1,60 +1,86 @@
 <script setup lang="ts">
-import { Sparkles } from '@lucide/vue'
-
-const { size = 'md', busy = false } = defineProps<{ size?: 'sm' | 'md'; busy?: boolean }>()
+const { size = 'md', busy = false } = defineProps<{
+  size?: 'sm' | 'md'
+  busy?: boolean
+}>()
 </script>
 
 <template>
-  <span class="inia-mark" :class="[`inia-mark--${size}`, { 'inia-mark--busy': busy }]" aria-hidden="true">
-    <Sparkles class="inia-mark__icon" />
-  </span>
+  <svg
+    class="inia-mark"
+    :class="[`inia-mark--${size}`, { 'inia-mark--busy': busy }]"
+    viewBox="0 0 32 32"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <rect class="inia-mark__tile" width="32" height="32" rx="8" />
+    <rect
+      class="inia-mark__letter"
+      x="4.4"
+      y="6.5"
+      width="4.2"
+      height="19"
+      rx="0.6"
+    />
+    <path
+      class="inia-mark__letter"
+      d="M8.60,25.5 L16.30,6.5 H20.10 L27.80,25.5 H23.80 L18.20,11.68 L12.60,25.5 Z"
+    />
+    <rect
+      class="inia-mark__dot"
+      x="15.8"
+      y="19.9"
+      width="4.8"
+      height="4.8"
+      rx="1.3"
+    />
+  </svg>
 </template>
 
 <style scoped>
 .inia-mark {
-  display: inline-grid;
-  place-items: center;
+  display: block;
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
-  background: var(--presence);
-  color: var(--presence-ink);
-}
-
-.inia-mark__icon {
-  width: 15px;
-  height: 15px;
 }
 
 .inia-mark--sm {
   width: 20px;
   height: 20px;
-  border-radius: 6px;
 }
 
-.inia-mark--sm .inia-mark__icon {
-  width: 11px;
-  height: 11px;
-}
-.inia-mark--busy {
-  animation: inia-breathe 1.8s ease-in-out infinite;
+.inia-mark__tile {
+  fill: var(--mark-tile);
 }
 
-@keyframes inia-breathe {
+.inia-mark__letter {
+  fill: var(--mark-ink);
+}
+
+.inia-mark__dot {
+  fill: var(--mark-dot);
+}
+
+.inia-mark--busy .inia-mark__dot {
+  animation: inia-mark-wait 1.8s ease-in-out infinite;
+}
+
+@keyframes inia-mark-wait {
   0%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--presence) 0%, transparent);
+    opacity: 1;
   }
 
   50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--presence) 22%, transparent);
+    opacity: 0.22;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .inia-mark--busy {
+  .inia-mark--busy .inia-mark__dot {
     animation: none;
+    fill: color-mix(in srgb, var(--mark-dot) 45%, var(--mark-tile));
   }
 }
 </style>

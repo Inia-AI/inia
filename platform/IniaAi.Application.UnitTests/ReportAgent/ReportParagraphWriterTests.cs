@@ -48,7 +48,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, null, null, "Revenue was <fact id=\"c0\">$5M</fact>.", ReportParagraphWriter.BaseOf(OLD_CONTENT), ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "Revenue was <fact id=\"c0\">$5M</fact>.", ReportParagraphWriter.BaseOf(OLD_CONTENT)),
             _ct);
 
         Assert.False(result.IsError);
@@ -72,7 +72,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, null, null, "Mine", ReportParagraphWriter.BaseOf("what I saw earlier"), ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "Mine", ReportParagraphWriter.BaseOf("what I saw earlier")),
             _ct);
 
         Assert.True(result.IsError);
@@ -90,9 +90,9 @@ public sealed class ReportParagraphWriterTests : IDisposable
         ReportParagraph paragraph = section.Paragraphs.First();
         string seen = ReportParagraphWriter.BaseOf(OLD_CONTENT);
 
-        ErrorOr<Success> first = await _writer.EditAsync(Target(paragraph), new ParagraphEdit(null, null, null, "First window", seen, ReportParagraphRevisionOrigin.Hand), _ct);
+        ErrorOr<Success> first = await _writer.EditAsync(Target(paragraph), new ParagraphEdit(null, null, null, "First window", seen), _ct);
         _context.ChangeTracker.Clear();
-        ErrorOr<Success> second = await _writer.EditAsync(Target(paragraph), new ParagraphEdit(null, null, null, "Second window", seen, ReportParagraphRevisionOrigin.Hand), _ct);
+        ErrorOr<Success> second = await _writer.EditAsync(Target(paragraph), new ParagraphEdit(null, null, null, "Second window", seen), _ct);
 
         Assert.False(first.IsError);
         Assert.Equal(ErrorType.Conflict, second.FirstError.Type);
@@ -106,7 +106,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
         ReportSection section = await SeedAsync();
         ReportParagraph paragraph = section.Paragraphs.First();
 
-        ErrorOr<Success> result = await _writer.EditAsync(Target(paragraph), new ParagraphEdit(null, null, null, "Plain", null, ReportParagraphRevisionOrigin.Hand), _ct);
+        ErrorOr<Success> result = await _writer.EditAsync(Target(paragraph), new ParagraphEdit(null, null, null, "Plain", null), _ct);
 
         Assert.False(result.IsError);
         Assert.Equal("Plain", (await ReloadAsync(paragraph.Id)).Content);
@@ -121,7 +121,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, "Capital", null, null, ReportParagraphWriter.BaseOf(OLD_CONTENT), ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, "Capital", null, null, ReportParagraphWriter.BaseOf(OLD_CONTENT)),
             _ct);
 
         Assert.False(result.IsError);
@@ -139,7 +139,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         _ = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, null, null, "Revenue was <fact id=\"c0\">$5M</fact>.", null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "Revenue was <fact id=\"c0\">$5M</fact>.", null),
             _ct);
 
         Assert.Equal(["c0", "broad"], (await ReloadAsync(paragraph.Id)).Citations.Select(citation => citation.Id));
@@ -153,7 +153,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         _ = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, null, null, "<p>Hi<script>x()</script><img src=\"https://tracker.example/a.gif\"></p>", null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "<p>Hi<script>x()</script><img src=\"https://tracker.example/a.gif\"></p>", null),
             _ct);
 
         string stored = (await ReloadAsync(paragraph.Id)).Content!;
@@ -220,7 +220,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, null, null, "Mine", ReportParagraphWriter.BaseOf(OLD_CONTENT), ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "Mine", ReportParagraphWriter.BaseOf(OLD_CONTENT)),
             _ct);
 
         Assert.Equal(ReportParagraphWriter.CHANGED_CODE, result.FirstError.Code);
@@ -238,7 +238,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(paragraph),
-            new ParagraphEdit(null, null, null, "Mine", ReportParagraphWriter.BaseOf(OLD_CONTENT), ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "Mine", ReportParagraphWriter.BaseOf(OLD_CONTENT)),
             _ct);
 
         Assert.Equal(ErrorType.NotFound, result.FirstError.Type);
@@ -256,7 +256,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(section.Paragraphs.First()),
-            new ParagraphEdit(null, null, null, nested, null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, nested, null),
             _ct);
 
         Assert.Equal(ReportParagraphWriter.TOO_DEEP_CODE, result.FirstError.Code);
@@ -271,7 +271,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(section.Paragraphs.First()),
-            new ParagraphEdit(null, null, null, string.Concat(Enumerable.Repeat(repeated, times)) + "x", null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, string.Concat(Enumerable.Repeat(repeated, times)) + "x", null),
             _ct);
 
         Assert.Equal(ReportParagraphWriter.TOO_DEEP_CODE, result.FirstError.Code);
@@ -285,7 +285,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(section.Paragraphs.First()),
-            new ParagraphEdit(null, null, null, placeholders, null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, placeholders, null),
             _ct);
 
         Assert.False(result.IsError);
@@ -302,7 +302,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(section.Paragraphs.First()),
-            new ParagraphEdit(null, null, null, "Mine", null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "Mine", null),
             _ct);
 
         Assert.Equal(ErrorType.NotFound, result.FirstError.Type);
@@ -316,7 +316,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             Target(section.Paragraphs.First()),
-            new ParagraphEdit(null, null, null, new string('a', ReportHtml.MAX_LENGTH + 1), null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, new string('a', ReportHtml.MAX_LENGTH + 1), null),
             _ct);
 
         Assert.Equal(ReportParagraphWriter.TOO_LONG_CODE, result.FirstError.Code);
@@ -329,7 +329,7 @@ public sealed class ReportParagraphWriterTests : IDisposable
 
         ErrorOr<Success> result = await _writer.EditAsync(
             new ParagraphTarget("another-org", EXECUTION_ID, "missing", ANALYST),
-            new ParagraphEdit(null, null, null, "x", null, ReportParagraphRevisionOrigin.Hand),
+            new ParagraphEdit(null, null, null, "x", null),
             _ct);
 
         Assert.Equal(ErrorType.NotFound, result.FirstError.Type);

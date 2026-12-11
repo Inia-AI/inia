@@ -1,0 +1,1010 @@
+using ErrorOr;
+using IniaAi.Application.Common.Services;
+using IniaAi.Application.ReportAgent;
+using IniaAi.Application.RunDocuments;
+using IniaAi.Domain.Entities.AgentRuntime;
+using IniaAi.Domain.Entities.Citations;
+using IniaAi.Domain.Entities.ReportAgent;
+using IniaAi.Domain.Entities.UserManagement;
+using IniaAi.Domain.Entities.WorkflowExecutions;
+using IniaAi.Domain.Enums;
+using IniaAi.Domain.UserData.Interfaces;
+using IniaAi.Infrastructure.Persistence.UserData.Contexts;
+using IniaAi.Testing.DependencyInjection;
+using IniaAi.WebApi.Contracts.Requests.WorkflowReports;
+using IniaAi.WebApi.Contracts.Responses.WorkflowReports;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace IniaAi.Application.UnitTests.ReportAgent;
+
+/// <summary>
+/// Inia's proposals in a SQLite database: each <c>propose_paragraph_edit</c> refusal with its text,
+/// the replace and repeat rules, one set per request, Accept writing every item or none, Discard,
+/// Restore undoing an accepted set, a set going stale when its paragraph is written another way,
+/// and a paragraph's History with the restore of an earlier version.
+/// </summary>
+public sealed class ReportProposalSetTests : IDisposable
+{
+    private const string ORG_ID = "org-proposals";
+    private const string EXECUTION_ID = "exec-proposals";
+    private const string ANALYST = "analyst-1";
+    private const string SECTION_TITLE = "Financial performance";
+    private const string REVENUE = "Revenue rose to <fact id=\"c0\">$412m</fact> in 2025.";
+    private const string MARGIN = "Margin held at 12%.";
+    private const string NEW_REVENUE = "<p>Revenue rose to <fact id=\"c0\">$412m</fact> in 2025, up 8%.</p>";
+    private const string NEW_MARGIN = "<p>Margin held at 12.4%.</p>";
+    private const string EXPLANATION = "Added the growth rate the analyst asked for.";
+
+    private readonly Microsoft.Extensions.DependencyInjection.ServiceProvider _services;
+    private readonly UserDataDbContext _context;
+    private readonly IUserDataUnitOfWork _userData;
+    private readonly ReportParagraphWriter _writer;
+    private readonly RunDocumentStager _documents;
+    private readonly CancellationToken _ct = TestContext.Current.CancellationToken;
+    private string _conversationId = string.Empty;
+
+    public ReportProposalSetTests()
+    {
+        var services = new ServiceCollection();
+        _ = services.AddSqliteTestDatabaseServices();
+        _ = services.AddTestFileStorage().AddLogging().AddScoped<RunDocumentStager>();
+        _services = services.BuildServiceProvider();
+        _context = _services.GetRequiredService<UserDataDbContext>();
+        _userData = _services.GetRequiredService<IUserDataUnitOfWork>();
+        _writer = new ReportParagraphWriter(_userData, NullLogger<ReportParagraphWriter>.Instance);
+        _documents = _services.GetRequiredService<RunDocumentStager>();
+    }
+
+    public void Dispose()
+    {
+        _context.Dispose();
+        _services.Dispose();
+    }
+
+    public static TheoryData<string, string, string, string, string> Refusals => new()
+    {
+        { ReportProposalErrors.INPUT_INVALID, "not an id!", "{base}", "<p>x</p>", "INPUT_INVALID: paragraphId is not a paragraph id from report.json. Send it as the tool's input schema describes." },
+        { ReportProposalErrors.INPUT_INVALID, "revenue", "ABC", "<p>x</p>", "INPUT_INVALID: baseSha256 is not 64 lowercase hex characters. Send it as the tool's input schema describes." },
+        { ReportProposalErrors.PARAGRAPH_NOT_FOUND, "missing", "{base}", "<p>x</p>", "PARAGRAPH_NOT_FOUND: no paragraph of kind Paragraph has id missing in this report. Take the id of a Paragraph from report.json and call again." },
+        { ReportProposalErrors.PARAGRAPH_NOT_FOUND, "table", "{base}", "<p>x</p>", "PARAGRAPH_NOT_FOUND: no paragraph of kind Paragraph has id {id} in this report. Take the id of a Paragraph from report.json and call again." },
+        { ReportProposalErrors.BASE_CHANGED, "revenue", "0000000000000000000000000000000000000000000000000000000000000000", "<p>x</p>", "BASE_CHANGED: the paragraph changed after report.json was staged, or baseSha256 is not its sha256 there. Tell the analyst the paragraph changed, and propose nothing more for it in this request." },
+        { ReportHtml.TAG_NOT_ALLOWED, "revenue", "{base}", "<p>See <img src=\"x.png\"></p>", "TAG_NOT_ALLOWED: new text has <img> at character 8. Remove it and call again." },
+        { ReportHtml.INVISIBLE_CHARACTER, "revenue", "{base}", "<p>Revenue​ rose</p>", "INVISIBLE_CHARACTER: new text has an invisible character (U+200B) at character 11. Remove it and call again." },
+        { ReportProposalErrors.CITATION_NOT_FOUND, "revenue", "{base}", "<p><fact id=\"c9\">$9m</fact></p>", "CITATION_NOT_FOUND: newText has a <fact id=\"c9\"> marker that is not one of this paragraph's citations. Keep only the paragraph's own markers, give a new figure's source in sources, and call again." },
+        { ReportProposalErrors.NO_CHANGE, "revenue", "{base}", REVENUE, "NO_CHANGE: newText is the paragraph's current text. Change the text, or leave the paragraph as it is." },
+    };
+
+    [Theory]
+    [MemberData(nameof(Refusals))]
+    public async Task ARefusedProposal_ReturnsItsCodeAndText_AndRecordsNothing(string code, string paragraph, string baseSha256, string newText, string message)
+    {
+        Seeded seeded = await SeedAsync();
+        string id = paragraph switch
+        {
+            "revenue" => seeded.RevenueId,
+            "table" => seeded.TableId,
+            _ => paragraph,
+        };
+
+        ErrorOr<ProposeParagraphEditResult> result = await ProposeAsync(seeded.TurnId, id, newText, baseSha256 == "{base}" ? Base(id) : baseSha256);
+
+        Assert.Equal(code, result.FirstError.Code);
+        Assert.Equal(message.Replace("{id}", id, StringComparison.Ordinal), result.FirstError.Description);
+        Assert.Empty(await _context.ReportProposalItems.ToListAsync(_ct));
+    }
+
+    [Fact]
+    public async Task AnEmptyOrLongExplanation_IsRefusedWithItsCode()
+    {
+        Seeded seeded = await SeedAsync();
+
+        ErrorOr<ProposeParagraphEditResult> empty = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE, explanation: " ");
+        ErrorOr<ProposeParagraphEditResult> longOne = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE, explanation: new string('a', ReportAgentTools.EXPLANATION_MAX_LENGTH + 1));
+
+        Assert.Equal("EXPLANATION_MISSING: explanation is empty. Say in one or two sentences what you changed and why, and call again.", empty.FirstError.Description);
+        Assert.Equal("EXPLANATION_TOO_LONG: explanation is longer than 500 characters. Shorten it to one or two sentences and call again.", longOne.FirstError.Description);
+    }
+
+    [Fact]
+    public async Task ASourceWhoseFigureIsNotInTheText_IsRefused_AndOneThatIs_IsRecorded()
+    {
+        Seeded seeded = await SeedAsync();
+
+        ErrorOr<ProposeParagraphEditResult> missing = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE, sources: [new ProposedFigureSource("9%", ReportAgentTools.FROM_ANALYST)]);
+        ErrorOr<ProposeParagraphEditResult> found = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE, sources: [new ProposedFigureSource("8%", ReportAgentTools.FROM_ANALYST)]);
+
+        Assert.Equal(
+            "SOURCE_NOT_IN_TEXT: sources item 1 names a figure that newText does not contain. Write the figure exactly as newText writes it, and call again.",
+            missing.FirstError.Description);
+        Assert.False(found.IsError);
+        ReportProposalItem item = await _context.ReportProposalItems.SingleAsync(_ct);
+        Assert.Contains("\"analyst\"", item.SourcesJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AProposalFromASettledTurn_IsRefused()
+    {
+        Seeded seeded = await SeedAsync();
+        await SettleAsync(seeded.TurnId);
+
+        ErrorOr<ProposeParagraphEditResult> result = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+
+        Assert.Equal(ReportProposalErrors.TURN_CLOSED, result.FirstError.Code);
+        Assert.Equal("TURN_CLOSED: this request has ended, so no proposal can join it. Stop and answer the analyst.", result.FirstError.Description);
+    }
+
+    [Fact]
+    public async Task OneRequestsProposals_FormOneSet_AndALaterCallForTheSameParagraphReplacesItsItem()
+    {
+        Seeded seeded = await SeedAsync();
+
+        ErrorOr<ProposeParagraphEditResult> first = await ProposeAsync(seeded.TurnId, seeded.RevenueId, "<p>First try.</p>");
+        ErrorOr<ProposeParagraphEditResult> margin = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        ErrorOr<ProposeParagraphEditResult> second = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+
+        Assert.Equal(first.Value.SetId, margin.Value.SetId);
+        Assert.Equal(first.Value.ItemId, second.Value.ItemId);
+        Assert.Equal("OK: recorded. This request's set now changes 2 paragraphs. A later call for this paragraph replaces this proposal.", second.Value.Message);
+        ReportProposalSet set = await _context.ReportProposalSets.Include(static row => row.Items).SingleAsync(_ct);
+        Assert.Equal(ReportProposalSetState.Open, set.State);
+        Assert.Equal(NEW_REVENUE, set.Items.Single(item => item.TargetId == seeded.RevenueId).NewContent);
+        Assert.Equal(REVENUE, set.Items.Single(item => item.TargetId == seeded.RevenueId).OldContent);
+    }
+
+    [Fact]
+    public async Task TheSameCallTwice_WritesNothingTheSecondTime()
+    {
+        Seeded seeded = await SeedAsync();
+
+        ErrorOr<ProposeParagraphEditResult> first = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        string version = (await _context.ReportProposalSets.AsNoTracking().SingleAsync(_ct)).Version;
+        ErrorOr<ProposeParagraphEditResult> repeat = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+
+        Assert.Equal(first.Value.ItemId, repeat.Value.ItemId);
+        Assert.Equal(version, (await _context.ReportProposalSets.AsNoTracking().SingleAsync(_ct)).Version);
+        _ = Assert.Single(await _context.ReportProposalItems.ToListAsync(_ct));
+    }
+
+    [Fact]
+    public async Task AMessageThatJoinsAnOpenSet_AddsItsProposalsToThatSet()
+    {
+        Seeded seeded = await SeedAsync();
+        string setId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE)).Value.SetId;
+        await SettleAsync(seeded.TurnId);
+        string joining = await AddTurnAsync(2, joinsSetId: setId);
+
+        ErrorOr<ProposeParagraphEditResult> joined = await ProposeAsync(joining, seeded.MarginId, NEW_MARGIN);
+
+        Assert.Equal(setId, joined.Value.SetId);
+        _ = Assert.Single(await _context.ReportProposalSets.ToListAsync(_ct));
+        Assert.Equal(2, await _context.ReportProposalItems.CountAsync(_ct));
+    }
+
+    [Fact]
+    public async Task Accept_WritesEveryItemWithARevision_AndTheSetIsAccepted()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE, sources: [new ProposedFigureSource("8%", ReportAgentTools.FROM_ANALYST)]);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+
+        ErrorOr<Success> result = await AcceptAsync(set);
+
+        Assert.False(result.IsError);
+        Assert.Equal(NEW_REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(NEW_MARGIN, await ContentAsync(seeded.MarginId));
+        List<ReportParagraphRevision> revisions = await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct);
+        Assert.Equal(2, revisions.Count);
+        Assert.All(revisions, revision =>
+        {
+            Assert.Equal(ReportParagraphRevisionOrigin.Accept, revision.Origin);
+            Assert.Equal(set.Id, revision.ProposalSetId);
+            Assert.Equal(seeded.TurnId, revision.TurnId);
+            Assert.Equal("Add the growth rate.", revision.Request);
+            Assert.Equal(EXPLANATION, revision.Explanation);
+            Assert.Equal(ReportParagraphWriter.SetSha256(set.Items), revision.SeenSha256);
+        });
+        Assert.Contains(seeded.TurnId, revisions.Single(revision => revision.ReportParagraphId == seeded.RevenueId).FigureSources, StringComparison.Ordinal);
+        ReportProposalSet accepted = await SetAsync();
+        Assert.Equal(ReportProposalSetState.Accepted, accepted.State);
+        Assert.Equal(ANALYST, accepted.DecidedByUserId);
+        Assert.Equal(set.Version, accepted.AcceptedVersion);
+        Assert.NotEqual(set.Version, accepted.Version);
+    }
+
+    [Fact]
+    public async Task AcceptingTheSameVersionAgain_SucceedsAndWritesNothing()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+
+        ErrorOr<Success> first = await AcceptAsync(set);
+        ErrorOr<Success> again = await AcceptAsync(set);
+
+        Assert.False(first.IsError);
+        Assert.False(again.IsError);
+        _ = Assert.Single(await _context.ReportParagraphRevisions.ToListAsync(_ct));
+    }
+
+    [Fact]
+    public async Task WhenOneItemsBaseMoved_AcceptWritesNone_AndAnswersChanged()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await _context.ReportParagraphs.Where(row => row.Id == seeded.MarginId).ExecuteUpdateAsync(update => update.SetProperty(row => row.Content, "Changed elsewhere."), _ct);
+
+        ErrorOr<Success> result = await AcceptAsync(set);
+
+        Assert.Equal(ErrorType.Conflict, result.FirstError.Type);
+        Assert.Equal($"The paragraph \"{SECTION_TITLE} · Margin\" changed since this was proposed, so nothing was accepted. Ask Inia to propose the change again.", result.FirstError.Description);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Empty(await _context.ReportParagraphRevisions.ToListAsync(_ct));
+        Assert.Equal(ReportProposalSetState.Open, (await SetAsync()).State);
+    }
+
+    [Fact]
+    public async Task AHandEditAfterTheTurn_MakesTheSetStale_AndAcceptAnswersChanged()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+
+        ErrorOr<Success> edit = await _writer.EditAsync(
+            new ParagraphTarget(ORG_ID, EXECUTION_ID, seeded.RevenueId, ANALYST),
+            new ParagraphEdit(null, null, null, "Revenue was flat.", Base(seeded.RevenueId)),
+            _ct);
+        _context.ChangeTracker.Clear();
+        ErrorOr<Success> result = await AcceptAsync(set);
+
+        Assert.False(edit.IsError);
+        ReportProposalSet stale = await SetAsync();
+        Assert.Equal(ReportProposalSetState.Stale, stale.State);
+        Assert.Equal(ReportProposalStaleReason.HandEdit, stale.StaleReason);
+        Assert.NotEqual(set.Version, stale.Version);
+        Assert.Equal(ErrorType.Conflict, result.FirstError.Type);
+        Assert.Equal("Revenue was flat.", await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task AHeadingEdit_LeavesTheSetOpen_AndAHandDelete_MakesItStale()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+
+        _ = await _writer.EditAsync(
+            new ParagraphTarget(ORG_ID, EXECUTION_ID, seeded.RevenueId, ANALYST),
+            new ParagraphEdit(null, "Turnover", null, null, null),
+            _ct);
+        ReportProposalSetState afterHeading = (await SetAsync()).State;
+        _context.ChangeTracker.Clear();
+        _ = await _writer.DeleteAsync(new ParagraphTarget(ORG_ID, EXECUTION_ID, seeded.RevenueId, ANALYST), null, _ct);
+
+        Assert.Equal(ReportProposalSetState.Open, afterHeading);
+        Assert.Equal(ReportProposalSetState.Stale, (await SetAsync()).State);
+    }
+
+    [Fact]
+    public async Task AcceptingOneSet_MakesAnotherOpenSetOnTheSameParagraphStale()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        string second = await AddTurnAsync(2);
+        _ = await ProposeAsync(second, seeded.RevenueId, "<p>Revenue was $412m.</p>");
+        await SettleAsync(second);
+
+        ErrorOr<Success> result = await AcceptAsync(await SetAsync(seeded.TurnId));
+
+        Assert.False(result.IsError);
+        ReportProposalSet other = await SetAsync(second);
+        Assert.Equal(ReportProposalSetState.Stale, other.State);
+        Assert.Equal(ReportProposalStaleReason.OtherSet, other.StaleReason);
+    }
+
+    [Fact]
+    public async Task AcceptWhileTheTurnRuns_IsRefused_AndAHeadlineWarningNeedsConfirmation()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+
+        ErrorOr<Success> running = await AcceptAsync(await SetAsync());
+        await SettleAsync(seeded.TurnId);
+        _ = await _context.ReportProposalSets.ExecuteUpdateAsync(update => update.SetProperty(row => row.HeadlineWarning, "The rating moves from BB to B."), _ct);
+        ErrorOr<Success> unconfirmed = await AcceptAsync(await SetAsync());
+        ErrorOr<Success> confirmed = await AcceptAsync(await SetAsync(), confirmed: true);
+
+        Assert.Equal(ReportProposalErrors.SET_IN_PROGRESS_CODE, running.FirstError.Code);
+        Assert.Equal(ReportProposalErrors.SET_NEEDS_CONFIRMATION_CODE, unconfirmed.FirstError.Code);
+        Assert.False(confirmed.IsError);
+    }
+
+    [Fact]
+    public async Task Discard_ClosesTheSet_WritesNothing_AndTheSetCannotThenBeAccepted()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        var handler = new DiscardReportProposalSetCommandHandler(_userData);
+
+        ErrorOr<Success> discarded = await handler.Handle(new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, set.Id), _ct);
+        ErrorOr<Success> again = await handler.Handle(new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, set.Id), _ct);
+        ErrorOr<Success> accepted = await AcceptAsync(set);
+
+        Assert.False(discarded.IsError);
+        Assert.False(again.IsError);
+        Assert.Equal(ReportProposalErrors.SET_DISCARDED_CODE, accepted.FirstError.Code);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Empty(await _context.ReportParagraphRevisions.ToListAsync(_ct));
+        ReportProposalSet closed = await SetAsync();
+        Assert.Equal(ReportProposalSetState.Discarded, closed.State);
+        Assert.NotEqual(set.Version, closed.Version);
+    }
+
+    [Theory]
+    [InlineData("<p><fact id='c0'>$412m</fact> in 2025.</p>")]
+    [InlineData("<p><fact id=c0>$412m</fact> in 2025.</p>")]
+    [InlineData("<p><fact id=\"c0\" >$412m</fact> in 2025.</p>")]
+    [InlineData("<p><FACT id=\"c0\">$412m</FACT> in 2025.</p>")]
+    public async Task AFactMarkerNotWrittenExactly_IsRefused(string newText)
+    {
+        Seeded seeded = await SeedAsync();
+
+        ErrorOr<ProposeParagraphEditResult> result = await ProposeAsync(seeded.TurnId, seeded.RevenueId, newText);
+
+        Assert.Equal(
+            "MARKER_NOT_EXACT: newText has a fact marker not written exactly as <fact id=\"...\">. Write each marker in lower case, with the id in double quotes and nothing else in the tag, and call again.",
+            result.FirstError.Description);
+    }
+
+    [Fact]
+    public async Task AProposalToASetNoLongerOpen_IsRefusedAsSetClosed()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await _context.ReportProposalSets.ExecuteUpdateAsync(update => update.SetProperty(row => row.State, ReportProposalSetState.Discarded), _ct);
+
+        ErrorOr<ProposeParagraphEditResult> result = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+
+        Assert.Equal(
+            "SET_CLOSED: the set this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.",
+            result.FirstError.Description);
+    }
+
+    [Theory]
+    [InlineData(AgentConversationTurnStatus.Failed)]
+    [InlineData(AgentConversationTurnStatus.Cancelled)]
+    public async Task ASetWhoseRequestDidNotComplete_IsNotAccepted_AndStaysOpen(AgentConversationTurnStatus status)
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await _context.AgentConversationTurns.ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, status), _ct);
+
+        ErrorOr<Success> result = await AcceptAsync(await SetAsync());
+
+        Assert.Equal("Inia stopped before it finished these changes, so they cannot be accepted. Discard them, or ask Inia again.", result.FirstError.Description);
+        Assert.Equal(ReportProposalSetState.Open, (await SetAsync()).State);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task ASetThatGrewAfterTheAnalystOpenedIt_IsNotAccepted_AndSaysToReviewIt()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet seen = await SetAsync();
+        string joining = await AddTurnAsync(2, joinsSetId: seen.Id);
+        _ = await ProposeAsync(joining, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(joining);
+
+        ErrorOr<Success> result = await AcceptAsync(seen);
+
+        Assert.Equal(ReportProposalErrors.SET_REVISED_CODE, result.FirstError.Code);
+        Assert.Equal("Inia added to these changes after you opened them, so nothing was accepted. Open the conversation again, review the changes, then accept.", result.FirstError.Description);
+        Assert.False((await AcceptAsync(await SetAsync())).IsError);
+    }
+
+    [Fact]
+    public async Task ASetHoldingAWorkbookChange_IsNotAccepted_SoNothingIsSkipped()
+    {
+        Seeded seeded = await SeedAsync();
+        string setId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE)).Value.SetId;
+        await SettleAsync(seeded.TurnId);
+        _ = _context.ReportProposalItems.Add(new ReportProposalItem
+        {
+            SetId = setId,
+            Kind = ReportProposalItemKind.Workbook,
+            TargetId = "workbook-1",
+            BaseSha256 = new string('0', 64),
+            NewContent = "workbook",
+            Explanation = EXPLANATION,
+            ArgumentsSha256 = new string('0', 64),
+        });
+        _ = await _context.SaveChangesAsync(_ct);
+        _context.ChangeTracker.Clear();
+
+        ErrorOr<Success> result = await AcceptAsync(await SetAsync());
+
+        Assert.Equal(ReportProposalErrors.SET_HAS_WORKBOOK_CODE, result.FirstError.Code);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task Restore_WritesBackTheTextFromBeforeTheAccept_WithARestoreRevision_AndKeepsEveryRevision()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        string second = await AddTurnAsync(2);
+        _ = await ProposeAsync(second, seeded.MarginId, "<p>Margin held at 12.5%.</p>");
+        await SettleAsync(second);
+
+        ErrorOr<Success> restored = await RestoreAsync(set.Id);
+        ErrorOr<Success> again = await RestoreAsync(set.Id);
+
+        Assert.False(restored.IsError);
+        Assert.False(again.IsError);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(MARGIN, await ContentAsync(seeded.MarginId));
+        List<ReportParagraphRevision> revisions = await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct);
+        Assert.Equal(2, revisions.Count(static revision => revision.Origin == ReportParagraphRevisionOrigin.Accept));
+        List<ReportParagraphRevision> restores = [.. revisions.Where(static revision => revision.Origin == ReportParagraphRevisionOrigin.Undo)];
+        Assert.Equal(2, restores.Count);
+        Assert.All(restores, revision => Assert.Equal(set.Id, revision.ProposalSetId));
+        Assert.Equal(REVENUE, restores.Single(revision => revision.ReportParagraphId == seeded.RevenueId).NewContent);
+        Assert.Equal(ReportProposalSetState.Restored, (await SetAsync(seeded.TurnId)).State);
+        ReportProposalSet other = await SetAsync(second);
+        Assert.Equal(ReportProposalSetState.Stale, other.State);
+        Assert.Equal(ReportProposalStaleReason.Restore, other.StaleReason);
+    }
+
+    [Fact]
+    public async Task Undo_BringsBackACitationWhoseMarkerTheAcceptedTextRemoved()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, "<p>Revenue rose in 2025.</p>");
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        Assert.Empty(await CitationIdsAsync(seeded.RevenueId));
+
+        ErrorOr<Success> undone = await RestoreAsync(set.Id);
+
+        Assert.False(undone.IsError);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(["c0"], await CitationIdsAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task History_ListsEachVersionNewestFirst_WithWhatMadeItWhoAndTheText()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = _context.Organizations.Add(new Organization("Test organization", ORG_ID));
+        _ = _context.Users.Add(new User(ORG_ID) { Id = ANALYST, FirstName = "Ada", LastName = "Lovelace" });
+        _ = await _context.SaveChangesAsync(_ct);
+        await HandEditAsync(seeded.RevenueId, "Revenue rose to <fact id=\"c0\">$412m</fact>.");
+        await HandEditHeadingAsync(seeded.RevenueId, "Turnover");
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        _ = await RestoreAsync(set.Id);
+
+        List<ReportParagraphVersionDto> versions = await VersionsAsync(seeded.RevenueId);
+
+        Assert.Equal([4, 3, 2, 1], versions.Select(static version => version.Number));
+        Assert.Equal(["undo", "accept", "hand", "earliest"], versions.Select(static version => version.Kind));
+        Assert.Equal([true, false, false, false], versions.Select(static version => version.Current));
+        Assert.Equal("Add the growth rate.", versions[1].Request);
+        Assert.Equal(NEW_REVENUE, versions[1].Content);
+        Assert.Equal(REVENUE, versions[3].Content);
+        Assert.Equal("Ada Lovelace", versions[0].By);
+        Assert.Null(versions[3].By);
+    }
+
+    [Fact]
+    public async Task VersionOne_IsTheOriginalText_OnlyForAParagraphWrittenAfterItsOrganizationsFirstRevision()
+    {
+        Seeded seeded = await SeedAsync();
+        await HandEditAsync(seeded.MarginId, "Margin held.");
+        DateTime later = (await _context.ReportParagraphRevisions.AsNoTracking().SingleAsync(_ct)).CreatedAt.AddSeconds(1);
+        _ = await _context.ReportParagraphs.Where(row => row.Id == seeded.RevenueId)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.CreatedAt, later), _ct);
+
+        List<ReportParagraphVersionDto> revenue = await VersionsAsync(seeded.RevenueId);
+        List<ReportParagraphVersionDto> margin = await VersionsAsync(seeded.MarginId);
+
+        Assert.Equal("original", Assert.Single(revenue).Kind);
+        Assert.Equal("earliest", margin[^1].Kind);
+    }
+
+    [Fact]
+    public async Task ACitationDroppedTwice_ComesBackOnce()
+    {
+        Seeded seeded = await SeedAsync();
+        await HandEditAsync(seeded.RevenueId, "Revenue rose in 2025.");
+        Assert.False((await RestoreVersionAsync(seeded.RevenueId, 1, null)).IsError);
+        await HandEditAsync(seeded.RevenueId, "Revenue rose this year.");
+
+        ErrorOr<Success> restored = await RestoreVersionAsync(seeded.RevenueId, 1, null);
+
+        Assert.False(restored.IsError);
+        Assert.Equal(2, (await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct)).Count(static revision => revision.DroppedCitations.Count > 0));
+        Assert.Equal(["c0"], await CitationIdsAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task AnotherRunsParagraph_InTheSameOrganization_HasNoHistory_AndCannotBeRestored()
+    {
+        Seeded seeded = await SeedAsync();
+        await HandEditAsync(seeded.RevenueId, "Revenue rose in 2025.");
+        _ = _context.WorkflowExecutions.Add(new WorkflowExecution { Id = "exec-other", OrganizationId = ORG_ID, Title = "Other run" });
+        _ = await _context.SaveChangesAsync(_ct);
+        _context.ChangeTracker.Clear();
+
+        ErrorOr<List<ReportParagraphVersionDto>> listed = await new ListReportParagraphVersionsQueryHandler(_userData, new UserDisplayNameResolver(_userData))
+            .Handle(new ListReportParagraphVersionsQuery(ORG_ID, "exec-other", seeded.RevenueId), _ct);
+        ErrorOr<Success> restored = await new RestoreReportParagraphVersionCommandHandler(_writer)
+            .Handle(new RestoreReportParagraphVersionCommand(ORG_ID, ANALYST, "exec-other", seeded.RevenueId, 1, null), _ct);
+
+        Assert.Equal(ErrorType.NotFound, listed.FirstError.Type);
+        Assert.Equal(ErrorType.NotFound, restored.FirstError.Type);
+        Assert.Equal("Revenue rose in 2025.", await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task RestoringVersionOne_WritesItBackWithARestoreRevision_BringsBackItsCitation_AndMakesAnOpenSetStale()
+    {
+        Seeded seeded = await SeedAsync();
+        await HandEditAsync(seeded.RevenueId, "Revenue rose in 2025.");
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, "<p>Revenue rose sharply in 2025.</p>");
+        await SettleAsync(seeded.TurnId);
+
+        ErrorOr<Success> restored = await RestoreVersionAsync(seeded.RevenueId, 1, Base(seeded.RevenueId));
+
+        Assert.False(restored.IsError);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(["c0"], await CitationIdsAsync(seeded.RevenueId));
+        ReportParagraphRevision revision = await _context.ReportParagraphRevisions.AsNoTracking()
+            .SingleAsync(static row => row.Origin == ReportParagraphRevisionOrigin.Restore, _ct);
+        Assert.Equal(1, revision.RestoredVersion);
+        Assert.Equal(ANALYST, revision.UserId);
+        Assert.Equal("Revenue rose in 2025.", revision.OldContent);
+        ReportProposalSet set = await SetAsync();
+        Assert.Equal(ReportProposalSetState.Stale, set.State);
+        Assert.Equal(ReportProposalStaleReason.Restore, set.StaleReason);
+        List<ReportParagraphVersionDto> versions = await VersionsAsync(seeded.RevenueId);
+        Assert.Equal(3, versions[0].Number);
+        Assert.Equal("restore", versions[0].Kind);
+        Assert.Equal(1, versions[0].RestoredVersion);
+    }
+
+    [Fact]
+    public async Task ARestoreFromAnOldBase_IsRefusedAsChanged_AndAnUnknownVersionIsNotFound_AndTheCurrentTextWritesNothing()
+    {
+        Seeded seeded = await SeedAsync();
+        string seen = Base(seeded.RevenueId);
+        await HandEditAsync(seeded.RevenueId, "Revenue rose in 2025.");
+
+        ErrorOr<Success> changed = await RestoreVersionAsync(seeded.RevenueId, 1, seen);
+        ErrorOr<Success> unknown = await RestoreVersionAsync(seeded.RevenueId, 9, null);
+        ErrorOr<Success> current = await RestoreVersionAsync(seeded.RevenueId, 2, null);
+
+        Assert.Equal(ErrorType.Conflict, changed.FirstError.Type);
+        Assert.Equal(
+            "This paragraph changed after you opened its history, so nothing was restored. Read the newest version, then restore again if you still want to.",
+            changed.FirstError.Description);
+        Assert.Equal(ReportParagraphWriter.VERSION_NOT_FOUND_CODE, unknown.FirstError.Code);
+        Assert.False(current.IsError);
+        Assert.Equal("Revenue rose in 2025.", await ContentAsync(seeded.RevenueId));
+        Assert.DoesNotContain(await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct), static revision => revision.Origin == ReportParagraphRevisionOrigin.Restore);
+    }
+
+    [Fact]
+    public async Task AnotherOrganizationsParagraph_HasNoHistory_AndCannotBeRestored()
+    {
+        Seeded seeded = await SeedAsync();
+        await HandEditAsync(seeded.RevenueId, "Revenue rose in 2025.");
+        _context.ChangeTracker.Clear();
+
+        ErrorOr<List<ReportParagraphVersionDto>> listed = await new ListReportParagraphVersionsQueryHandler(_userData, new UserDisplayNameResolver(_userData))
+            .Handle(new ListReportParagraphVersionsQuery("org-other", EXECUTION_ID, seeded.RevenueId), _ct);
+        ErrorOr<Success> restored = await new RestoreReportParagraphVersionCommandHandler(_writer)
+            .Handle(new RestoreReportParagraphVersionCommand("org-other", ANALYST, EXECUTION_ID, seeded.RevenueId, 1, null), _ct);
+
+        Assert.Equal(ErrorType.NotFound, listed.FirstError.Type);
+        Assert.Equal(ErrorType.NotFound, restored.FirstError.Type);
+        Assert.Equal("Revenue rose in 2025.", await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task Restore_AfterAHandEdit_NamesTheParagraph_AndWritesNothing()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        _context.ChangeTracker.Clear();
+        _ = await _writer.EditAsync(
+            new ParagraphTarget(ORG_ID, EXECUTION_ID, seeded.RevenueId, ANALYST),
+            new ParagraphEdit(null, null, null, "Revenue was flat.", null),
+            _ct);
+
+        ErrorOr<Success> result = await RestoreAsync(set.Id);
+
+        Assert.Equal(ErrorType.Conflict, result.FirstError.Type);
+        Assert.Equal(
+            $"The paragraph \"{SECTION_TITLE} · Revenue\" changed after these changes were accepted, so nothing was undone. Edit it by hand to change it back.",
+            result.FirstError.Description);
+        Assert.Equal("Revenue was flat.", await ContentAsync(seeded.RevenueId));
+        Assert.DoesNotContain(await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct), static revision => revision.Origin == ReportParagraphRevisionOrigin.Undo);
+        Assert.Equal(ReportProposalSetState.Accepted, (await SetAsync()).State);
+    }
+
+    [Fact]
+    public async Task Restore_OfASetNotAccepted_IsRefused_AndAColleague_IsToldItDoesNotExist()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+
+        ErrorOr<Success> open = await RestoreAsync(set.Id);
+        _ = await AcceptAsync(set);
+        ErrorOr<Success> colleague = await RestoreAsync(set.Id, "colleague");
+
+        Assert.Equal(ReportProposalErrors.SET_NOT_ACCEPTED_CODE, open.FirstError.Code);
+        Assert.Equal(ReportProposalErrors.SET_NOT_FOUND_CODE, colleague.FirstError.Code);
+        Assert.Equal(NEW_REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task Restore_AfterTheParagraphWasRemoved_NamesIt_AndWritesNothing()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        _context.ChangeTracker.Clear();
+        _ = await _writer.DeleteAsync(new ParagraphTarget(ORG_ID, EXECUTION_ID, seeded.RevenueId, ANALYST), null, _ct);
+
+        ErrorOr<Success> result = await RestoreAsync(set.Id);
+
+        Assert.Equal(ReportProposalErrors.CHANGED_AFTER_ACCEPT_CODE, result.FirstError.Code);
+        Assert.Equal(
+            $"The paragraph \"{SECTION_TITLE} · Revenue\" was removed after these changes were accepted, so nothing was undone. Edit the other paragraphs by hand to change them back.",
+            result.FirstError.Description);
+        Assert.Equal(NEW_MARGIN, await ContentAsync(seeded.MarginId));
+        Assert.DoesNotContain(await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct), static revision => revision.Origin == ReportParagraphRevisionOrigin.Undo);
+    }
+
+    [Fact]
+    public async Task Restore_OfAOneParagraphSetWhoseParagraphWasRemoved_SaysItCannotBeUndone()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        _context.ChangeTracker.Clear();
+        _ = await _writer.DeleteAsync(new ParagraphTarget(ORG_ID, EXECUTION_ID, seeded.RevenueId, ANALYST), null, _ct);
+
+        ErrorOr<Success> result = await RestoreAsync(set.Id);
+
+        Assert.Equal(
+            $"The paragraph \"{SECTION_TITLE} · Revenue\" was removed after this change was accepted, so it cannot be undone. Ask Inia to write the paragraph again if you need it.",
+            result.FirstError.Description);
+    }
+
+    [Fact]
+    public async Task Accept_OfAParagraphRemovedBehindTheSetsBack_SaysItWasRemoved()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await _context.ReportParagraphs.Where(row => row.Id == seeded.RevenueId).ExecuteUpdateAsync(update => update.SetProperty(row => row.IsDeleted, true), _ct);
+
+        ErrorOr<Success> result = await AcceptAsync(set);
+
+        Assert.Equal(ReportProposalErrors.SET_CHANGED_CODE, result.FirstError.Code);
+        Assert.Equal(
+            $"The paragraph \"{SECTION_TITLE} · Revenue\" was removed since this was proposed, so nothing was accepted. Discard these changes, or ask Inia to propose them again.",
+            result.FirstError.Description);
+        Assert.Empty(await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASetInARemovedSectionOrReport_CannotBeAcceptedOrUndone(bool sectionRemoved)
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        string second = await AddTurnAsync(2);
+        _ = await ProposeAsync(second, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(second);
+        _ = await AcceptAsync(await SetAsync(second));
+
+        if (sectionRemoved)
+        {
+            _ = await _context.ReportSections.ExecuteUpdateAsync(update => update.SetProperty(row => row.IsDeleted, true), _ct);
+        }
+        else
+        {
+            _ = await _context.WorkflowReports.ExecuteUpdateAsync(update => update.SetProperty(row => row.IsDeleted, true), _ct);
+        }
+
+        ErrorOr<Success> accepted = await AcceptAsync(await SetAsync(seeded.TurnId));
+        ErrorOr<Success> restored = await RestoreAsync((await SetAsync(second)).Id);
+
+        Assert.Equal(ReportProposalErrors.SET_CHANGED_CODE, accepted.FirstError.Code);
+        Assert.Contains("was removed since this was proposed", accepted.FirstError.Description, StringComparison.Ordinal);
+        Assert.Equal(ReportProposalErrors.CHANGED_AFTER_ACCEPT_CODE, restored.FirstError.Code);
+        Assert.Contains("was removed after this change was accepted", restored.FirstError.Description, StringComparison.Ordinal);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(NEW_MARGIN, await ContentAsync(seeded.MarginId));
+    }
+
+    [Fact]
+    public async Task Restore_OfAnotherOrganizationsSet_IsNotFound()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        _context.ChangeTracker.Clear();
+
+        ErrorOr<Success> result = await new RestoreReportProposalSetCommandHandler(_writer).Handle(
+            new RestoreReportProposalSetCommand("another-org", ANALYST, EXECUTION_ID, set.Id), _ct);
+
+        Assert.Equal(ReportProposalErrors.SET_NOT_FOUND_CODE, result.FirstError.Code);
+        Assert.Equal(NEW_REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task AColleagueWhoDidNotSendTheRequest_IsToldTheSetDoesNotExist_AndChangesNothing()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _context.ChangeTracker.Clear();
+
+        ErrorOr<Success> accepted = await new AcceptReportProposalSetCommandHandler(_writer).Handle(
+            new AcceptReportProposalSetCommand(ORG_ID, "colleague", EXECUTION_ID, set.Id, new AcceptReportProposalSetRequest { Version = set.Version }), _ct);
+        ErrorOr<Success> discarded = await new DiscardReportProposalSetCommandHandler(_userData).Handle(
+            new DiscardReportProposalSetCommand(ORG_ID, "colleague", EXECUTION_ID, set.Id), _ct);
+
+        Assert.Equal(ReportProposalErrors.SET_NOT_FOUND_CODE, accepted.FirstError.Code);
+        Assert.Equal(ReportProposalErrors.SET_NOT_FOUND_CODE, discarded.FirstError.Code);
+        ReportProposalSet unchanged = await SetAsync();
+        Assert.Equal(ReportProposalSetState.Open, unchanged.State);
+        Assert.Equal(set.Version, unchanged.Version);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task AnotherOrganizationsSet_IsNotFound()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+
+        ErrorOr<Success> accepted = await new AcceptReportProposalSetCommandHandler(_writer).Handle(
+            new AcceptReportProposalSetCommand("org-other", ANALYST, EXECUTION_ID, set.Id, new AcceptReportProposalSetRequest { Version = set.Version }), _ct);
+        ErrorOr<Success> discarded = await new DiscardReportProposalSetCommandHandler(_userData).Handle(
+            new DiscardReportProposalSetCommand("org-other", ANALYST, EXECUTION_ID, set.Id), _ct);
+
+        Assert.Equal(ErrorType.NotFound, accepted.FirstError.Type);
+        Assert.Equal(ErrorType.NotFound, discarded.FirstError.Type);
+        Assert.Equal(ReportProposalSetState.Open, (await SetAsync()).State);
+    }
+
+    [Fact]
+    public async Task TheReadModel_ShowsEachItemWithItsSectionSubheadingTextsAndExplanation()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE, sources: [new ProposedFigureSource("8%", ReportAgentTools.FROM_ANALYST)]);
+        string joining = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+
+        Dictionary<string, ReportProposalSetDto> sets = await new ReportProposalSetViews(_userData).ByTurnAsync(
+            _conversationId, [seeded.TurnId, joining], new Dictionary<string, string> { [joining] = (await SetAsync()).Id }, _ct);
+
+        ReportProposalSetDto set = sets[seeded.TurnId];
+        Assert.Same(set, sets[joining]);
+        Assert.Equal("open", set.State);
+        Assert.Null(set.StaleReason);
+        Assert.Equal("1 paragraph", set.Summary);
+        ReportProposalItemDto item = Assert.Single(set.Items);
+        Assert.Equal("paragraph", item.Kind);
+        Assert.Equal(SECTION_TITLE, item.Section);
+        Assert.Equal("Revenue", item.Subheading);
+        Assert.Equal(REVENUE, item.OldText);
+        Assert.Equal(NEW_REVENUE, item.NewText);
+        Assert.Equal(EXPLANATION, item.Explanation);
+        Assert.True(Assert.Single(item.Sources).FromYou);
+    }
+
+    private Task<ErrorOr<ProposeParagraphEditResult>> ProposeAsync(
+        string turnId,
+        string paragraphId,
+        string newText,
+        string? baseSha256 = null,
+        string explanation = EXPLANATION,
+        IReadOnlyList<ProposedFigureSource>? sources = null)
+    {
+        _context.ChangeTracker.Clear();
+        return new ProposeParagraphEditCommandHandler(_userData, _documents).Handle(
+            new ProposeParagraphEditCommand(ORG_ID, EXECUTION_ID, turnId, paragraphId, baseSha256 ?? Base(paragraphId), newText, explanation, sources),
+            _ct);
+    }
+
+    private Task<ErrorOr<Success>> AcceptAsync(ReportProposalSet set, bool confirmed = false)
+    {
+        _context.ChangeTracker.Clear();
+        return new AcceptReportProposalSetCommandHandler(_writer).Handle(
+            new AcceptReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, set.Id, new AcceptReportProposalSetRequest { Version = set.Version, Confirmed = confirmed }),
+            _ct);
+    }
+
+    private Task<ErrorOr<Success>> RestoreAsync(string setId, string userId = ANALYST)
+    {
+        _context.ChangeTracker.Clear();
+        return new RestoreReportProposalSetCommandHandler(_writer).Handle(new RestoreReportProposalSetCommand(ORG_ID, userId, EXECUTION_ID, setId), _ct);
+    }
+
+    private async Task HandEditAsync(string paragraphId, string content)
+    {
+        _context.ChangeTracker.Clear();
+        ErrorOr<Success> written = await _writer.EditAsync(
+            new ParagraphTarget(ORG_ID, EXECUTION_ID, paragraphId, ANALYST),
+            new ParagraphEdit(null, null, null, content, null),
+            _ct);
+        Assert.False(written.IsError);
+    }
+
+    private async Task HandEditHeadingAsync(string paragraphId, string subtitle)
+    {
+        _context.ChangeTracker.Clear();
+        ErrorOr<Success> written = await _writer.EditAsync(
+            new ParagraphTarget(ORG_ID, EXECUTION_ID, paragraphId, ANALYST),
+            new ParagraphEdit(null, subtitle, null, null, null),
+            _ct);
+        Assert.False(written.IsError);
+    }
+
+    private Task<ErrorOr<Success>> RestoreVersionAsync(string paragraphId, int version, string? baseSha256)
+    {
+        _context.ChangeTracker.Clear();
+        return new RestoreReportParagraphVersionCommandHandler(_writer).Handle(
+            new RestoreReportParagraphVersionCommand(ORG_ID, ANALYST, EXECUTION_ID, paragraphId, version, baseSha256),
+            _ct);
+    }
+
+    private async Task<List<ReportParagraphVersionDto>> VersionsAsync(string paragraphId)
+    {
+        _context.ChangeTracker.Clear();
+        ErrorOr<List<ReportParagraphVersionDto>> versions = await new ListReportParagraphVersionsQueryHandler(_userData, new UserDisplayNameResolver(_userData))
+            .Handle(new ListReportParagraphVersionsQuery(ORG_ID, EXECUTION_ID, paragraphId), _ct);
+        return versions.Value;
+    }
+
+    private async Task<List<string>> CitationIdsAsync(string paragraphId)
+    {
+        ReportParagraph paragraph = await _context.ReportParagraphs.AsNoTracking().SingleAsync(row => row.Id == paragraphId, _ct);
+        return [.. paragraph.Citations.Select(static citation => citation.Id)];
+    }
+
+    private string Base(string paragraphId)
+    {
+        return ReportParagraphWriter.BaseOf(_context.ReportParagraphs.AsNoTracking().Where(row => row.Id == paragraphId).Select(static row => row.Content).FirstOrDefault());
+    }
+
+    private async Task<string?> ContentAsync(string paragraphId)
+    {
+        return await _context.ReportParagraphs.IgnoreQueryFilters().AsNoTracking().Where(row => row.Id == paragraphId).Select(static row => row.Content).SingleAsync(_ct);
+    }
+
+    private Task<ReportProposalSet> SetAsync(string? turnId = null)
+    {
+        return _context.ReportProposalSets.AsNoTracking().Include(static row => row.Items).SingleAsync(row => turnId == null || row.TurnId == turnId, _ct);
+    }
+
+    private async Task SettleAsync(string turnId)
+    {
+        _ = await _context.AgentConversationTurns
+            .Where(row => row.Id == turnId)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, AgentConversationTurnStatus.Completed), _ct);
+    }
+
+    private async Task<string> AddTurnAsync(int number, string? joinsSetId = null)
+    {
+        var turn = new AgentConversationTurn
+        {
+            ConversationId = _conversationId,
+            UserId = ANALYST,
+            Number = number,
+            UserMessage = "Update it too.",
+            ModelId = "model",
+            Status = AgentConversationTurnStatus.Running,
+        };
+        _ = _context.AgentConversationTurns.Add(turn);
+        if (joinsSetId is not null)
+        {
+            _ = _context.ReportAgentTurns.Add(new ReportAgentTurn { TurnId = turn.Id, ConversationId = _conversationId, ProposalSetId = joinsSetId });
+        }
+
+        _ = await _context.SaveChangesAsync(_ct);
+        _context.ChangeTracker.Clear();
+        return turn.Id;
+    }
+
+    private async Task<Seeded> SeedAsync()
+    {
+        var report = new WorkflowReport { WorkflowExecutionId = EXECUTION_ID, OrganizationId = ORG_ID, Title = "Report" };
+        var section = new ReportSection { WorkflowReportId = report.Id, WorkflowReport = report, Title = SECTION_TITLE };
+        var revenue = new ReportParagraph
+        {
+            SectionId = section.Id,
+            Section = section,
+            Order = 0,
+            Subtitle = "Revenue",
+            Content = REVENUE,
+            Citations = [new Citation { Id = "c0", IsNumerical = true }],
+        };
+        var margin = new ReportParagraph { SectionId = section.Id, Section = section, Order = 1, Subtitle = "Margin", Content = MARGIN };
+        var table = new ReportParagraph { SectionId = section.Id, Section = section, Order = 2, Kind = ReportParagraphKind.Table, Content = "table" };
+        section.Paragraphs.Add(revenue);
+        section.Paragraphs.Add(margin);
+        section.Paragraphs.Add(table);
+        report.Sections.Add(section);
+        _ = _context.WorkflowExecutions.Add(new WorkflowExecution { Id = EXECUTION_ID, OrganizationId = ORG_ID, Title = "Run" });
+        _ = _context.WorkflowReports.Add(report);
+        var conversation = new AgentConversation
+        {
+            OrganizationId = ORG_ID,
+            UserId = ANALYST,
+            Purpose = ReportAgentConversation.PURPOSE,
+            SubjectId = EXECUTION_ID,
+            ModelId = "model",
+        };
+        var turn = new AgentConversationTurn
+        {
+            ConversationId = conversation.Id,
+            UserId = ANALYST,
+            Number = 1,
+            UserMessage = "Add the growth rate.",
+            ModelId = "model",
+            Status = AgentConversationTurnStatus.Running,
+        };
+        _ = _context.AgentConversations.Add(conversation);
+        _ = _context.AgentConversationTurns.Add(turn);
+        _ = await _context.SaveChangesAsync(_ct);
+        _context.ChangeTracker.Clear();
+        _conversationId = conversation.Id;
+        return new Seeded(turn.Id, revenue.Id, margin.Id, table.Id);
+    }
+
+    private sealed record Seeded(string TurnId, string RevenueId, string MarginId, string TableId);
+}

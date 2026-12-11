@@ -1,4 +1,5 @@
 using IniaAi.Domain.Abstractions;
+using IniaAi.Domain.Entities.Citations;
 using IniaAi.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
@@ -6,8 +7,9 @@ using System.ComponentModel.DataAnnotations;
 namespace IniaAi.Domain.Entities.WorkflowExecutions;
 
 /// <summary>
-/// One write to a report paragraph: a hand edit, an accepted set of Inia's, a restore or a delete,
-/// with the paragraph's title, subtitle and content before and after. Each row stands alone: it
+/// One write to a report paragraph: a hand edit, an accepted set of Inia's, the Undo of one, a
+/// restore of an earlier version or a delete, with the paragraph's title, subtitle and content
+/// before and after. Each row stands alone: it
 /// copies in what it needs and depends on no conversation row, and the paragraph id is not a
 /// foreign key, so the history outlives the paragraph. The rows go only with their report: the
 /// soft-delete cleanup deletes them when it purges the report's run, the report or the section that
@@ -55,7 +57,7 @@ public class ReportParagraphRevision : IOrganizationScoped
 
     public string? NewContent { get; set; }
 
-    /// <summary>The set of Inia's proposals this write accepted or restored; null for a hand edit or a delete.</summary>
+    /// <summary>The set of Inia's proposals this write accepted or undid; null for any other write.</summary>
     [StringLength(MAX_ID_LENGTH)]
     public string? ProposalSetId { get; set; }
 
@@ -78,6 +80,15 @@ public class ReportParagraphRevision : IOrganizationScoped
     /// figure with the turn that gave it.
     /// </summary>
     public string? FigureSources { get; set; }
+
+    /// <summary>The version of the paragraph a restore from History made current; null for any other write.</summary>
+    public int? RestoredVersion { get; set; }
+
+    /// <summary>
+    /// The numerical citations this write dropped because their markers left the text, so a later
+    /// Undo or restore that brings a marker back brings its citation back too.
+    /// </summary>
+    public List<Citation> DroppedCitations { get; set; } = [];
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

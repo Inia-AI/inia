@@ -1990,6 +1990,14 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
 
     #region Private methods
 
+    protected virtual Task OnBeforeExecuteBlockStrategyAsync(
+        Block block,
+        IReadOnlyDictionary<string, string?> textInputs,
+        CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
+
     protected virtual Task OnBlockExecutedAsync(
         Block block,
         IUserDataUnitOfWork userDataUnitOfWork,
@@ -2683,6 +2691,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
 
         try
         {
+            await OnBeforeExecuteBlockStrategyAsync(block, textInputs, cancellationToken);
             BlockStrategyOutput output = await strategy.ExecuteBlockAsync(block, context, cancellationToken);
 
             if (execution?.Status is ExecutionStatus.Skipped)

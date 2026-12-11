@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUp, MapPin, X } from '@lucide/vue'
+import { useTextareaAutosize } from '@vueuse/core'
+import { ArrowUp, LoaderCircle, MapPin, MessagesSquare, Square, SquarePen, X } from '@lucide/vue'
+import AgentPresenceDot from '@/components/atoms/AgentPresenceDot/AgentPresenceDot.vue'
 import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
+import IniaConversations from '@/components/molecules/IniaConversations/IniaConversations.vue'
 import IniaTurn from '@/components/molecules/IniaTurn/IniaTurn.vue'
 import { Button } from '@/components/ui/button'
 import { isTurnInFlight, type ReportTurn } from '@/api/reportConversation/schema'
@@ -32,35 +35,64 @@ const { t } = useI18n()
 const headingId = useId()
 const boxId = useId()
 const busyId = useId()
-const hintId = useId()
 const examplesId = useId()
-const box = ref<HTMLTextAreaElement | null>(null)
+const conversationsButton = ref<HTMLButtonElement | null>(null)
+const showingConversations = ref(false)
 const thread = ref<HTMLElement | null>(null)
 const pending = ref<{ message: string; placeLabel: string | null; shownAfter: number } | null>(null)
 const endedStatus = ref('')
 const endedAlert = ref('')
 
 const {
+  conversations,
+  openId,
+  open: openConversation,
   turns,
   busy,
+  isSending,
+  answeringElsewhere,
   loadFailed,
   loadProblem,
   canReload,
+  inFlightTurn,
   isStopping,
   reload: reloadConversation,
-  isMine,
-  canStop,
-  ownNewestFailedId,
+  newestFailedId,
   send: sendRequest,
   stop: stopTurn,
+  startNew: startNewConversation,
   openDocumentPage,
 } = useReportConversation(() => executionId, problem)
+
+const ONE_LINE_HEIGHT_PX = 32
+const tall = ref(false)
+const { textarea: box } = useTextareaAutosize({
+  input: text,
+  onResize: () => {
+    tall.value = (box.value?.scrollHeight ?? 0) > ONE_LINE_HEIGHT_PX
+  },
+})
 
 const boxLabel = computed(() => (placeLabel ? t('shared.inia.panel.boxHere') : t('shared.inia.panel.box')))
 const shownPending = computed(() => (pending.value && turns.value.length <= pending.value.shownAfter ? pending.value : null))
 const hasThread = computed(() => turns.value.length > 0 || shownPending.value !== null)
 const lastTurn = computed(() => turns.value.at(-1))
-const inFlightTurn = computed(() => turns.value.find(turn => isTurnInFlight(turn.status)) ?? null)
+const action = computed(() => {
+  if (isSending.value) {
+    return 'sending'
+  }
+  if (inFlightTurn.value) {
+    return isStopping.value ? 'stopping' : 'stop'
+  }
+  return 'send'
+})
+const actionWaits = computed(() => action.value === 'sending' || action.value === 'stopping' || answeringElsewhere.value)
+const busyLine = computed(() => {
+  const reason = action.value === 'stop' ? 'answering' : action.value === 'send' ? 'elsewhere' : action.value
+  return t(`shared.inia.thread.busyLine.${reason}`)
+})
+const canStartNew = computed(() => turns.value.length > 0 && !loadFailed.value)
+const hasOtherConversations = computed(() => conversations.value.length > 1)
 
 const liveStatus = computed(() => {
   if (shownPending.value) {
@@ -76,6 +108,9 @@ const REPLY_MARGIN_PX = 12
 
 let following = true
 let placed = false
+watch(openId, () => {
+  placed = false
+})
 const onThreadScroll = () => {
   const body = thread.value
   if (body) {
@@ -166,9 +201,6 @@ interface Delivery {
 }
 
 const deliver = async ({ message, place: sentPlace, label, refill }: Delivery) => {
-  if (busy.value) {
-    return
-  }
   endedStatus.value = ''
   endedAlert.value = ''
   pending.value = { message, placeLabel: label, shownAfter: turns.value.length }
@@ -211,8 +243,53 @@ const tryAgain = (turn: ReportTurn) => {
   void deliver({ message: turn.message, place: turnPlace, label, refill: false })
 }
 
-const stop = async (turn: ReportTurn) => {
-  await stopTurn(turn)
+const onAction = async () => {
+  if (actionWaits.value) {
+    return
+  }
+  if (action.value === 'stop' && inFlightTurn.value) {
+    await stopTurn(inFlightTurn.value)
+    return
+  }
+  if (!text.value.trim()) {
+    focusBox()
+    return
+  }
+  send()
+}
+
+const startNew = async () => {
+  if (busy.value) {
+    return
+  }
+  endedStatus.value = ''
+  endedAlert.value = ''
+  if (await startNewConversation()) {
+    endedStatus.value = t('shared.inia.conversations.startedNew')
+  }
+  await nextTick()
+  focusBox()
+}
+
+const showConversations = () => {
+  showingConversations.value = true
+}
+
+const hideConversations = async () => {
+  showingConversations.value = false
+  await nextTick()
+  conversationsButton.value?.focus()
+}
+
+const switchTo = async (conversationId: string) => {
+  endedStatus.value = ''
+  endedAlert.value = ''
+  if (conversationId !== openId.value) {
+    openConversation(conversationId)
+    endedStatus.value = t('shared.inia.conversations.switched')
+  }
+  showingConversations.value = false
+  await nextTick()
   focusBox()
 }
 
@@ -243,14 +320,47 @@ defineExpose({ focusBox })
         <h2 :id="headingId" class="inia-panel__title">{{ t('shared.inia.panel.title') }}</h2>
         <p v-if="reportTitle" class="inia-panel__report" :title="reportTitle" data-testid="inia-report-title">{{ reportTitle }}</p>
       </div>
-      <button type="button" class="inia-panel__close focus-ring" :aria-label="t('shared.inia.panel.close')" data-testid="inia-close" @click="emit('close')">
-        <X class="inia-panel__close-icon" aria-hidden="true" />
+      <button
+        v-if="hasOtherConversations || showingConversations"
+        ref="conversationsButton"
+        type="button"
+        class="inia-panel__tool focus-ring"
+        :aria-label="t('shared.inia.conversations.title')"
+        :title="t('shared.inia.conversations.title')"
+        :aria-expanded="showingConversations"
+        data-testid="inia-conversations-open"
+        @click="showingConversations ? hideConversations() : showConversations()"
+      >
+        <MessagesSquare class="inia-panel__tool-icon" aria-hidden="true" />
+      </button>
+      <button
+        v-if="canStartNew && !showingConversations"
+        type="button"
+        class="inia-panel__tool focus-ring"
+        :aria-label="t('shared.inia.conversations.new')"
+        :title="t('shared.inia.conversations.new')"
+        :aria-disabled="busy ? 'true' : undefined"
+        :aria-describedby="busy ? busyId : undefined"
+        data-testid="inia-new-conversation"
+        @click="startNew"
+      >
+        <SquarePen class="inia-panel__tool-icon" aria-hidden="true" />
+      </button>
+      <button type="button" class="inia-panel__tool focus-ring" :aria-label="t('shared.inia.panel.close')" data-testid="inia-close" @click="emit('close')">
+        <X class="inia-panel__tool-icon" aria-hidden="true" />
       </button>
     </div>
     <div ref="thread" class="inia-panel__body" @scroll.passive="onThreadScroll">
       <p role="status" class="sr-only" data-testid="inia-live">{{ liveStatus }}</p>
       <p role="alert" class="sr-only" data-testid="inia-ended">{{ endedAlert }}</p>
-      <div v-if="loadFailed" class="inia-panel__load-failed">
+      <IniaConversations
+        v-if="showingConversations"
+        :conversations="conversations"
+        :open-id="openId"
+        @back="hideConversations"
+        @open="switchTo"
+      />
+      <div v-else-if="loadFailed" class="inia-panel__load-failed">
         <p role="alert" data-testid="inia-load-failed">{{ loadProblem }}</p>
         <Button v-if="canReload" type="button" variant="outline" size="sm" data-testid="inia-reload" @click="reload">
           {{ t('shared.inia.thread.tryAgain') }}
@@ -261,12 +371,8 @@ defineExpose({ focusBox })
           v-for="turn in turns"
           :key="turn.id"
           :turn="turn"
-          :sender="isMine(turn) ? null : turn.senderName"
-          :can-stop="canStop(turn)"
-          :stopping="isStopping"
-          :can-try-again="turn.id === ownNewestFailedId"
+          :can-try-again="turn.id === newestFailedId"
           :busy-id="busy ? busyId : null"
-          @stop="stop(turn)"
           @try-again="tryAgain(turn)"
           @open-place="openPlace"
         />
@@ -286,44 +392,49 @@ defineExpose({ focusBox })
         </ul>
       </div>
     </div>
-    <div class="inia-panel__foot">
+    <div v-if="!showingConversations" class="inia-panel__foot">
       <p role="alert" class="inia-panel__problem" :class="problem ? 'banner banner-error' : 'sr-only'" data-testid="inia-problem">{{ problem }}</p>
-      <span v-if="placeLabel" class="inia-panel__place" data-testid="inia-place">
-        <MapPin class="inia-panel__place-icon" aria-hidden="true" />
-        <span class="inia-panel__place-label">{{ placeLabel }}</span>
-        <button type="button" class="inia-panel__place-remove focus-ring" :aria-label="t('shared.inia.place.remove')" @click="onClearPlace">
-          <X class="inia-panel__place-icon" aria-hidden="true" />
-        </button>
-      </span>
-      <form class="inia-panel__composer" @submit.prevent="send">
+      <p v-if="busy" :id="busyId" class="inia-panel__busy" data-testid="inia-busy">
+        <AgentPresenceDot class="inia-panel__busy-dot" :fresh="1" />
+        <span>{{ busyLine }}</span>
+      </p>
+      <form class="inia-panel__field" :class="{ 'inia-panel__field--tall': tall || !!placeLabel }" data-testid="inia-field" @submit.prevent="onAction">
+        <span v-if="placeLabel" class="inia-panel__place" data-testid="inia-place">
+          <MapPin class="inia-panel__place-icon" aria-hidden="true" />
+          <span class="inia-panel__place-label">{{ placeLabel }}</span>
+          <button type="button" class="inia-panel__place-remove focus-ring" :aria-label="t('shared.inia.place.remove')" :title="t('shared.inia.place.remove')" @click="onClearPlace">
+            <X class="inia-panel__place-icon" aria-hidden="true" />
+          </button>
+        </span>
         <label :for="boxId" class="sr-only">{{ boxLabel }}</label>
         <textarea
           :id="boxId"
           ref="box"
           v-model="text"
           class="inia-panel__box"
-          rows="2"
+          rows="1"
           :placeholder="boxLabel"
-          :aria-describedby="hintId"
+          :aria-describedby="busy ? busyId : undefined"
           data-testid="inia-box"
           @keydown="onBoxKeydown"
         />
-        <div class="inia-panel__composer-row">
-          <p :id="hintId" class="inia-panel__hint">{{ t('shared.inia.panel.hint') }}</p>
-          <button
-            type="submit"
-            class="inia-panel__send focus-ring"
-            :aria-label="t('shared.inia.thread.send')"
-            aria-keyshortcuts="Enter"
-            :disabled="busy"
-            :aria-describedby="busy ? busyId : undefined"
-            data-testid="inia-send"
-          >
-            <ArrowUp class="inia-panel__send-icon" aria-hidden="true" />
-          </button>
-        </div>
+        <button
+          type="submit"
+          class="inia-panel__send focus-ring"
+          :class="{ 'inia-panel__send--empty': action === 'send' && (!text.trim() || answeringElsewhere) }"
+          :aria-label="t(`shared.inia.thread.action.${action}`)"
+          :title="t(`shared.inia.thread.actionTitle.${action}`)"
+          :aria-keyshortcuts="action === 'send' ? 'Enter' : undefined"
+          :aria-disabled="actionWaits ? 'true' : undefined"
+          :aria-describedby="busy ? busyId : undefined"
+          :data-action="action"
+          data-testid="inia-send"
+        >
+          <LoaderCircle v-if="action === 'sending' || action === 'stopping'" class="inia-panel__send-icon animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <Square v-else-if="action === 'stop'" class="inia-panel__send-icon inia-panel__stop-icon" aria-hidden="true" />
+          <ArrowUp v-else class="inia-panel__send-icon" aria-hidden="true" />
+        </button>
       </form>
-      <p v-if="busy" :id="busyId" class="inia-panel__busy" data-testid="inia-busy">{{ t('shared.inia.thread.busy') }}</p>
     </div>
   </section>
 </template>
@@ -367,25 +478,6 @@ defineExpose({ focusBox })
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.inia-panel__close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-small);
-  color: var(--text-secondary);
-}
-
-.inia-panel__close:hover {
-  background: var(--bg-2);
-  color: var(--text-primary);
-}
-
-.inia-panel__close-icon {
-  width: 16px;
-  height: 16px;
 }
 
 .inia-panel__body {
@@ -463,11 +555,37 @@ defineExpose({ focusBox })
   gap: 10px;
 }
 
+.inia-panel__tool {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-small);
+  color: var(--text-secondary);
+}
+
+.inia-panel__tool:hover:not([aria-disabled='true']),
+.inia-panel__tool[aria-expanded='true'] {
+  background: var(--bg-2);
+  color: var(--text-primary);
+}
+
+.inia-panel__tool[aria-disabled='true'] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.inia-panel__tool-icon {
+  width: 16px;
+  height: 16px;
+}
+
 .inia-panel__foot {
   display: grid;
   gap: 8px;
-  padding: 12px 16px 16px;
-  border-top: 1px solid var(--stroke);
+  padding: 4px 14px 14px;
 }
 
 .inia-panel__problem {
@@ -475,14 +593,54 @@ defineExpose({ focusBox })
   overflow-wrap: anywhere;
 }
 
+.inia-panel__busy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.inia-panel__busy-dot {
+  margin-top: 4px;
+}
+
+.inia-panel__field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-height: 46px;
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--input);
+  border-radius: calc(var(--radius-panel) * 2);
+  background: var(--bg-1);
+  transition:
+    border-color 0.15s ease,
+    border-radius 0.15s ease;
+}
+
+.inia-panel__field--tall {
+  border-radius: var(--radius-panel);
+}
+
+.inia-panel__field:focus-within {
+  border-color: var(--ring);
+}
+
 .inia-panel__place {
   display: inline-flex;
+  grid-column: 1 / -1;
   align-items: center;
   justify-self: start;
   gap: 6px;
   max-width: 100%;
-  padding: 2px 2px 2px 10px;
-  border-radius: 9999px;
+  margin: 2px 0 0 -8px;
+  padding: 2px 2px 2px 8px;
+  border-radius: var(--radius-small);
   background: var(--accent-info-light);
   color: var(--accent-info);
   font-size: 12px;
@@ -506,34 +664,20 @@ defineExpose({ focusBox })
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 9999px;
+  border-radius: var(--radius-sm);
   color: var(--accent-info);
 }
 
 .inia-panel__place-remove:hover {
-  background: var(--bg-1);
-}
-
-.inia-panel__composer {
-  display: grid;
-  gap: 2px;
-  padding: 8px 8px 8px 12px;
-  border: 1px solid var(--input);
-  border-radius: 12px;
-  background: var(--background);
-}
-
-.inia-panel__composer:focus-within {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 15%, transparent);
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .inia-panel__box {
   width: 100%;
   min-width: 0;
-  min-height: 48px;
   max-height: 160px;
-  padding: 2px 4px 2px 0;
+  padding: 6px 0 5px;
+  overflow-y: auto;
   border: 0;
   background: transparent;
   color: var(--text-primary);
@@ -551,34 +695,23 @@ defineExpose({ focusBox })
   outline: none;
 }
 
-.inia-panel__composer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.inia-panel__hint {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  line-height: 1.3;
-}
-
 .inia-panel__send {
   display: grid;
   flex: none;
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: 50%;
   background: var(--primary);
   color: var(--primary-foreground);
 }
 
-.inia-panel__send:disabled {
+.inia-panel__send--empty {
   background: var(--bg-2);
-  color: var(--text-secondary);
+  color: var(--text-muted);
+}
+
+.inia-panel__send[aria-disabled='true'] {
   cursor: not-allowed;
 }
 
@@ -587,8 +720,7 @@ defineExpose({ focusBox })
   height: 16px;
 }
 
-.inia-panel__busy {
-  color: var(--text-secondary);
-  font-size: 12px;
+.inia-panel__stop-icon {
+  fill: currentColor;
 }
 </style>

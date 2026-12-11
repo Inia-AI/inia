@@ -82,8 +82,9 @@ public class AgentConversationTurn
     public AgentConversationTurnLimit? LimitReached { get; set; }
 
     /// <summary>
-    /// The user who last asked to stop the turn while it was in flight: the sender or an admin.
-    /// Null when nobody did, such as a turn stopped by the end of its conversation.
+    /// No longer written or read: since conversations are personal, only the sender stops a turn.
+    /// Kept so that release 2.2.30, which reads it, stays a safe rollback target; a later release
+    /// drops it.
     /// </summary>
     [StringLength(450)]
     public string? StoppedByUserId { get; set; }

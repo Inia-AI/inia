@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => (params?.place ? `${key}:${params.place}` : key) }),
 }))
 
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -62,6 +62,22 @@ describe('WorkflowElementWrapper actions', () => {
     expect(wrapper.emitted('edit')).toHaveLength(1)
     expect(wrapper.emitted('copy')).toHaveLength(1)
     expect(wrapper.emitted('remove')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('names History after its paragraph and says it opens a dialog', async () => {
+    const wrapper = mount(WorkflowElementWrapper, {
+      props: { actions: ['history'], showActions: true, place: 'Capital Adequacy · Net capital', dialogOpen: true },
+      global: { stubs: { IniaIcon: true }, plugins: [queries()] },
+    })
+    await flushPromises()
+
+    const history = wrapper.get('[data-action="history"]')
+    expect(history.attributes('aria-label')).toBe('shared.components.workflowElement.actions.history:Capital Adequacy · Net capital')
+    expect(history.attributes('aria-haspopup')).toBe('dialog')
+    expect(history.attributes('aria-expanded')).toBe('true')
+    await history.trigger('click')
+    expect(wrapper.emitted('history')).toHaveLength(1)
     wrapper.unmount()
   })
 

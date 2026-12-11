@@ -62,6 +62,7 @@ public static class DependencyInjection
         _ = services.AddTransient<IAgentConversationConsumer, ReportAgentConversationConsumer>();
         _ = services.AddScoped<ReportAgentCitations>();
         _ = services.AddScoped<ReportAgentTurnViews>();
+        _ = services.AddScoped<ReportProposalSetViews>();
         _ = services.AddScoped<EditorAgentFeedback>();
         _ = services.AddScoped<ReportParagraphWriter>();
         _ = services.AddScoped<WorkflowSavePipeline>();

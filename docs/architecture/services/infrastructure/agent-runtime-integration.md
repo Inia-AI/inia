@@ -477,14 +477,14 @@ other failure, and a host with agents disabled all read as not available.
 
 A conversation is a series of messages with an agent, each message a **turn** and each turn a run.
 The shared layer owns everything a turn needs; a consumer supplies only what the run reads. Two
-purposes exist: the workflow editor's agent (`edchat`), whose conversations belong to one user, and
-Inia on a completed report (`report`, `ReportAgentConversation`), whose conversation the report's
-organization shares. The report purpose's consumer is `ReportAgentConversationConsumer`; what it
+purposes exist: the workflow editor's agent (`edchat`) and Inia on a completed report (`report`,
+`ReportAgentConversation`). Every conversation belongs to one user, and only that user reads it,
+sends to it, stops its turns or ends it. The report purpose's consumer is `ReportAgentConversationConsumer`; what it
 stages and how it answers are on [Inia on a Report](../../../features/report-agent.md).
 
 | Piece | Owns |
 |---|---|
-| `IAgentConversationTurns` (`AgentConversationTurns`) | Turn numbering, the per-user, per-organization and per-deployment running caps, the order of turns within a conversation, opening a shared conversation, starting waiting turns, cancel, and ending a conversation. A singleton: a process-wide lock serializes numbering, cap checks, opening and dispatch. |
+| `IAgentConversationTurns` (`AgentConversationTurns`) | Turn numbering, the per-user, per-organization and per-deployment running caps, the order of turns within a conversation, listing and finding a user's conversations about a subject, starting a new one, starting waiting turns, cancel, and ending a conversation. A singleton: a process-wide lock serializes numbering, cap checks, opening and dispatch. |
 | `IAgentConversationConsumer` | One per purpose: the purpose's policy (`AgentConversationPolicy`), its billing, `AdmitAsync`, which admits or refuses a message under the turn layer's lock at send (Inia's spending caps; every message by default), and `StageTurnAsync`, which builds the run's prompt, documents, skills and limits, and may name a `SettleAnswer` step that shapes a completed answer before it is stored. |
 | `IAgentConversationRunner` (`AgentConversationRunner`) | One turn's run: run identity, the continuation from the previous turn's session bundle or a fresh start with the transcript in the prompt, custody, live activity, the spend record. A run that fails `model_refusal` settles the turn as `Refused`, not `Failed`, for every purpose. |
 | `AgentConversationLedger` | Every write that settles a turn, from any path. |
@@ -497,7 +497,6 @@ stages and how it answers are on [Inia on a Report](../../../features/report-age
 | `RetentionDays`: how long a conversation may sit idle, and how long a settled turn keeps what its agent read | `EditorAgent:RetentionDays` (7) | 7, for the evidence only |
 | `MaxRunningTurnsPerUser`: dispatched turns one user may have in flight across the purpose | `EditorAgent:MaxRunningTurnsPerUser` (2) | none: only the deployment cap applies |
 | `TurnDeadline`: the overdue sweep's deadline, admission included | 15 minutes plus 120 seconds | `ReportAgent:DeadlineMinutesPerMessage` (10) plus `AdmissionPatienceSeconds` (120) |
-| `SharedBySubject`: one live conversation per organization, purpose and subject | no | yes, the subject is the report's run id |
 | `EndsWhenIdle`: retention ends an idle conversation | yes | no, it is kept for the report's life |
 | `RefusesWhileBusy`: a message sent while a turn is waiting or running is refused | no, it waits | yes |
 | `MaxRunningTurnsPerDeployment`: dispatched turns of the purpose in flight on the deployment | none | `ReportAgent:MaxRunningTurnsPerDeployment` (4) |
@@ -532,15 +531,23 @@ the purpose's settled turns cost (Inia) or the spend recorded under its usage ty
 a UTC day or month began, and the purpose's turns that wait or run. `AdmitAsync` gets the message and
 the conversation, so a consumer can decide per subject, such as per report.
 
-**Shared conversations.** For a purpose shared by subject, `OpenSharedAsync` returns the live
-conversation of the organization, purpose and subject, or opens it; `AgentConversation.UserId` is
-the user who opened it. Any user of the organization sends to it, and each turn's `UserId` is its
-sender: the turn's spend is recorded under the sender, and a purpose's per-user cap counts the
-sender's turns. One rule decides who may reach a conversation to send to it and end it: any user of
-the organization when the purpose shares conversations by subject, otherwise only the user who
-holds it. A turn in a reachable conversation is stopped by its sender, or by an admin
-(`AgentConversationTurnKey.IsAdmin`). Another organization gets `AgentConversation.NotFound`. A purpose that refuses while busy answers a message sent while a turn is waiting or running
-with `AgentConversation.AlreadyRunning`, so two turns of one report never run at once.
+**A user's conversations about a subject.** Every conversation belongs to the user who holds it
+(`AgentConversation.UserId`): only that user sends to it, stops its turns or ends it, and another
+user of the organization or another organization gets `AgentConversation.NotFound`, an admin
+included. The methods about a subject take one `AgentConversationScope` (organization, user,
+purpose, subject). `ListAsync` returns the user's live conversations about the subject, newest
+first (by `CreatedAt`, then `Id`), each as an `AgentConversationSummary`: id, start, message count,
+first message and whether a message of it waits or runs, in one query. `FindAsync` returns one of
+them by id, filtered in the query. `StartNewAsync` opens a new, empty conversation, or returns the
+newest when it has no message yet, and leaves every earlier one live, so the user can go back to
+it and continue it; it is refused with `AgentConversation.StillAnswering` while a turn of any of
+the user's conversations about the subject waits or runs. Inia uses these three; the editor agent
+opens and ends its own conversations. A purpose that refuses while busy answers a message sent
+while a turn of any of the user's conversations about the same subject is waiting or running with
+`AgentConversation.AlreadyRunning`, checked under the process-wide lock in `SubmitAsync`; the dispatch claim's
+condition covers the same holder, purpose and subject, so a second host cannot start one either. One
+user's messages about one report never run side by side, while two users can ask about one report
+at the same time within the caps.
 
 **The deployment and organization caps.** A purpose's `MaxRunningTurnsPerDeployment` and
 `MaxRunningTurnsPerOrganization` are counted in the database over its dispatched turns in flight.
@@ -620,9 +627,10 @@ consumer keeps of it: they hold what the agent read, such as a past report's out
 outlive the window because the conversation is still active. The turn's answer stays. A pruned turn
 is stamped `PrunedAt`, so each pass takes the oldest unpruned turns of each purpose, at most 500,
 and prunes each turn once. Its evidence rows go by the turn's first-pass run id and that id followed by
-the pass separator, so every pass of the turn goes whatever its run count says. A user's "New conversation" ends
-the old one at once, cancelling its waiting turns. A report's conversation ends with its run: when
-`SoftDeleteCleanupService` purges a run, `AgentConversationEnding.EndForSubjectsAsync` ends the
+the pass separator, so every pass of the turn goes whatever its run count says. An editor user's
+"New conversation" ends the old one at once, cancelling its waiting turns; Inia's New conversation
+ends nothing, so every report conversation stays live and continuable. A report's conversations end with its run: when
+`SoftDeleteCleanupService` purges a run, `AgentConversationEnding.EndForSubjectsAsync` ends every
 `report` conversation of that run in the run's organization and cancels its waiting turns in the
 same transaction, and the next retention pass deletes the conversation whole. Both ends cancel
 waiting turns with `AgentConversationEnding.CancelWaitingTurnsAsync` and publish each as a turn

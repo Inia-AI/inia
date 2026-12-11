@@ -12,6 +12,7 @@ public sealed class SendReportAgentMessageCommandValidator : AbstractValidator<S
         _ = RuleFor(command => command.OrganizationId).NotEmpty();
         _ = RuleFor(command => command.UserId).NotEmpty();
         _ = RuleFor(command => command.ExecutionId).NotEmpty();
+        _ = RuleFor(command => command.ConversationId).NotEmpty();
         _ = RuleFor(command => command.Request.Message)
             .Must(static message => !string.IsNullOrWhiteSpace(message))
             .WithMessage("The message is empty. Write your question to Inia, then send it.")

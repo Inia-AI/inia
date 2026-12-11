@@ -161,7 +161,9 @@
       "editHeading": "Edit heading",
       "copy": "Copy paragraph",
       "terminal": "Run terminal",
-      "remove": "Remove paragraph"
+      "remove": "Remove paragraph",
+      "history": "History of {place}",
+      "historyUnnamed": "History of this paragraph"
     },
     "editor": {
       "paragraph": "Paragraph text",
@@ -171,6 +173,30 @@
     "sources": "No sources | 1 source | {n} sources",
     "saveFailed": "Your edit was not saved. Your text is still in the editor: save again.",
     "removeFailed": "The paragraph was not removed. Remove it again."
+  },
+  "paragraphHistory": {
+    "title": "History of {place}",
+    "description": "Every accepted change, hand edit, undo and restore is kept. Restoring adds a new version, so nothing is lost.",
+    "version": "Version {number} · {note}",
+    "kind": {
+      "original": "Original text",
+      "earliest": "Earliest kept text",
+      "hand": "Edited by hand",
+      "accept": "Accepted from Inia",
+      "acceptFor": "Accepted from Inia, asked “{request}”",
+      "undo": "Inia's changes undone",
+      "restore": "Version {number} restored"
+    },
+    "current": "Current",
+    "restore": "Restore",
+    "restoreFor": "Restore version {number}",
+    "confirm": "Make version {number} the current text? It is added as a new version, so the text you have now stays in History.",
+    "confirmRestore": "Yes, restore version {number}",
+    "cancel": "Cancel",
+    "restored": "Version {number} is the current text again.",
+    "restoreFailed": "The version was not restored. Restore it again.",
+    "loading": "Loading the history.",
+    "loadFailed": "The history did not load. Close it and open History again."
   },
   "richTextToolbar": {
     "bold": "Bold",
