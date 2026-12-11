@@ -4,29 +4,18 @@
 // port the child's env is authored with) to a scripted Anthropic API stub. Zero model cost. The
 // sandboxed command looks for the key everywhere a run can look, and must find only the placeholder.
 import { describe, expect, it } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAnthropicProxyServer } from "../anthropic-proxy.js";
 import { UID_POOL_BASE } from "../config.js";
 import { createLocalDocumentStore } from "../document-store.js";
 import { RUNTIME_ENVIRONMENT_SECTION } from "../environment-section.js";
 import { sha256Hex } from "../hash.js";
 import { createLogger } from "../logger.js";
 import { jsonLineSink, traceEnvelopeOf, traceResultMessageOf } from "../loopback-test-helpers.js";
-import {
-  ANTHROPIC_PROXY_PLACEHOLDER_API_KEY,
-  buildProviderSubprocessEnv,
-  LOOPBACK_HOST,
-  LOOPBACK_PORT,
-} from "../model-provider.js";
-import { removeRunResidue } from "../run-files-test-helpers.js";
+import { ANTHROPIC_PROXY_PLACEHOLDER_API_KEY, LOOPBACK_HOST, LOOPBACK_PORT } from "../model-provider.js";
 import { createRunSpawner } from "../run-spawner.js";
 import { createUidPool } from "../uid-pool.js";
 import { estimateUsageCostUsd, resultModelUsageOf, ZERO_TOKEN_USAGE } from "../usage-cost.js";
-import { claimRetainedRoot, retainedRootsUnder } from "../workspace-layout.js";
-import { startScriptedAnthropicStub } from "./anthropic-stub.js";
+import { startLiveRun } from "./live-run.js";
 import { SCRIPTED_FINAL_TEXT, SCRIPTED_RUN_MARKER } from "./scripted-run-contract.js";
 
 const SUPERVISED_RUN_TIMEOUT_MS = 180000;
@@ -56,14 +45,6 @@ describe("anthropic mode, supervised: spawner → child → CLI → key holder �
   it(
     "completes a scripted run whose every model call carried the key only from the key holder onward",
     async () => {
-      // A dedicated pool uid, as in deployment: the spawner kills every straggler of the run's
-      // uid once the child exits, so the test process must never share it.
-      const scratch = mkdtempSync(join(tmpdir(), "anthropic-supervised-"));
-      const workspaceRoot = join(scratch, "workspaces");
-      const tmpRoot = join(scratch, "tmp");
-      mkdirSync(workspaceRoot);
-      mkdirSync(tmpRoot);
-      execFileSync("chmod", ["1777", scratch, workspaceRoot, tmpRoot]);
       const toolCommand = [
         `cat docs/${DOCUMENT_NAME}`,
         `echo ${SCRIPTED_RUN_MARKER}`,
@@ -76,22 +57,19 @@ describe("anthropic mode, supervised: spawner → child → CLI → key holder �
         // egress bridge's answer to a loopback target, not only the unshared namespace.
         `timeout 10 curl -s -m 5 -o /dev/null http://${LOOPBACK_HOST}:${LOOPBACK_PORT}/healthz 2>/dev/null && echo ${PROXY_VIA_EGRESS_REACHABLE_MARKER} || echo ${PROXY_VIA_EGRESS_UNREACHABLE_PROBE}`,
       ].join("; ");
-      const stub = await startScriptedAnthropicStub({ toolCommand, finalText: SCRIPTED_FINAL_TEXT });
       const proxyLines: Record<string, unknown>[] = [];
-      const proxy = await startAnthropicProxyServer({
+      const live = await startLiveRun({
+        name: "anthropic-supervised",
         apiKey: API_KEY,
-        upstreamUrl: stub.baseUrl,
-        host: LOOPBACK_HOST,
-        port: LOOPBACK_PORT,
-        logger: createLogger({ level: "debug", sink: jsonLineSink(proxyLines) }),
+        model: MODEL,
+        script: { toolCommand, finalText: SCRIPTED_FINAL_TEXT },
+        proxyLogger: createLogger({ level: "debug", sink: jsonLineSink(proxyLines) }),
       });
+      const { stub } = live;
       const supervisorLines: Record<string, unknown>[] = [];
       try {
-        for (const root of retainedRootsUnder(workspaceRoot)) {
-          claimRetainedRoot(root.path, root.mode);
-        }
         const documentBytes = new TextEncoder().encode(DOCUMENT_TEXT);
-        const documentStore = createLocalDocumentStore(join(scratch, "documents"));
+        const documentStore = createLocalDocumentStore(join(live.scratch, "documents"));
         await documentStore.save(EXECUTION_ID, [
           {
             name: DOCUMENT_NAME,
@@ -103,21 +81,9 @@ describe("anthropic mode, supervised: spawner → child → CLI → key holder �
         ]);
         const spawnRun = createRunSpawner({
           pool: createUidPool({ baseUid: UID_POOL_BASE, size: 1 }),
-          workspaceRoot,
-          tmpRoot,
-          // What loadServerConfig hands the spawner in deployment: the image env, the real key
-          // among it, through the anthropic allowlist. HOME rides it because the pool uid has no
-          // passwd entry and the SDK resolves a home directory at import.
-          subprocessEnv: buildProviderSubprocessEnv("anthropic", {
-            PATH: process.env["PATH"],
-            HOME: process.env["HOME"],
-            NODE_PATH: process.env["NODE_PATH"],
-            CLAUDE_CONFIG_DIR: process.env["CLAUDE_CONFIG_DIR"],
-            ANTHROPIC_API_KEY: API_KEY,
-            ANTHROPIC_MODEL: MODEL,
-            ANTHROPIC_DEFAULT_HAIKU_MODEL: MODEL,
-            CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-          }),
+          workspaceRoot: live.workspaceRoot,
+          tmpRoot: live.tmpRoot,
+          subprocessEnv: live.subprocessEnv,
           modelProvider: { provider: "anthropic", proxy: { apiKey: API_KEY } },
           buildIdentity: { version: "0.0.0-test", revision: "testrev" },
           pauseGraceMs: 60_000,
@@ -204,9 +170,7 @@ describe("anthropic mode, supervised: spawner → child → CLI → key holder �
         expect(sonnetUsage.outputTokens).toBeGreaterThan(0);
         expect(resultMessage?.["total_cost_usd"]).toBeCloseTo(estimateUsageCostUsd(MODEL, sonnetUsage), 12);
       } finally {
-        await proxy.close();
-        await stub.close();
-        await removeRunResidue({ scratch, workspaceRoot, tmpRoot, uid: UID_POOL_BASE });
+        await live.close();
       }
     },
     SUPERVISED_RUN_TIMEOUT_MS,

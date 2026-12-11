@@ -14,7 +14,7 @@ organizations work. To report a vulnerability, follow [SECURITY.md](../../SECURI
 ## Before production
 
 The source ships no password, key or secret. Set each of these for every install. The one-command
-stack makes the signing key, the client secret and the database password on its first start, and
+stack makes the signing keys, the client secret and the database password on its first start, and
 takes the first admin's password from `INIA_ADMIN_PASSWORD`. An install that you run another way
 reads them from its settings.
 
@@ -23,6 +23,7 @@ reads them from its settings.
 | `Seeding:SuperAdminEmail` | The first admin's address. The one-command stack sets it from `INIA_ADMIN_EMAIL`, `superadmin@example.com` by default. | The first admin is `superadmin@inia.ai`. |
 | `Seeding:SuperAdminPassword` | The password of the first admin. The app sets it when it creates the database, and it follows the password rule under [Sign-in](#sign-in). | The first start stops and names the setting. |
 | `Jwt:SecretKey` | The key that signs the sign-in tokens. It needs at least 32 bytes: generate one with `openssl rand -base64 48`. Keep it secret: anyone who has it can sign a token. | The API does not start, and names the setting. |
+| `PlatformSettings:AgentRuntime:McpTokenSigningKey` | The key that signs the token each of Inia's requests carries to the platform's MCP server. Needed only when `PlatformSettings:AgentRuntime:McpServerUrl` is set. At least 32 bytes, from `openssl rand -base64 48`, and never the same as `Jwt:SecretKey`. Anyone who has it can sign a token that proposes changes to a report. | With the address set, the API and the admin app do not start, and name the setting. |
 | `OpenIddict:ClientSecret` | The secret of the service clients, one for each organization, named `service_user_<organization>`. Another system uses a service client to call the API with no user. | The app creates no service client, and logs a warning. Users still sign in. |
 | `Cors:AllowedOrigins` | The origins whose web pages may call the API from a browser, such as the address of the Vue app when it is on another host than the API. | No browser page on another origin can call the API. A `*` entry stops startup. |
 

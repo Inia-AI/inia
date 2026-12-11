@@ -185,6 +185,8 @@ export type SpawnRunOptions = Pick<
   systemPrompt?: RunSystemPrompt;
   mcpServerUrl?: string;
   runToken?: string;
+  // Only tests shorten the platform tool timeout; a run uses PLATFORM_MCP_TOOL_TIMEOUT_MS.
+  mcpToolTimeoutMs?: number;
 };
 
 export type SpawnRunFn = (params: RunReportParams, options?: SpawnRunOptions) => Promise<RunReportResult>;
@@ -855,12 +857,13 @@ export function createRunSpawner(deps: RunSpawnerDeps): SpawnRunFn {
     const maxRetainedOutputBytes =
       options.maxRetainedOutputBytes ?? DEFAULT_RETAINED_OUTPUT_RESERVATION_BYTES;
     const effort = options.effort;
-    const mcpFrameFields: { mcpServerUrl?: string; runToken?: string } =
+    const mcpFrameFields: { mcpServerUrl?: string; runToken?: string; mcpToolTimeoutMs?: number } =
       options.mcpServerUrl === undefined
         ? {}
         : {
             mcpServerUrl: options.mcpServerUrl,
             ...(options.runToken === undefined ? {} : { runToken: options.runToken }),
+            ...(options.mcpToolTimeoutMs === undefined ? {} : { mcpToolTimeoutMs: options.mcpToolTimeoutMs }),
           };
     const pinnedFrameFields = {
       maxBudgetUsd,

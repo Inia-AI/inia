@@ -1,6 +1,7 @@
 using IniaAi.Common.Enums;
 using IniaAi.Common.Extensions;
 using System.ComponentModel.DataAnnotations;
+using System.Text;
 
 namespace IniaAi.Configuration.Platform;
 
@@ -14,6 +15,9 @@ public class AgentRuntimeSettings : IValidatableObject
     public const string DEFAULT_ADVANCED_MODEL = "claude-opus-5-5";
 
     public const string DEFAULT_BASIC_MODEL = "claude-sonnet-5-5";
+
+    /// <summary>The fewest bytes <see cref="McpTokenSigningKey"/> may have: a 256-bit HMAC key.</summary>
+    public const int MIN_MCP_TOKEN_SIGNING_KEY_BYTES = 32;
 
     /// <summary>
     /// When true, the agent runtime sidecar client is registered and runs can be
@@ -82,11 +86,21 @@ public class AgentRuntimeSettings : IValidatableObject
         [.. Enum.GetValues<ModelEffort>().Select(static effort => effort.GetEnumMember())];
 
     /// <summary>
-    /// Externally reachable MCP server base URL handed to worker runs (the client's nullable
-    /// mcpServerUrl start field). Unused until the MCP batch — deployed environments configure
-    /// it ahead so enabling MCP is a flag flip, not a config rollout.
+    /// The address the runtime reaches the platform's MCP server at for Inia's tools, the whole
+    /// route: <c>http://api:80/mcp/report-agent</c> on a private container network, or an https
+    /// address. It is also the audience of the token a turn carries. Plain http is allowed only
+    /// where <see cref="McpServerAddress"/> allows it. Null offers no platform tools: Inia
+    /// explains and suggests, and proposes nothing.
     /// </summary>
     public string? McpServerUrl { get; set; }
+
+    /// <summary>
+    /// The key that signs and checks the token a turn carries to the MCP server
+    /// (<see cref="McpServerUrl"/>): at least 32 bytes, and never <c>Jwt:SecretKey</c>, so no
+    /// session or run token can pass as one. Required when <see cref="McpServerUrl"/> is set.
+    /// Rotating it ends the tokens of turns already running.
+    /// </summary>
+    public string McpTokenSigningKey { get; set; } = string.Empty;
 
     /// <summary>
     /// How long a consumer waits out capacity refusals before giving up on ever being admitted.
@@ -192,13 +206,26 @@ public class AgentRuntimeSettings : IValidatableObject
                 [nameof(AllowedModels)]);
         }
 
-        if (McpServerUrl is not null
-            && (!Uri.TryCreate(McpServerUrl, UriKind.Absolute, out Uri? parsedMcpUrl)
-                || (parsedMcpUrl.Scheme != Uri.UriSchemeHttp && parsedMcpUrl.Scheme != Uri.UriSchemeHttps)))
+        if (McpServerUrl is null)
+        {
+            yield break;
+        }
+
+        if (!McpServerAddress.IsAllowed(McpServerUrl))
         {
             yield return new ValidationResult(
-                $"{SectionName}:{nameof(McpServerUrl)} must be an absolute http(s) URL when set",
+                $"{SectionName}:{nameof(McpServerUrl)} must be an absolute https address, or http only to loopback, "
+                + "a host name with no dot such as 'api', a cluster service name ending '.svc', '.svc.cluster.local' "
+                + "or '.cluster.local', or a private IP address. Use https for any other host.",
                 [nameof(McpServerUrl)]);
+        }
+
+        if (Encoding.UTF8.GetByteCount(McpTokenSigningKey) < MIN_MCP_TOKEN_SIGNING_KEY_BYTES)
+        {
+            yield return new ValidationResult(
+                $"{SectionName}:{nameof(McpTokenSigningKey)} must be at least {MIN_MCP_TOKEN_SIGNING_KEY_BYTES} bytes when "
+                + $"{nameof(McpServerUrl)} is set. Generate one with `openssl rand -base64 48`.",
+                [nameof(McpTokenSigningKey)]);
         }
     }
 

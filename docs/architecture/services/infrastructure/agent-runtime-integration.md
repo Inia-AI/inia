@@ -742,7 +742,13 @@ fresh with the transcript and no bundle is kept.
 ## How the runtime reaches the platform's MCP server
 
 The report agent's runs call back to the platform's MCP server at `/mcp/report-agent`, at the
-address in `AgentRuntimeSettings:McpServerUrl`. The rule, decided on 7 December 2026 and
+address in `AgentRuntimeSettings:McpServerUrl`. Both the platform's startup check
+(`McpServerAddress`) and the runtime's `parseMcpServerUrl` take https to any host, and plain http
+only to loopback (`localhost`, 127.0.0.0/8, `::1`), a name without a dot (such as `api`), a name
+ending `.svc`, `.svc.cluster.local` or `.cluster.local`, or an RFC 1918 or IPv6 ULA address. Both
+refuse plain http to a name with an internationalised (`xn--`) label and to an IPv4-mapped IPv6
+address such as `[::ffff:127.0.0.1]`, and both test the same addresses. There
+is no setting to widen it (decided 11 December 2026). The routes, decided on 7 December 2026 and
 widened to cluster addresses on 8 December 2026:
 
 - **The same host: plain HTTP on the private container network.** When the runtime and the API
@@ -756,11 +762,39 @@ widened to cluster addresses on 8 December 2026:
 
 The one-command stack, the open repository's `compose.yaml`, runs both containers on its compose network,
 so its address is `http://api:80/mcp/report-agent`, which the compose file sets as
-`PlatformSettings__AgentRuntime__McpServerUrl` when the report agent ships.
+`PlatformSettings__AgentRuntime__McpServerUrl`. Its `secrets` service makes the signing key below.
 
 **No network rule carries the call limits.** The calls stay on the container network and pass no
 firewall or load balancer, so the platform's MCP server holds the limits of up to 80 calls a turn
 and 120 a minute per organization itself.
+
+### The report agent's token and each call
+
+`AgentConversationRunner` mints one token per turn (`PlatformMcpTokens`) when the consumer asks for
+the platform's tools and the deployment names the server, and every round of the turn sends it as
+the run's `runToken` beside `mcpServerUrl`. A continuation is a new turn with a new token; the
+session bundle holds none.
+
+- **Type, audience and key.** Header `typ` `inia-report-mcp+jwt`, audience the `McpServerUrl`
+  itself, issuer `Jwt:Issuer`, HS256 with its own key,
+  `PlatformSettings:AgentRuntime:McpTokenSigningKey` (at least 32 bytes, never `Jwt:SecretKey`;
+  either fault stops startup).
+- **Claims.** `sub` (the analyst), `exec` (the run), `conv`, `turn`, `purpose` (`report`), `jti`,
+  `iat`, `nbf`, `exp`, `iss`, `aud`, and nothing else: no organization, role or email.
+- **Lifetime.** The turn's deadline plus 5 minutes, at most 60 minutes. A turn of Inia's defaults
+  (10 minutes, 120 seconds of admission patience) gets 17 minutes.
+- **The route.** `/mcp/report-agent` is stateless Streamable HTTP, POST only, mapped only when the
+  runtime is on and the server is named. Its own authentication scheme reads only this token,
+  with 30 seconds of clock skew, and every subject claim and `purpose` `report` are required; any
+  other token, a session or run token included, gets 401, and this token gets 401 on every other
+  route. A request with an `Origin` header gets 403, a body over 256 KB 413. The route is out of
+  Swagger and CORS and needs no `X-Tenant-Id`.
+- **Each call.** `tools/list` checks the token only, so the runtime's connect at the start of the
+  run does not race the turn's move to Running. `tools/call` checks the turn (not stopped), the
+  run, its report and the analyst, then takes its place under the limits under the
+  organization's lock, and writes the audit row ([Inia: the platform's tools](../../../features/report-agent.md#the-platforms-tools)).
+- **A stop.** The stop route marks the turn `StopRequestedAt` before it cancels the run, so a
+  call sent after the stop is answered gets `TURN_CLOSED`, though the run takes a while to end.
 
 **Why not the public address.** A call to the API's public address leaves the host through NAT,
 passes the web application firewall and the load balancer, and comes back in. The load

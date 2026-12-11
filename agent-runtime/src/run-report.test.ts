@@ -13,6 +13,7 @@ import { EXPECTED_CLAUDE_CODE_VERSION } from "./claude-code-pin.js";
 import { DEFAULT_MAX_TURNS, MAX_SYSTEM_PROMPT_CHARS } from "./config.js";
 import { RUNTIME_ENVIRONMENT_SECTION } from "./environment-section.js";
 import { sha256Hex } from "./hash.js";
+import { LIBREOFFICE_SLOTS_ENV_VAR } from "./libreoffice-pool.js";
 import { MODEL_PROVIDERS } from "./model-provider.js";
 import { createNarrower } from "./narrow.js";
 import {
@@ -338,14 +339,55 @@ describe("parseRunSystemPrompt", () => {
 describe("parseMcpServerUrl", () => {
   const parse = createNarrower((message) => new ValidationError(message));
 
-  it("accepts absolute http and https URLs", () => {
-    for (const url of ["https://platform.internal/mcp", "http://host.docker.internal:5118/mcp"]) {
+  it("accepts https to any host, and plain http only to a private or in-cluster address", () => {
+    for (const url of [
+      "https://platform.internal/mcp",
+      "https://platform.example.com/mcp/report-agent",
+      "http://localhost:5118/mcp",
+      "http://127.0.0.1:5118/mcp",
+      "http://127.8.9.10/mcp",
+      "http://[::1]:5118/mcp",
+      "http://api:80/mcp/report-agent",
+      "http://iniaai-api.inia.svc/mcp/report-agent",
+      "http://iniaai-api.inia.svc.cluster.local/mcp/report-agent",
+      "http://iniaai-api.inia.cluster.local/mcp/report-agent",
+      "http://10.0.4.12/mcp",
+      "http://172.16.0.5/mcp",
+      "http://172.31.255.254/mcp",
+      "http://192.168.1.20/mcp",
+      "http://[fd12:3456::1]/mcp",
+      "http://[fc00::1]/mcp",
+      "https://xn--bcher-kva/mcp",
+    ]) {
       expect(parseMcpServerUrl(url, parse, "mcpServerUrl")).toBe(url);
     }
   });
 
-  it("rejects non-http(s) and relative URLs", () => {
-    for (const bad of ["", 7, "not-a-url", "/mcp", "ftp://host/mcp", "file:///etc/passwd", {}]) {
+  it("refuses plain http to a public or unlisted host, and every other scheme", () => {
+    for (const bad of [
+      "",
+      7,
+      "not-a-url",
+      "/mcp",
+      "ftp://host/mcp",
+      "file:///etc/passwd",
+      {},
+      "http://example.com/mcp",
+      "http://host.docker.internal:5118/mcp",
+      "http://8.8.8.8/mcp",
+      "http://172.32.0.1/mcp",
+      "http://192.169.0.1/mcp",
+      "http://11.0.0.1/mcp",
+      "http://[2001:db8::1]/mcp",
+      "http://evil.svc.example.com/mcp",
+      "http://.svc/mcp",
+      "http://api./mcp",
+      "http://[::ffff:127.0.0.1]/mcp",
+      "http://[::ffff:10.0.0.1]/mcp",
+      "http://bücher/mcp",
+      "http://xn--bcher-kva/mcp",
+      "http://xn--bcher-kva.inia.svc/mcp",
+    ]) {
       expect(() => parseMcpServerUrl(bad, parse, "mcpServerUrl")).toThrow(ValidationError);
     }
   });
@@ -473,6 +515,32 @@ describe("toRunResult", () => {
     expect(failure.message).not.toContain("stale text");
   });
 
+  it("classifies a refusal the stream marked as model_refusal, whatever the SDK's error class", () => {
+    const failure = failureOf(() =>
+      toRunResult(erroredResult(), "e-1", {
+        assistantError: { code: "invalid_request", text: "API Error: Claude can't help with this." },
+        refused: true,
+      }),
+    );
+    expect(failure.subtype).toBe("model_refusal");
+    expect(failure.message).toContain("agent run failed (model_refusal)");
+    expect(failure.estimatedCostUsd).toBe(0.4456);
+  });
+
+  it("classifies an errored result whose stop_reason is refusal as model_refusal", () => {
+    const failure = failureOf(() => toRunResult({ ...erroredResult(), stop_reason: "refusal" }, "e-1"));
+    expect(failure.subtype).toBe("model_refusal");
+  });
+
+  it("never reads a refusal from the error text alone", () => {
+    const failure = failureOf(() =>
+      toRunResult(erroredResult("API Error: Claude can't help with this. refusal"), "e-1", {
+        assistantError: { code: "invalid_request", text: "refusal" },
+      }),
+    );
+    expect(failure.subtype).toBe("errored_result");
+  });
+
   it("says outright when neither the result nor the stream carried any error text", () => {
     const failure = failureOf(() => toRunResult(erroredResult(), "e-1"));
     expect(failure.subtype).toBe("errored_result");
@@ -581,6 +649,50 @@ describe("runReport in-band API failures", () => {
     );
     expect(failure.subtype).toBe("errored_result");
     expect(failure.message).not.toContain(MID_RESPONSE_TEXT);
+  });
+
+  // Built to the shapes the pinned SDK (0.3.308, CLI 2.1.308) yields when the model ends the
+  // stream with stop_reason "refusal" and no fallback answers it: the system message, then the
+  // error frame.
+  function refusalNoFallback() {
+    return {
+      type: "system",
+      subtype: "model_refusal_no_fallback",
+      original_model: "claude-sonnet-5-5",
+      request_id: "req_1",
+      api_refusal_category: null,
+      api_refusal_explanation: null,
+      refused_user_message_uuid: null,
+      content: "",
+      uuid: "00000000-0000-4000-8000-000000000001",
+      session_id: "session-1",
+    };
+  }
+
+  function refusalFrame(): RunStreamMessage {
+    return {
+      ...erroredAssistant(),
+      error: "invalid_request",
+      message: {
+        role: "assistant",
+        stop_reason: "refusal",
+        content: [{ type: "text", text: "API Error: Claude can't help with this." }],
+      },
+    };
+  }
+
+  it("fails model_refusal when the SDK reported the model refused and no fallback ran", async () => {
+    const failure = await failureOf(
+      runReport(
+        { executionId: "e-1", prompt: "p" },
+        {
+          queryFn: () => streamOf(refusalNoFallback(), refusalFrame(), erroredResult()),
+          workspaceRoot: TEST_WORKSPACE_ROOT,
+        },
+      ),
+    );
+    expect(failure.subtype).toBe("model_refusal");
+    expect(failure.estimatedCostUsd).toBe(0.4456);
   });
 
   it("records the classified subtype on the trace's run.failed stage", async () => {
@@ -706,6 +818,24 @@ describe("runReport", () => {
       throw new Error("unreachable");
     }
     expect(caught.subtype).toBe("mcp_connect_failed");
+  });
+
+  it("fails a run whose token the platform refused, so its server waits on auth, as mcp_connect_failed", async () => {
+    const initRefused: RunStreamMessage = {
+      type: "system",
+      subtype: "init",
+      mcp_servers: [{ name: "platform", status: "needs-auth" }],
+    };
+    const promise = runReport(
+      { executionId: "e-1", prompt: "p" },
+      {
+        mcpServer: { url: "https://platform.internal/mcp", runToken: "refused-token" },
+        queryFn: () => streamOf(initRefused, successMessage()),
+        workspaceRoot: TEST_WORKSPACE_ROOT,
+      },
+    );
+    await expect(promise).rejects.toMatchObject({ subtype: "mcp_connect_failed" });
+    await expect(promise).rejects.not.toThrow(/refused-token/);
   });
 
   it("fails when the init message names no platform server at all despite an MCP URL", async () => {
@@ -2101,6 +2231,22 @@ describe("buildQueryOptions", () => {
     }
   });
 
+  it("lets a run read the LibreOffice pool's slots and names them to it, only when the runtime has a pool", () => {
+    const slots = "/workspaces/libreoffice-slots";
+    const options = buildQueryOptions({
+      maxBudgetUsd: 3,
+      maxTurns: DEFAULT_MAX_TURNS,
+      abortController: new AbortController(),
+      env: { PATH: "/usr/bin" },
+      workspacePath: WORKSPACE,
+      libreOfficeSlots: slots,
+    });
+    expect(options.sandbox?.filesystem?.allowRead).toEqual([WORKSPACE, slots]);
+    expect(options.sandbox?.filesystem?.allowWrite).toEqual([WORKSPACE]);
+    expect(options.env?.[LIBREOFFICE_SLOTS_ENV_VAR]).toBe(slots);
+    expect(build().options.env?.[LIBREOFFICE_SLOTS_ENV_VAR]).toBeUndefined();
+  });
+
   it("keeps the fuses: turn cap, budget cap, abort wiring, allowlisted env only", () => {
     const { controller, options } = build();
     expect(options.maxTurns).toBe(DEFAULT_MAX_TURNS);
@@ -2146,6 +2292,7 @@ describe("buildQueryOptions", () => {
         type: "http",
         url: "https://platform.internal/mcp",
         headers: { Authorization: "Bearer run-token-1" },
+        timeout: 60_000,
         alwaysLoad: true,
       },
     });
@@ -2164,7 +2311,7 @@ describe("buildQueryOptions", () => {
       mcpServer: { url: "http://localhost:5118/mcp" },
     });
     expect(withMcp.mcpServers).toEqual({
-      platform: { type: "http", url: "http://localhost:5118/mcp", alwaysLoad: true },
+      platform: { type: "http", url: "http://localhost:5118/mcp", timeout: 60_000, alwaysLoad: true },
     });
   });
 

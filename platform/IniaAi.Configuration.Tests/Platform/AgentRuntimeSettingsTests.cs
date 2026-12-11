@@ -242,11 +242,31 @@ public class AgentRuntimeSettingsTests
         Assert.Empty(Validate(CreateEnabledSettings()));
     }
 
-    [Fact]
-    public void AbsoluteMcpServerUrl_Passes()
+    [Theory]
+    [InlineData("https://agent.example.com/mcp/report-agent")]
+    [InlineData("https://10.0.0.5/mcp/report-agent")]
+    [InlineData("http://api:80/mcp/report-agent")]
+    [InlineData("http://api/mcp/report-agent")]
+    [InlineData("http://localhost:5775/mcp/report-agent")]
+    [InlineData("http://LOCALHOST:5775/mcp/report-agent")]
+    [InlineData("http://127.0.0.1:5775/mcp/report-agent")]
+    [InlineData("http://127.4.5.6/mcp/report-agent")]
+    [InlineData("http://[::1]:5775/mcp/report-agent")]
+    [InlineData("http://inia-api.genai.svc/mcp/report-agent")]
+    [InlineData("http://inia-api.genai.svc.cluster.local:8080/mcp/report-agent")]
+    [InlineData("http://inia-api.genai.cluster.local/mcp/report-agent")]
+    [InlineData("http://10.1.2.3/mcp/report-agent")]
+    [InlineData("http://172.16.0.1/mcp/report-agent")]
+    [InlineData("http://172.31.255.255/mcp/report-agent")]
+    [InlineData("http://192.168.1.10/mcp/report-agent")]
+    [InlineData("http://[fd12:3456::1]/mcp/report-agent")]
+    [InlineData("http://[fc00::1]/mcp/report-agent")]
+    [InlineData("https://xn--bcher-kva/mcp/report-agent")]
+    public void AnAllowedMcpServerUrl_WithItsSigningKey_Passes(string mcpServerUrl)
     {
         AgentRuntimeSettings settings = CreateEnabledSettings();
-        settings.McpServerUrl = "https://agent.example.com/mcp";
+        settings.McpServerUrl = mcpServerUrl;
+        settings.McpTokenSigningKey = new string('k', AgentRuntimeSettings.MIN_MCP_TOKEN_SIGNING_KEY_BYTES);
 
         Assert.Empty(Validate(settings));
     }
@@ -256,12 +276,43 @@ public class AgentRuntimeSettingsTests
     [InlineData("   ")]
     [InlineData("not-a-url")]
     [InlineData("/relative/path")]
-    public void NonAbsoluteMcpServerUrl_Fails(string mcpServerUrl)
+    [InlineData("ftp://api/mcp/report-agent")]
+    [InlineData("http://example.com/mcp/report-agent")]
+    [InlineData("http://api.example.com/mcp/report-agent")]
+    [InlineData("http://8.8.8.8/mcp/report-agent")]
+    [InlineData("http://172.32.0.1/mcp/report-agent")]
+    [InlineData("http://192.169.0.1/mcp/report-agent")]
+    [InlineData("http://[2001:db8::1]/mcp/report-agent")]
+    [InlineData("http://evil.svc.example.com/mcp/report-agent")]
+    [InlineData("http://.svc/mcp/report-agent")]
+    [InlineData("http://api./mcp/report-agent")]
+    [InlineData("http://host.docker.internal:5118/mcp/report-agent")]
+    [InlineData("http://11.0.0.1/mcp/report-agent")]
+    [InlineData("http://[::ffff:127.0.0.1]/mcp/report-agent")]
+    [InlineData("http://[::ffff:10.0.0.1]/mcp/report-agent")]
+    [InlineData("http://bücher/mcp/report-agent")]
+    [InlineData("http://xn--bcher-kva/mcp/report-agent")]
+    [InlineData("http://xn--bcher-kva.inia.svc/mcp/report-agent")]
+    public void AnMcpServerUrl_TheRuleRefuses_Fails(string mcpServerUrl)
     {
         AgentRuntimeSettings settings = CreateEnabledSettings();
         settings.McpServerUrl = mcpServerUrl;
+        settings.McpTokenSigningKey = new string('k', AgentRuntimeSettings.MIN_MCP_TOKEN_SIGNING_KEY_BYTES);
 
         ValidationResult result = Assert.Single(Validate(settings));
         Assert.Contains(nameof(AgentRuntimeSettings.McpServerUrl), result.MemberNames);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("short-key")]
+    public void AnMcpServerUrl_WithoutAFullSigningKey_Fails(string key)
+    {
+        AgentRuntimeSettings settings = CreateEnabledSettings();
+        settings.McpServerUrl = "http://api:80/mcp/report-agent";
+        settings.McpTokenSigningKey = key;
+
+        ValidationResult result = Assert.Single(Validate(settings));
+        Assert.Contains(nameof(AgentRuntimeSettings.McpTokenSigningKey), result.MemberNames);
     }
 }

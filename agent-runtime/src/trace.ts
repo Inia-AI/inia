@@ -3,12 +3,13 @@ import { appendFileSync, chmodSync, existsSync, readdirSync, readFileSync, write
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { hasErrorCode, toError } from "./errors.js";
-import { sha256Hex } from "./hash.js";
+import { sha256Hex, sha256HexOfJson } from "./hash.js";
 import { createLogger, stderrOnlySink } from "./logger.js";
 import type { ModelProvider } from "./model-provider.js";
 import { isRecord } from "./narrow.js";
 import { claimCreatedDirs } from "./private-fs.js";
 import type { RunEffort } from "./run-report.js";
+import { PLATFORM_MCP_TOOL_PREFIX } from "./run-tool-names.js";
 import { createSubagentTranscriptReader, SUBAGENT_FILE_PATTERN, subagentsDirsOf } from "./subagent-usage.js";
 import {
   type ApiMessageUsage,
@@ -22,7 +23,7 @@ import {
 
 const traceLog = createLogger({ sink: stderrOnlySink });
 
-export const TRACE_FORMAT_VERSION = 11;
+export const TRACE_FORMAT_VERSION = 12;
 // A digest of an empty value would collide "no system prompt" with "an empty system prompt".
 export const ENVELOPE_ABSENT = "absent";
 export const TRACE_FILE_NAME = "trace.ndjson";
@@ -163,6 +164,7 @@ const IMAGE_BLOCK_TYPE = "image";
 const BASE64_SOURCE_TYPE = "base64";
 const TOOL_RESULT_BLOCK_TYPE = "tool_result";
 const IMAGE_STUB_BLOCK_TYPE = "image_stub";
+const TOOL_USE_BLOCK_TYPE = "tool_use";
 
 function isThinkingTokensHeartbeat(message: unknown): boolean {
   const record = asRecord(message);
@@ -218,6 +220,40 @@ function withStubbedContentBlock(block: unknown): unknown {
     return stub;
   });
   return stubbedAny ? { ...record, content } : block;
+}
+
+// A platform tool's input is report content the analyst has not accepted; the trace keeps
+// what identifies it, never the text.
+function platformInputDigestOf(input: unknown): Record<string, unknown> {
+  return { inputSha256: sha256HexOfJson(input), inputBytes: Buffer.byteLength(JSON.stringify(input) ?? "") };
+}
+
+function isPlatformToolUse(block: Record<string, unknown>): boolean {
+  const name = block["name"];
+  return (
+    block["type"] === TOOL_USE_BLOCK_TYPE &&
+    typeof name === "string" &&
+    name.startsWith(PLATFORM_MCP_TOOL_PREFIX)
+  );
+}
+
+function withDigestedPlatformInputs(message: unknown): unknown {
+  const record = asRecord(message);
+  const inner = asRecord(record?.["message"]);
+  const content = inner?.["content"];
+  if (record === undefined || inner === undefined || !Array.isArray(content)) {
+    return message;
+  }
+  let changed = false;
+  const digested = content.map((block) => {
+    const blockRecord = asRecord(block);
+    if (blockRecord === undefined || !isPlatformToolUse(blockRecord)) {
+      return block;
+    }
+    changed = true;
+    return { ...blockRecord, input: platformInputDigestOf(blockRecord["input"]) };
+  });
+  return changed ? { ...record, message: { ...inner, content: digested } } : message;
 }
 
 function withStubbedImages(message: unknown): unknown {
@@ -307,7 +343,8 @@ function createSupervisorReadableFile(path: string): boolean {
 }
 
 // Kept verbatim rather than dropped: an unparseable line cannot carry a base64 image
-// block (those are JSON), so it is safe to leave alone.
+// block or a platform tool's input (those are JSON), so it is safe to leave alone. A
+// sub-agent's platform tool inputs are digested as the main transcript's are.
 function sweptTranscriptLineOf(line: string): string | null {
   let parsed: unknown;
   try {
@@ -318,8 +355,8 @@ function sweptTranscriptLineOf(line: string): string | null {
   if (isThinkingTokensHeartbeat(parsed)) {
     return null;
   }
-  const stubbed = withStubbedImages(parsed);
-  return stubbed === parsed ? line : JSON.stringify(stubbed);
+  const swept = withStubbedImages(withDigestedPlatformInputs(parsed));
+  return swept === parsed ? line : JSON.stringify(swept);
 }
 
 // The CLI writes session transcripts mode 600; rewritten here at the pack's mode so the
@@ -464,7 +501,7 @@ export function createRunTrace(input: CreateRunTraceInput): RunTrace {
 
   function recordToolUses(message: unknown): void {
     for (const block of contentBlocksOf(message)) {
-      if (block["type"] !== "tool_use") {
+      if (block["type"] !== TOOL_USE_BLOCK_TYPE) {
         continue;
       }
       const id = block["id"];
@@ -472,9 +509,10 @@ export function createRunTrace(input: CreateRunTraceInput): RunTrace {
       if (typeof id !== "string" || typeof name !== "string") {
         continue;
       }
+      const input = isPlatformToolUse(block) ? platformInputDigestOf(block["input"]) : block["input"];
       pendingToolUses.set(id, {
         toolName: name,
-        inputTruncated: truncatedJson(block["input"], TOOL_INPUT_TRUNCATE_CHARS),
+        inputTruncated: truncatedJson(input, TOOL_INPUT_TRUNCATE_CHARS),
         startedAtMs: now(),
       });
     }
@@ -559,7 +597,11 @@ export function createRunTrace(input: CreateRunTraceInput): RunTrace {
           return;
         }
         seq += 1;
-        writeRecord({ type: "message", seq, message: withStubbedImages(message) });
+        writeRecord({
+          type: "message",
+          seq,
+          message: withStubbedImages(withDigestedPlatformInputs(message)),
+        });
         recordToolUses(message);
         const initMessage = initMessageOf(message);
         if (initMessage !== undefined) {

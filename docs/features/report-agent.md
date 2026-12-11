@@ -6,7 +6,7 @@ description: "Inia, the agent an analyst asks about a completed report: who may 
 
 # Inia on a Report
 
-**On this page:** Who may ask · What Inia reads · What Inia never sees · What Inia is told · Proposed changes · Citations · Safe replies · Limits and spend · Spending caps · Several conversations · Keeping and deleting · Switching it on · Related pages
+**On this page:** Who may ask · What Inia reads · What Inia never sees · What Inia is told · Proposed changes · The platform's tools · Citations · Safe replies · Limits and spend · Spending caps · Several conversations · Keeping and deleting · Switching it on · Related pages
 
 **Inia** answers an analyst's questions about a completed report: where a figure comes from,
 whether a sentence is right, what a document says. Inia can also propose new text for a paragraph,
@@ -67,7 +67,7 @@ Inia never sees how the report was made:
 - a Parallel search's run metadata (only the search answer is staged);
 - a file the author hid from the report's outputs (**Hide from report outputs**): it is not staged, not listed, and a message cannot point at it;
 - another report, another run's documents, or anything of another organization;
-- the internet: the sandbox has no network, and this release gives Inia no tool of the platform's.
+- the internet: the sandbox has no network. Inia reaches the platform only through its MCP server's tools ([The platform's tools](#the-platforms-tools)), where the deployment names that server.
 
 No staged file holds a block id, name or tag, a class key, a prompt or a stored key.
 
@@ -75,9 +75,10 @@ No staged file holds a block id, name or tag, a class key, a prompt or a stored 
 
 Inia's instructions are `report-agent-system-prompt.md`, sent as the run's system prompt below the
 runtime's own description of its sandbox, followed by `report-agent-proposals.md` when the turn is
-offered `propose_paragraph_edit`, or by `report-agent-explain-only.md` when it is not. No turn is
-offered the tool until the platform's MCP server serves report turns, so today every turn gets the
-explain-only line. In short:
+offered `propose_paragraph_edit`, or by `report-agent-explain-only.md` when it is not. A turn is
+offered the tool when the deployment names the platform's MCP server
+(`PlatformSettings:AgentRuntime:McpServerUrl`); without it every turn gets the explain-only line. In
+short:
 
 - it is Inia, answering about a completed report from the staged files only, with no internet;
 - the files above, to read `changes.md` first, and to search the page text first;
@@ -106,7 +107,11 @@ the same turn as one line, `CODE: problem. Next step.`, quoting none of the prop
 | Code | When |
 |---|---|
 | `INPUT_INVALID` | An argument is outside the tool's schema |
-| `TURN_CLOSED` | The request has ended |
+| `TURN_CLOSED` | The request has ended or was stopped, or the token names another request |
+| `REPORT_UNAVAILABLE` | The report is being run again, was deleted, or its content is hidden from its reader (a self-serve report whose credits were returned), as the send route refuses it |
+| `ACCESS_ENDED` | The analyst who asked is no longer an active member of the report's organization, or the organization was switched off |
+| `BUDGET_USED` | The request used one of its limits ([The platform's tools](#the-platforms-tools)) |
+| `RATE_LIMITED` | The organization made its limit of calls in the last minute |
 | `PARAGRAPH_NOT_FOUND` | No paragraph of kind Paragraph with that id in this report (a table or chart cannot be changed) |
 | `BASE_CHANGED` | The paragraph's text no longer hashes to `baseSha256` |
 | `TAG_NOT_ALLOWED`, `ATTRIBUTE_NOT_ALLOWED`, `LINK_NOT_ALLOWED`, `INVISIBLE_CHARACTER`, `CHARACTER_REFERENCE_NOT_ALLOWED`, `TEXT_TOO_LONG`, `TEXT_TOO_DEEP` | The new text fails the proposal check: only `<p>`, `<strong>`, `<em>`, lists, tables, `<br>` and the paragraph's `<fact id>` markers; no links, web addresses, images, styles, other attributes or hidden characters |
@@ -117,6 +122,7 @@ the same turn as one line, `CODE: problem. Next step.`, quoting none of the prop
 | `NO_CHANGE` | The new text is the paragraph's current text |
 | `EXPLANATION_MISSING`, `EXPLANATION_TOO_LONG` | No explanation, or one over 500 characters |
 | `SET_CLOSED` | The set this request adds to was accepted, discarded or went stale |
+| `BUSY` | Other proposals of the same request were recorded at the same moment, and this one still collided after three tries; calling again with the same arguments records it |
 
 A new citation travels in `sources`, never as a marker in the text: each source names the figure as
 the text writes it, and either a document and page, or the analyst (shown as **From you**). Accept
@@ -149,6 +155,51 @@ text holds, and makes every open set on the paragraph stale with the reason rest
 deleted. The routes are [List a Paragraph's Versions](../reference/api/reports.md#list-a-paragraphs-versions)
 and [Restore a Paragraph Version](../reference/api/reports.md#restore-a-paragraph-version). The stale-text
 check that will look for a changed figure elsewhere in the report does not run on a restore yet.
+
+## The platform's tools
+
+Where `PlatformSettings:AgentRuntime:McpServerUrl` is set, each of Inia's turns gets its own token
+for the platform's MCP server at `/mcp/report-agent`, and the runtime connects the run to it as the
+`platform` server. The server lists one tool, `propose_paragraph_edit`, which goes through the same
+checks and writer as the test hook below. How the token is made and checked, and the address rule,
+are on [Agent Runtime Integration](../architecture/services/infrastructure/agent-runtime-integration.md#the-report-agents-token-and-each-call).
+
+Each call is checked in one query: the turn the token names is still running, was not stopped, and
+belongs to that conversation, run and analyst; the run has completed and has a report; the analyst
+is still an active member of the run's organization, which is taken from the run's row and never
+from the token. Then the rule that hides a report's content from its reader applies, as on the send
+route. Anyone who may read the report may send a message (decided 7 December 2026), so membership
+is the reader check. A stop marks the turn before the run is told to stop, so the next call gets
+`TURN_CLOSED` as soon as the stop is answered, while the run is still ending. Then the limits,
+counted from the audit rows, so they hold across hosts:
+
+| Limit | Value |
+|---|---|
+| Tool calls in one request | 80 |
+| Paragraph proposals in one request | 40 |
+| Workbook proposals in one request | 20 (decided 11 December 2026, in place of the 10 the MCP research proposed) |
+| Exchange rate lookups in one request | 25 |
+| Market data lookups in one request | 15 |
+| Tool calls of one organization in a minute | 120 |
+| Market data lookups of one organization in a minute | 30 |
+
+A call takes its place under the limits before its tool runs: it writes its audit row as `PENDING`
+while it holds the organization's lock (an advisory lock on PostgreSQL, an application lock on SQL
+Server), and sets the row's outcome when the tool ends, `FAILED` when the tool threw. A pending call
+counts as a recorded one, so calls sent at the same moment never pass a limit that has one place
+left: exactly one takes it. A proposal counts toward its request's limit only when it was recorded
+and was not a repeat, and a repeat is answered with the proposal it recorded even when the request
+has used its proposals. A refused call counts toward its request's 80 calls only, never toward the
+organization's minute, so one request that keeps retrying cannot hold the organization at
+`RATE_LIMITED`. The workbook, exchange rate and market data tools are not offered yet; their limits
+and audit fields are in place for when they are. A refusal of the check or a limit is a tool error
+Inia reads, in the codes above. An unknown tool or
+arguments outside the schema answer a protocol error and write no audit row.
+
+Each call that reaches a turn of a known organization writes one `ReportAgentToolCalls` row (ids,
+the tool, the outcome code, the paragraph id and the base hash when each has the shape of one, the
+arguments' hash and the duration, never the text) and one
+log line of ids, codes, the arguments' length and the duration.
 
 A developer machine (`LocalDevelopment`) has a test hook, `POST /api/v1/test-hooks/workflow-reports/{id}/proposal-sets`,
 that seeds a set on a completed report through the same checks with no model call. It is not in the

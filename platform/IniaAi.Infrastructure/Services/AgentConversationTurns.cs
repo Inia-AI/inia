@@ -292,6 +292,12 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
             turn = dispatched;
         }
 
+        // Before the run is told to stop: from here the platform's tools refuse the turn's calls,
+        // though its run takes a while to end.
+        _ = await context.Set<AgentConversationTurn>()
+            .Where(row => row.Id == turn.Id && row.StopRequestedAt == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.StopRequestedAt, DateTime.UtcNow), cancellationToken);
+
         // The job is this host's for as long as the job service still lists it; cancelling marks
         // it finished at once, so "not finished" would stop recognising it on a second click.
         if (turn.JobId is not null && _jobs.GetJob(turn.JobId) is not null)

@@ -14,7 +14,7 @@ import {
 
 describe("the pid budget against the pool the runtime advertises", () => {
   it("covers every pool uid at its task cap plus the supervisor's reserve", () => {
-    expect(REQUIRED_PIDS_LIMIT).toBe(4352);
+    expect(REQUIRED_PIDS_LIMIT).toBe(3584);
     expect(REQUIRED_PIDS_LIMIT).toBe(SUPERVISOR_TASK_RESERVE + UID_POOL_SIZE * RUN_CHILD_TASK_LIMIT);
   });
 });

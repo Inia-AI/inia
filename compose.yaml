@@ -61,6 +61,9 @@ x-platform: &platform
     PlatformSettings__AgentRuntime__AllowedModels__0: claude-sonnet-5-5
     PlatformSettings__AgentRuntime__AllowedModels__1: claude-opus-5-5
     PlatformSettings__AgentRuntime__AllowedModels__2: claude-haiku-5-5
+    # Inia's runs reach the platform's tools here, with a token signed by the key the secrets
+    # service makes. Plain http is allowed only to a name on the compose network.
+    PlatformSettings__AgentRuntime__McpServerUrl: http://api:80/mcp/report-agent
     FrontendBaseUrl: http://localhost:${INIA_WEB_PORT:-8080}
   healthcheck:
     test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/health"]

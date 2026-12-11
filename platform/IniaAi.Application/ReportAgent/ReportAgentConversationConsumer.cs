@@ -22,7 +22,8 @@ namespace IniaAi.Application.ReportAgent;
 /// Inia's part of a report turn: the report's policy and billing, the run's files read only
 /// (<see cref="ReportTurnFiles"/>), the instructions, the place the message points at, and the
 /// answer made safe with its citations resolved when the turn completes. The instructions tell Inia
-/// how to propose a change only when the turn is offered the tool (<see cref="ReportAgentTools.Offered"/>).
+/// how to propose a change only when the turn is offered the tool (<see cref="ReportAgentTools.Offered"/>),
+/// and such a turn carries a token to the platform's MCP server.
 /// </summary>
 public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
 {
@@ -44,23 +45,23 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     private readonly ReportTurnFiles _files;
     private readonly ReportAgentCitations _citations;
     private readonly IReportAgentSpend _spend;
+    private readonly IReadOnlyList<string> _offered;
 
     public ReportAgentConversationConsumer(
         IUserDataUnitOfWork userData,
         IOptions<ReportAgentSettings> settings,
+        IOptions<AgentRuntimeSettings> runtime,
         ReportTurnFiles files,
         ReportAgentCitations citations,
         IReportAgentSpend spend)
     {
         _userData = userData;
         _settings = settings.Value;
+        _offered = ReportAgentTools.Offered(runtime.Value.McpServerUrl);
         _files = files;
         _citations = citations;
         _spend = spend;
     }
-
-    /// <summary>The instructions of a turn offered <see cref="ReportAgentTools.Offered"/>.</summary>
-    public static string SystemPrompt => SystemPromptFor(ReportAgentTools.Offered);
 
     /// <summary>
     /// The instructions of a turn offered <paramref name="tools"/>: how to propose a change when the
@@ -120,7 +121,8 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
 
         return new AgentConversationTurnRequest(turn.Id, Prompt(turn.UserMessage, place))
         {
-            SystemPrompt = SystemPrompt,
+            SystemPrompt = SystemPromptFor(_offered),
+            PlatformTools = _offered.Count > 0,
             Documents = staged.Files,
             Limits = _settings.Limits(),
             LiveActivity = new AgentRunLiveActivityOptions

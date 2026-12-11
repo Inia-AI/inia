@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sha256HexOfJson } from "./hash.js";
 import { messageDelta, messageStart, messageStop } from "./stream-event-fixtures.js";
 import {
   buildLabelRecord,
@@ -128,7 +129,7 @@ describe("createRunTrace", () => {
         thinkingSource: "sdk_default_assumed",
       },
     });
-    expect(first?.["traceVersion"]).toBe(11);
+    expect(first?.["traceVersion"]).toBe(12);
     expect(typeof first?.["uuid"]).toBe("string");
     expect(typeof first?.["at"]).toBe("string");
   });
@@ -423,6 +424,82 @@ describe("createRunTrace", () => {
       durationMs: 250,
       errorClass: null,
     });
+  });
+
+  it("keeps only the digest of a platform tool's input, in the tool_call summary and the raw message", () => {
+    const { traceRoot, configDir } = freshArea("platform-tool");
+    const trace = createRunTrace({
+      traceRoot,
+      executionId: "e-mcp",
+      attempt: 1,
+      configDir,
+      envelope: envelopeInput(),
+    });
+    const input = { paragraphId: "p-1", newText: "<p>Net capital rose to a confidential 9%.</p>" };
+    trace.appendMessage(toolUseMessage("tu-9", "mcp__platform__propose_paragraph_edit", input));
+    trace.appendMessage(toolResultMessage("tu-9", [{ type: "text", text: "BASE_CHANGED: refused." }], true));
+    const records = readRecords(trace.packDir);
+    const digest = {
+      inputSha256: sha256HexOfJson(input),
+      inputBytes: Buffer.byteLength(JSON.stringify(input)),
+    };
+    expect(records.find((record) => record["type"] === "tool_call")).toMatchObject({
+      toolUseId: "tu-9",
+      toolName: "mcp__platform__propose_paragraph_edit",
+      inputTruncated: JSON.stringify(digest),
+      errorClass: "tool_error",
+    });
+    expect(records.find((record) => record["type"] === "message")).toMatchObject({
+      message: {
+        message: {
+          content: [
+            { type: "tool_use", id: "tu-9", name: "mcp__platform__propose_paragraph_edit", input: digest },
+          ],
+        },
+      },
+    });
+    expect(readFileSync(join(trace.packDir, "trace.ndjson"), "utf8")).not.toContain("confidential");
+  });
+
+  it("keeps only the digest of a platform tool's input in a swept sub-agent transcript", () => {
+    const { traceRoot, configDir } = freshArea("subagent-platform-tool");
+    const subagentsDir = join(configDir, "projects", "-workspaces-run-p", "session-p", "subagents");
+    mkdirSync(subagentsDir, { recursive: true });
+    const input = { paragraphId: "p-2", newText: "<p>A confidential figure.</p>" };
+    const toolUseLine = JSON.stringify(
+      toolUseMessage("tu-sub", "mcp__platform__propose_paragraph_edit", input),
+    );
+    const otherLine = JSON.stringify(toolUseMessage("tu-read", "Read", { file_path: "/run/report.json" }));
+    writeFileSync(join(subagentsDir, "agent-p1.jsonl"), `${toolUseLine}\n${otherLine}\n`);
+    const trace = createRunTrace({
+      traceRoot,
+      executionId: "e-sub-mcp",
+      attempt: 1,
+      configDir,
+      envelope: envelopeInput(),
+    });
+    trace.finalize({ sessionId: "session-p" });
+    const swept = readFileSync(join(trace.packDir, "sub", "agent-p1.jsonl"), "utf8");
+    expect(swept).not.toContain("confidential");
+    const [platformRecord, otherRecord] = swept
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(platformRecord).toMatchObject({
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "tu-sub",
+            input: {
+              inputSha256: sha256HexOfJson(input),
+              inputBytes: Buffer.byteLength(JSON.stringify(input)),
+            },
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(otherRecord)).toBe(otherLine);
   });
 
   it("truncates tool input to 500 characters and classifies errored results", () => {

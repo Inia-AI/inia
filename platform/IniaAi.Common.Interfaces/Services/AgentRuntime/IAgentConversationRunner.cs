@@ -55,6 +55,14 @@ public sealed record AgentConversationTurnRequest(string TurnId, string Prompt)
     public bool ResumeSession { get; init; } = true;
 
     /// <summary>
+    /// Whether the turn may call the platform's MCP tools. When it may and the deployment names the
+    /// server (<c>PlatformSettings:AgentRuntime:McpServerUrl</c>), the runner mints one token for the
+    /// turn (<see cref="PlatformMcpToken"/>) and every round of the turn sends it with the server's
+    /// address. A continuation carries the same token: it is never taken from a checkpoint.
+    /// </summary>
+    public bool PlatformTools { get; init; }
+
+    /// <summary>
     /// The consumer's look at each round of the turn that completed: it reads the answer and the
     /// files the agent wrote, and decides whether the agent goes on within the same turn, with a
     /// message of the consumer's own. Null ends the turn on its first answer.

@@ -8,6 +8,10 @@ namespace IniaAi.Application.ReportAgent;
 /// report of run <paramref name="ExecutionId"/>. The caller has checked the turn's token; the
 /// handler checks the arguments and records the change in the request's set.
 /// </summary>
+/// <param name="RefuseNew">
+/// The refusal to return in place of a write when the turn has used its proposals: a repeat still
+/// answers with the item it recorded, and any other call gets this error.
+/// </param>
 public sealed record ProposeParagraphEditCommand(
     string OrganizationId,
     string ExecutionId,
@@ -16,7 +20,8 @@ public sealed record ProposeParagraphEditCommand(
     string BaseSha256,
     string NewText,
     string Explanation,
-    IReadOnlyList<ProposedFigureSource>? Sources) : IRequest<ErrorOr<ProposeParagraphEditResult>>;
+    IReadOnlyList<ProposedFigureSource>? Sources,
+    Error? RefuseNew = null) : IRequest<ErrorOr<ProposeParagraphEditResult>>;
 
 /// <summary>
 /// Where a figure the change adds comes from: a page of a run document
@@ -27,4 +32,6 @@ public sealed record ProposeParagraphEditCommand(
 public sealed record ProposedFigureSource(string Figure, string From, string? Document = null, int? Page = null, string? TurnId = null);
 
 /// <param name="Message">The tool's answer to Inia, starting with OK.</param>
-public sealed record ProposeParagraphEditResult(string SetId, string ItemId, string Message);
+/// <param name="ArgumentsSha256">The sha256 of the call's checked arguments, which the item keeps.</param>
+/// <param name="Repeated">True when the item already held these arguments, so the call wrote nothing.</param>
+public sealed record ProposeParagraphEditResult(string SetId, string ItemId, string Message, string ArgumentsSha256, bool Repeated);

@@ -92,7 +92,8 @@ public sealed partial class ReportAgentToolsTests
         Assert.Contains("USD", proposing, StringComparison.Ordinal);
         Assert.DoesNotContain(ReportAgentTools.PROPOSE_PARAGRAPH_EDIT, explaining, StringComparison.Ordinal);
         Assert.Contains("You cannot change the report", explaining, StringComparison.Ordinal);
-        Assert.Equal(ReportAgentConversationConsumer.SystemPromptFor(ReportAgentTools.Offered), ReportAgentConversationConsumer.SystemPrompt);
+        Assert.Empty(ReportAgentTools.Offered(null));
+        Assert.Equal([ReportAgentTools.PROPOSE_PARAGRAPH_EDIT], ReportAgentTools.Offered("http://api:80/mcp/report-agent"));
     }
 
     private static string Snapshot(ReportAgentTool tool)

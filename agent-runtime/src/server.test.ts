@@ -32,6 +32,7 @@ import {
   DEFAULT_CHAT_BORROW_HEADROOM_SLOTS,
   DEFAULT_CHAT_MAX_SLOTS,
   DEFAULT_CHAT_RESERVED_SLOTS,
+  DEFAULT_LIBREOFFICE_POOL_SIZE,
   DEFAULT_RETAINED_OUTPUT_RESERVATION_BYTES,
   FILES_LISTING_RESIDENT_BYTES,
   MAX_ANSWER_CHARS,
@@ -166,6 +167,7 @@ function testConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
       chatMaxSlots: DEFAULT_CHAT_MAX_SLOTS,
       chatBorrowHeadroomSlots: DEFAULT_CHAT_BORROW_HEADROOM_SLOTS,
     },
+    libreOfficePoolSize: DEFAULT_LIBREOFFICE_POOL_SIZE,
     checkpointRoot: join(TEST_STATE_ROOT, "checkpoints"),
     documentRoot: join(TEST_STATE_ROOT, "documents"),
     subprocessEnv: { PATH: "/usr/bin" },
@@ -5154,12 +5156,17 @@ describe("structured events", () => {
     const uidPool = createUidPool({ baseUid: UID_POOL_BASE, size: 9 });
     uidPool.acquire();
     uidPool.retain(uidPool.acquire());
+    const memoryRoot = mkdtempSync(join(TEST_STATE_ROOT, "memory-"));
+    writeFileSync(join(memoryRoot, "status"), "VmHWM:\t 2048 kB\nVmRSS:\t 1024 kB\n");
     await launch(testConfig(), undefined, {
       metrics,
       uidPool,
       gaugeIntervalMs: 10,
+      memorySources: { procStatusPath: join(memoryRoot, "status"), cgroupDir: memoryRoot },
     });
     await waitFor(() => gauges.has("UidPoolFree"));
+    await waitFor(() => gauges.has("SupervisorRssBytes"));
+    expect(gauges.get("SupervisorRssBytes")).toBe(1024 * 1024);
     expect(gauges.get("UidPoolFree")).toBe(7);
     expect(gauges.get("UidPoolSize")).toBe(9);
     expect(gauges.get("UidPoolRetained")).toBe(1);

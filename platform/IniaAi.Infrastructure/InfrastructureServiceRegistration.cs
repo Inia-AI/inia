@@ -171,6 +171,11 @@ public static class InfrastructureServiceRegistration
             .BindConfiguration(AgentRuntimeSettings.SectionName)
             .ValidateDataAnnotations()
             .ValidateOnStart();
+        _ = services.AddSingleton<IValidateOptions<AgentRuntimeSettings>, McpTokenKeyValidator>();
+        services.TryAddSingleton(TimeProvider.System);
+        _ = services.AddSingleton<IPlatformMcpTokens, PlatformMcpTokens>();
+        _ = services.AddSingleton<InProcessReportAgentToolLocks>();
+        _ = services.AddScoped<IReportAgentToolGate, ReportAgentToolGate>();
 
         _ = services.AddOptions<EditorAgentSettings>()
             .BindConfiguration(EditorAgentSettings.SECTION_NAME)

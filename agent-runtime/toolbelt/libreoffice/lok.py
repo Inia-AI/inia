@@ -15,12 +15,15 @@ and never starts that pipe (desktop/source/lib/init.cxx calls RequestHandler::En
 
 import argparse
 import ctypes
+import fcntl
+import io
 import json
 import math
 import os
 import re
 import resource
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -32,6 +35,35 @@ from pathlib import Path
 PROGRAM_DIR = "/usr/lib/libreoffice/program"
 MERGED_LIB = "libmergedlo.so"
 SOFFICE_REAL = f"{PROGRAM_DIR}/soffice.real"
+
+BYTES_PER_MB = 1024 * 1024
+# The largest report workbook measured is 0.9 MB, unpacks to 6.8 MB and has 113 parts (ADR 0172).
+MAX_PACKAGE_MB = 20
+MAX_UNCOMPRESSED_MB = 100
+MAX_PACKAGE_PARTS = 1000
+# Every LibreOffice call in a run goes through a pool the runtime sizes for the whole container: the
+# directory the variable names holds one slot file per process, and a call holds one by flock while
+# it runs (ADR 0172). src/libreoffice-pool.ts writes the files; src/toolbelt.test.ts checks the
+# names here agree with it.
+POOL_ENV = "LIBREOFFICE_SLOTS"
+SLOT_PREFIX = "slot-"
+POOL_WAIT_SECONDS = 60
+POOL_POLL_SECONDS = 0.1
+# A fresh process per call, under this much data memory. RLIMIT_DATA, not RLIMIT_AS: LibreOffice
+# maps far more address space than it touches. src/config.ts LIBREOFFICE_PROCESS_MEMORY_MIB mirrors it.
+PROCESS_MEMORY_LIMIT_MB = 768
+# A call that runs out of memory runs once more holding this many slots, under this many times the
+# limit: the pool's total memory is unchanged.
+RETRY_SLOTS = 2
+PR_SET_PDEATHSIG = 1
+# The child exits with these after printing its own message, or on running out of memory (LibreOffice
+# failing to start or save on an attempt that is not the last counts as that). Any other ending,
+# LibreOffice's exit on std::bad_alloc or a signal included, is reported by the parent as memory.
+CHILD_REPORTED = 70
+CHILD_OUT_OF_MEMORY = 71
+# libxml2's XML_ERR_NO_MEMORY, which lxml raises as an XMLSyntaxError when an allocation fails.
+XML_ERR_NO_MEMORY = 2
+LXML_MODULE = "lxml.etree"
 
 # Calc's load-time recalculation setting: 0 always, 1 never (ScRecalcOptions). None keeps
 # LibreOffice's own default, so a conversion behaves exactly as soffice --convert-to does.
@@ -93,6 +125,11 @@ def peak_rss_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
+class LibreOfficeFailed(RuntimeError):
+    """LibreOffice could not start or save. Short of memory it fails this way too (a save reports a
+    write error), so a call that fails like this is given the retry with more memory first."""
+
+
 class Scratch:
     """One private directory under /tmp for the profile, LibreOffice's temp files and copies.
 
@@ -132,7 +169,7 @@ class Office:
         hook.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
         self.handle = hook(PROGRAM_DIR.encode(), profile.as_uri().encode())
         if not self.handle:
-            raise RuntimeError("LibreOffice did not start")
+            raise LibreOfficeFailed("LibreOffice did not start")
         self._class = ctypes.cast(ctypes.cast(self.handle, ctypes.POINTER(ctypes.c_void_p))[0],
                                   ctypes.POINTER(ctypes.c_void_p))
 
@@ -171,7 +208,7 @@ class Document:
     def save_as(self, path: Path, fmt: str, options: str = "") -> None:
         save = self._fn("saveAs", ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p)
         if not save(self.handle, path.resolve().as_uri().encode(), fmt.encode(), options.encode()):
-            raise RuntimeError(f"could not save {path.name} as {fmt}: {self.office.error()}")
+            raise LibreOfficeFailed(f"could not save {path.name} as {fmt}: {self.office.error()}")
 
     def close(self) -> None:
         self._fn("destroy", None)(self.handle)
@@ -248,14 +285,28 @@ def sheet_parts(zf: zipfile.ZipFile) -> list[tuple[str, str]]:
     return parts
 
 
+def _stream_xml(source, tag: str):
+    """Each element with the tag, complete, from XML read as a stream: what was read before it, at
+    every level, is dropped, so a large sheet never sits in memory as a whole tree."""
+    for _, element in _etree().iterparse(source, events=("end",), tag=Q + tag):
+        yield element
+        element.clear()
+        for node in [element, *element.iterancestors()]:
+            while node.getprevious() is not None:
+                del node.getparent()[0]
+
+
+def _stream(zf: zipfile.ZipFile, part: str, tag: str):
+    with zf.open(part) as source:
+        yield from _stream_xml(source, tag)
+
+
 def shared_strings(zf: zipfile.ZipFile) -> list[str]:
     if "xl/sharedStrings.xml" not in zf.namelist():
         return []
-    etree = _etree()
-    root = etree.fromstring(zf.read("xl/sharedStrings.xml"))
     return [
         "".join(t.text or "" for t in si.iter(Q + "t") if t.getparent().tag != Q + "rPh")
-        for si in root.iter(Q + "si")
+        for si in _stream(zf, "xl/sharedStrings.xml", "si")
     ]
 
 
@@ -282,12 +333,40 @@ def cell_value(cell, strings: list[str]):
         return text
 
 
+def _style(cell) -> int:
+    return int(cell.get("s", "0"))
+
+
+# The number formats Excel does not write into styles.xml, by numFmtId (ECMA-376 18.8.30).
+BUILTIN_NUMBER_FORMATS = {
+    0: "General", 1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00E+00",
+    12: "# ?/?", 13: "# ??/??", 14: "mm-dd-yy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 18: "h:mm AM/PM",
+    19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 22: "m/d/yy h:mm", 37: "#,##0 ;(#,##0)",
+    38: "#,##0 ;[Red](#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;[Red](#,##0.00)", 45: "mm:ss",
+    46: "[h]:mm:ss", 47: "mmss.0", 48: "##0.0E+0", 49: "@",
+}
+
+
+def number_formats(zf: zipfile.ZipFile) -> list[str]:
+    """The number format code of each cell format, in cellXfs order."""
+    if "xl/styles.xml" not in zf.namelist():
+        return []
+    styles = _etree().fromstring(zf.read("xl/styles.xml"))
+    custom = {int(fmt.get("numFmtId")): fmt.get("formatCode") for fmt in styles.iter(Q + "numFmt")}
+    cell_xfs = styles.find(Q + "cellXfs")
+    codes = []
+    for xf in list(cell_xfs) if cell_xfs is not None else []:
+        number_format = int(xf.get("numFmtId", "0"))
+        codes.append(custom.get(number_format) or BUILTIN_NUMBER_FORMATS.get(number_format, BUILTIN_NUMBER_FORMATS[0]))
+    return codes
+
+
 def formula_cells(path: Path) -> dict[str, dict]:
-    """{sheet: {ref: {"formula": str|None, "value": cached}}} for every cell a formula computes.
+    """{sheet: {ref: {"formula": str|None, "value": cached, "style": int}}} for every cell a formula
+    computes.
 
     A shared formula's child cells carry the master's text, moved by their offset from it.
     """
-    etree = _etree()
     out: dict[str, dict] = {}
     with zipfile.ZipFile(path) as zf:
         strings = shared_strings(zf)
@@ -295,7 +374,7 @@ def formula_cells(path: Path) -> dict[str, dict]:
             cells = {}
             array_members: set[str] = set()
             shared_masters: dict[str, tuple[str, str]] = {}
-            for cell in etree.fromstring(zf.read(part)).iter(Q + "c"):
+            for cell in _stream(zf, part, "c"):
                 ref = cell.get("r")
                 f = cell.find(Q + "f")
                 if f is not None:
@@ -308,9 +387,9 @@ def formula_cells(path: Path) -> dict[str, dict]:
                         elif f.get("si") in shared_masters:
                             master_ref, master_text = shared_masters[f.get("si")]
                             text = shift_formula(master_text, master_ref, ref)
-                    cells[ref] = {"formula": text, "value": cell_value(cell, strings)}
+                    cells[ref] = {"formula": text, "value": cell_value(cell, strings), "style": _style(cell)}
                 elif ref in array_members:
-                    cells[ref] = {"formula": None, "value": cell_value(cell, strings)}
+                    cells[ref] = {"formula": None, "value": cell_value(cell, strings), "style": _style(cell)}
             out[name] = cells
     return out
 
@@ -393,16 +472,24 @@ def volatile_cells(cells: dict[str, dict]) -> set[str]:
     return {f"{sheet}!{_ref(col, row)}" for sheet, col, row in volatile}
 
 
-def all_values(path: Path) -> dict[str, dict]:
-    etree = _etree()
-    out: dict[str, dict] = {}
+def sheet_values(zf: zipfile.ZipFile, part: str, strings: list[str], refs=None) -> dict:
+    """Every cell's value, or only those of the refs given."""
+    return {
+        cell.get("r"): cell_value(cell, strings)
+        for cell in _stream(zf, part, "c")
+        if refs is None or cell.get("r") in refs
+    }
+
+
+def all_values(path: Path, cells: dict[str, dict]) -> dict[str, dict]:
+    """The value of each formula cell in cells, read from the package at path."""
     with zipfile.ZipFile(path) as zf:
         strings = shared_strings(zf)
-        for name, part in sheet_parts(zf):
-            out[name] = {
-                cell.get("r"): cell_value(cell, strings) for cell in etree.fromstring(zf.read(part)).iter(Q + "c")
-            }
-    return out
+        return {
+            name: sheet_values(zf, part, strings, refs)
+            for name, part in sheet_parts(zf)
+            if (refs := cells.get(name)) is not None
+        }
 
 
 def same(a, b) -> bool:
@@ -453,6 +540,7 @@ def _set_cached(cell, value) -> None:
         v.text = str(value)
 
 
+PARTIAL_SUFFIX = ".partial"
 CALC_CHAIN_PART = "xl/calcChain.xml"
 WORKBOOK_PART = "xl/workbook.xml"
 WORKBOOK_RELS_PART = "xl/_rels/workbook.xml.rels"
@@ -478,23 +566,22 @@ def stale_calc_chain(zf: zipfile.ZipFile, rewritten: dict[str, bytes]) -> bool:
     """
     if CALC_CHAIN_PART not in zf.namelist():
         return False
-    etree = _etree()
 
-    def read(part: str) -> bytes:
-        return rewritten[part] if part in rewritten else zf.read(part)
+    def cells(part: str):
+        if part in rewritten:
+            return _stream_xml(io.BytesIO(rewritten[part]), "c")
+        return _stream(zf, part, "c")
 
-    sheet_ids = {}
-    for sheet in etree.fromstring(read(WORKBOOK_PART)).iter(Q + "sheet"):
-        sheet_ids[sheet.get("sheetId")] = sheet.get("name")
-    parts = dict(sheet_parts(zf))
+    workbook = rewritten.get(WORKBOOK_PART) or zf.read(WORKBOOK_PART)
+    sheet_ids = {sheet.get("sheetId"): sheet.get("name") for sheet in _etree().fromstring(workbook).iter(Q + "sheet")}
     formulas = set()
-    for name, part in parts.items():
-        for cell in etree.fromstring(read(part)).iter(Q + "c"):
+    for name, part in sheet_parts(zf):
+        for cell in cells(part):
             if cell.find(Q + "f") is not None:
                 formulas.add((name, cell.get("r")))
     chained = set()
     sheet_id = None
-    for entry in etree.fromstring(zf.read(CALC_CHAIN_PART)).iter(Q + "c"):
+    for entry in _stream(zf, CALC_CHAIN_PART, "c"):
         sheet_id = entry.get("i", sheet_id)
         chained.add((sheet_ids.get(sheet_id), entry.get("r")))
     return chained != formulas
@@ -527,8 +614,10 @@ def _full_calc_on_load(zf: zipfile.ZipFile) -> bytes | None:
     return _serialise(workbook)
 
 
-def save_package(zf: zipfile.ZipFile, out: Path, changed_parts: dict[str, bytes], full_calc_on_load: bool) -> dict:
-    """Writes the package with the changed parts and every other entry as it is, then replaces out."""
+def save_package(zf: zipfile.ZipFile, out: Path, changed_parts: dict[str, bytes], full_calc_on_load: bool,
+                 replace: bool = True) -> dict:
+    """Writes the package with the changed parts and every other entry as it is to out.partial, then
+    replaces out with it, unless the caller does that last."""
     dropped = []
     if stale_calc_chain(zf, changed_parts):
         changed_parts.update(_without_calc_chain(zf))
@@ -537,7 +626,7 @@ def save_package(zf: zipfile.ZipFile, out: Path, changed_parts: dict[str, bytes]
         workbook = _full_calc_on_load(zf)
         if workbook is not None:
             changed_parts[WORKBOOK_PART] = workbook
-    partial = out.with_name(out.name + ".partial")
+    partial = out.with_name(out.name + PARTIAL_SUFFIX)
     with zipfile.ZipFile(partial, "w") as dst:
         for info in zf.infolist():
             if info.filename in dropped:
@@ -545,11 +634,13 @@ def save_package(zf: zipfile.ZipFile, out: Path, changed_parts: dict[str, bytes]
             data = changed_parts.get(info.filename)
             dst.writestr(info, data if data is not None else zf.read(info.filename),
                          compress_type=info.compress_type)
-    partial.replace(out)
+    if replace:
+        partial.replace(out)
     return {"partsRewritten": sorted(changed_parts), "partsDropped": dropped}
 
 
-def write_back(original: Path, computed: dict[str, dict], out: Path, full_calc_on_load: bool) -> dict:
+def write_back(original: Path, computed: dict[str, dict], out: Path, full_calc_on_load: bool,
+               replace: bool = True) -> dict:
     etree = _etree()
     changed_parts: dict[str, bytes] = {}
     written = 0
@@ -569,7 +660,7 @@ def write_back(original: Path, computed: dict[str, dict], out: Path, full_calc_o
                     touched = True
             if touched:
                 changed_parts[part] = _serialise(root)
-        return {"cellsWritten": written, **save_package(zf, out, changed_parts, full_calc_on_load)}
+        return {"cellsWritten": written, **save_package(zf, out, changed_parts, full_calc_on_load, replace)}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -686,6 +777,125 @@ def check_formula(edit: Edit) -> None:
         )
 
 
+# Excel stores a function newer than the 2007 file format with a prefix and shows #NAME? for the bare
+# name. This is the future-function list of [MS-XLSX] 2.2.2.3, as Microsoft published it in April
+# 2024, plus the functions it leaves out whose prefix a file Excel saved shows: ARRAYTOTEXT,
+# GROUPBY, PERCENTOF, PIVOTBY, REGEXEXTRACT, REGEXREPLACE, REGEXTEST, TRIMRANGE, VALUETOTEXT and
+# XMATCH. ECMA.CEILING, ISO.CEILING, NETWORKDAYS.INTL and WORKDAY.INTL are stored bare and are not here.
+FUTURE_FUNCTIONS = """
+ACOT ACOTH AGGREGATE ARABIC BASE BETA.DIST BETA.INV BINOM.DIST BINOM.DIST.RANGE BINOM.INV BITAND BITLSHIFT
+BITOR BITRSHIFT BITXOR BYCOL BYROW CEILING.MATH CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT CHISQ.INV
+CHISQ.INV.RT CHISQ.TEST CHOOSECOLS CHOOSEROWS COMBINA CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH
+COVARIANCE.P COVARIANCE.S CSC CSCH DAYS DECIMAL DROP ERF.PRECISE ERFC.PRECISE EXPAND EXPON.DIST F.DIST
+F.DIST.RT F.INV F.INV.RT F.TEST FIELDVALUE FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS
+FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR FORMULATEXT GAMMA
+GAMMA.DIST GAMMA.INV GAMMALN.PRECISE GAUSS HSTACK HYPGEOM.DIST IFNA IFS IMCOSH IMCOT IMCSC IMCSCH IMSEC
+IMSECH IMSINH IMTAN ISFORMULA ISOMITTED ISOWEEKNUM LAMBDA LET LOGNORM.DIST LOGNORM.INV MAKEARRAY MAP
+MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT NEGBINOM.DIST NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV
+NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC PERCENTRANK.EXC PERCENTRANK.INC PERMUTATIONA PHI
+POISSON.DIST PQSOURCE PYTHON_STR PYTHON_TYPE PYTHON_TYPENAME QUARTILE.EXC QUARTILE.INC QUERYSTRING
+RANDARRAY RANK.AVG RANK.EQ REDUCE RRI SCAN SEC SECH SEQUENCE SHEET SHEETS SKEW.P SORTBY STDEV.P STDEV.S
+SWITCH T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST TAKE TEXTAFTER TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL
+TOROW UNICHAR UNICODE UNIQUE VAR.P VAR.S VSTACK WEBSERVICE WEIBULL.DIST WRAPCOLS WRAPROWS XLOOKUP XMATCH
+XOR Z.TEST
+ARRAYTOTEXT GROUPBY PERCENTOF PIVOTBY REGEXEXTRACT REGEXREPLACE REGEXTEST TRIMRANGE VALUETOTEXT
+"""
+FUTURE_FUNCTION_PREFIX = "_xlfn."
+WORKSHEET_ONLY_PREFIX = "_xlfn._xlws."
+PARAMETER_PREFIX = "_xlpm."
+STORED_FUNCTION_NAMES = {
+    **{name: FUTURE_FUNCTION_PREFIX + name for name in FUTURE_FUNCTIONS.split()},
+    "FILTER": WORKSHEET_ONLY_PREFIX + "FILTER",
+    "SORT": WORKSHEET_ONLY_PREFIX + "SORT",
+}
+# Every argument of LAMBDA but its last names a parameter; of LET, the 1st, 3rd, 5th... but its last.
+PARAMETER_FUNCTIONS = {"LET", "LAMBDA"}
+# A spill reference, B1# or Sheet1!B1#, which Excel stores as _xlfn.ANCHORARRAY(B1).
+SPILL_REFERENCE = re.compile(
+    r"(?<![A-Za-z0-9_.\]])((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?(\$?[A-Za-z]{1,3}\$?[0-9]+)#"
+)
+# One token of a formula: a string literal, a quoted sheet name, a structured reference, a number, a
+# name, or any single other character.
+FORMULA_TOKEN = re.compile(
+    r'(?P<string>"(?:[^"]|"")*")|(?P<sheet>\'(?:[^\']|\'\')*\')|(?P<bracket>\[(?:[^\[\]]|\[[^\[\]]*\])*\])'
+    r"|(?P<number>[0-9]+\.?[0-9]*(?:[eE][+-]?[0-9]+)?)|(?P<name>[A-Za-z_\\][A-Za-z0-9_.?\\]*)|(?P<other>.)",
+    re.S,
+)
+
+
+def _call_arguments(tokens: list[list[str]], open_index: int) -> tuple[list[list[int]], int]:
+    """The token indices of each argument of the call whose ( is at open_index, and its ) index."""
+    depth = 0
+    arguments: list[list[int]] = [[]]
+    for index in range(open_index + 1, len(tokens)):
+        kind, text = tokens[index]
+        if kind == "other" and text in "({":
+            depth += 1
+        elif kind == "other" and text in ")}":
+            if depth == 0:
+                return arguments, index
+            depth -= 1
+        elif kind == "other" and text == "," and depth == 0:
+            arguments.append([])
+            continue
+        arguments[-1].append(index)
+    return arguments, len(tokens)
+
+
+def stored_formula(formula: str) -> str:
+    """The formula as Excel stores it: each function on the list with its prefix, and the parameter
+    names of LET and LAMBDA with _xlpm. String literals, sheet names and table columns keep their text."""
+    pieces = STRING_LITERAL.split(formula)
+    literals = STRING_LITERAL.findall(formula)
+    spilled = SPILL_REFERENCE.sub(r"_xlfn.ANCHORARRAY(\1\2)", pieces[0])
+    for literal, piece in zip(literals, pieces[1:]):
+        spilled += literal + SPILL_REFERENCE.sub(r"_xlfn.ANCHORARRAY(\1\2)", piece)
+    tokens = [[match.lastgroup, match.group()] for match in FORMULA_TOKEN.finditer(spilled)]
+
+    def following(index: int) -> list[str] | None:
+        return tokens[index + 1] if index + 1 < len(tokens) else None
+
+    def qualified(index: int) -> bool:
+        return index > 0 and tokens[index - 1][1] == "!"
+
+    def is_call(index: int) -> bool:
+        return tokens[index][0] == "name" and following(index) == ["other", "("] and not qualified(index)
+
+    # A sheet name (Data!A1) or a table name (Table1[Col]) is never a parameter, whatever it is called.
+    def names_sheet_or_table(index: int) -> bool:
+        after = following(index)
+        return after is not None and (after == ["other", "!"] or after[0] == "bracket")
+
+    scopes: list[tuple[set[str], int, int]] = []
+    for index in range(len(tokens)):
+        if not is_call(index):
+            continue
+        name = tokens[index][1].upper()
+        if name in PARAMETER_FUNCTIONS:
+            arguments, close = _call_arguments(tokens, index + 1)
+            declared = arguments[:-1] if name == "LAMBDA" else arguments[:-1:2]
+            names = set()
+            for argument in declared:
+                words = [tokens[i] for i in argument if tokens[i][1].strip()]
+                if len(words) == 1 and words[0][0] == "name" and not words[0][1].startswith(PARAMETER_PREFIX):
+                    names.add(words[0][1].upper())
+            scopes.append((names, index + 2, close))
+        if name in STORED_FUNCTION_NAMES:
+            tokens[index][1] = STORED_FUNCTION_NAMES[name]
+    for names, start, end in scopes:
+        for index in range(start, end):
+            kind, text = tokens[index]
+            if (
+                kind == "name"
+                and text.upper() in names
+                and not qualified(index)
+                and not is_call(index)
+                and not names_sheet_or_table(index)
+            ):
+                tokens[index][1] = PARAMETER_PREFIX + text
+    return "".join(text for _, text in tokens)
+
+
 def _locked_styles(zf: zipfile.ZipFile) -> list[bool]:
     """Whether each cell format locks its cell; a format with no protection setting locks it."""
     if "xl/styles.xml" not in zf.namelist():
@@ -757,6 +967,7 @@ class SheetEditor:
         protection = self.root.find(Q + "sheetProtection")
         self.protected = protection is not None and protection.get("sheet") in ("1", "true")
         self.headers = _table_headers(zf, part)
+        self.lists = _list_validations(self.root)
         self.merges = []
         for merge in self.root.iter(Q + "mergeCell"):
             if merge.get("ref"):
@@ -927,6 +1138,114 @@ class SheetEditor:
         return cell
 
 
+NS_X14 = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+NS_XM = "http://schemas.microsoft.com/office/excel/2006/main"
+LIST_VALIDATION = "list"
+MAX_LISTED_VALUES = 50
+RANGE_SOURCE = re.compile(
+    r"^(?:(?P<sheet>'(?:[^']|'')+'|[^'!]+)!)?\$?(?P<c1>[A-Za-z]{1,3})\$?(?P<r1>[0-9]+)"
+    r"(?::\$?(?P<c2>[A-Za-z]{1,3})\$?(?P<r2>[0-9]+))?$"
+)
+
+
+def _list_validations(sheet) -> list[tuple[list[tuple[int, int, int, int]], str]]:
+    """(ranges, source) of every list validation on the sheet, in dataValidations and in the x14
+    extension, where Excel writes a list whose source is on another sheet."""
+    found = []
+    for validation in sheet.iter(Q + "dataValidation"):
+        source = validation.find(Q + "formula1")
+        if validation.get("type") == LIST_VALIDATION and source is not None and validation.get("sqref"):
+            found.append((validation.get("sqref"), source.text or ""))
+    for validation in sheet.iter("{%s}dataValidation" % NS_X14):
+        source = validation.find("{%s}formula1/{%s}f" % (NS_X14, NS_XM))
+        sqref = validation.find("{%s}sqref" % NS_XM)
+        if validation.get("type") == LIST_VALIDATION and source is not None and sqref is not None and sqref.text:
+            found.append((sqref.text, source.text or ""))
+    return [([_bounds(span) for span in sqref.split()], source.strip()) for sqref, source in found]
+
+
+def _comparable(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return value
+    text = str(value).strip()
+    return float(text) if NUMBER.match(text) else text.casefold()
+
+
+class ListSources:
+    """Reads the allowed values of a list validation: an inline list, a range, or a defined name
+    that refers to a range. Anything else (OFFSET, INDIRECT, another formula) is not read."""
+
+    def __init__(self, zf: zipfile.ZipFile, parts: dict[str, tuple[str, str]], strings: list[str]):
+        self.zf = zf
+        self.parts = parts
+        self.strings = strings
+        self.sheets: dict[str, dict] = {}
+        self.allowed_by_source: dict[tuple[str, str], list | None] = {}
+        workbook = _etree().fromstring(zf.read(WORKBOOK_PART))
+        sheet_names = [sheet.get("name") for sheet in workbook.iter(Q + "sheet")]
+        self.names: dict[tuple[str, str | None], str] = {}
+        for defined in workbook.iter(Q + "definedName"):
+            local = defined.get("localSheetId")
+            scope = sheet_names[int(local)].lower() if local is not None and int(local) < len(sheet_names) else None
+            self.names[(defined.get("name", "").lower(), scope)] = (defined.text or "").strip()
+
+    def _cells(self, sheet: str) -> dict:
+        if sheet not in self.sheets:
+            self.sheets[sheet] = sheet_values(self.zf, self.parts[sheet][1], self.strings)
+        return self.sheets[sheet]
+
+    def allowed(self, source: str, own_sheet: str) -> list | None:
+        key = (source, own_sheet.lower())
+        if key not in self.allowed_by_source:
+            self.allowed_by_source[key] = self._read(source, own_sheet)
+        return self.allowed_by_source[key]
+
+    def _read(self, source: str, own_sheet: str) -> list | None:
+        if source.startswith('"') and source.endswith('"') and len(source) > 1:
+            return [item.strip() for item in source[1:-1].replace('""', '"').split(",")]
+        source = source.lstrip("=")
+        named = self.names.get((source.lower(), own_sheet.lower())) or self.names.get((source.lower(), None))
+        match = RANGE_SOURCE.match(named or source)
+        if match is None:
+            return None
+        sheet = _unquote_sheet(match["sheet"]).lower() if match["sheet"] else own_sheet.lower()
+        if sheet not in self.parts:
+            return None
+        span = f"{match['c1']}{match['r1']}" + (f":{match['c2']}{match['r2']}" if match["c2"] else "")
+        c1, r1, c2, r2 = _bounds(span.upper())
+        filled = []
+        for ref, value in self._cells(sheet).items():
+            col, row = _col_row(ref)
+            if c1 <= col <= c2 and r1 <= row <= r2 and value not in (None, ""):
+                filled.append(((row, col), value))
+        return [value for _, value in sorted(filled, key=lambda entry: entry[0])]
+
+    def warning(self, editor: "SheetEditor", edit: Edit) -> dict | None:
+        if edit.kind != "value" or edit.value is None:
+            return None
+        col, row = _col_row(edit.ref)
+        for ranges, source in editor.lists:
+            if not any(c1 <= col <= c2 and r1 <= row <= r2 for c1, r1, c2, r2 in ranges):
+                continue
+            allowed = self.allowed(source, editor.name)
+            if allowed is None:
+                return {
+                    "cell": edit.cell, "value": jsonable(edit.value), "listSource": source,
+                    "message": "the cell has a list of allowed values this tool cannot read, so the value was not checked",
+                }
+            if _comparable(edit.value) in [_comparable(item) for item in allowed]:
+                return None
+            return {
+                "cell": edit.cell, "value": jsonable(edit.value),
+                "allowed": [jsonable(item) for item in allowed[:MAX_LISTED_VALUES]],
+                "message": "the value is not in the cell's list of allowed values; it was written, and Excel keeps it, "
+                           "though the analyst could not have typed it",
+            }
+        return None
+
+
 def edit_workbook(original: Path, edits: list[Edit], out: Path, full_calc_on_load: bool) -> dict:
     seen = set()
     for edit in edits:
@@ -936,6 +1255,12 @@ def edit_workbook(original: Path, edits: list[Edit], out: Path, full_calc_on_loa
         seen.add(key)
         if edit.kind == "formula":
             check_formula(edit)
+            edit.value = stored_formula(edit.value)
+            if len(edit.value) > MAX_FORMULA_LENGTH:
+                raise RuntimeError(
+                    f"{edit.cell}: the formula, with the prefixes Excel stores, is longer than Excel's "
+                    f"{MAX_FORMULA_LENGTH} characters"
+                )
         elif isinstance(edit.value, str) and len(edit.value) > MAX_CELL_TEXT:
             raise RuntimeError(f"{edit.cell}: the text is longer than Excel's {MAX_CELL_TEXT} characters in a cell")
     if out.suffix.lower() != original.suffix.lower():
@@ -956,9 +1281,13 @@ def edit_workbook(original: Path, edits: list[Edit], out: Path, full_calc_on_loa
                 editors[part] = SheetEditor(zf, name, part, locked_styles)
             editors[part].check(edit)
             checked.append((editors[part], edit))
+        warnings = []
+        if any(editor.lists for editor in editors.values()):
+            lists = ListSources(zf, parts, strings)
+            warnings = [warning for editor, edit in checked if (warning := lists.warning(editor, edit)) is not None]
         report = [editor.apply(edit, strings) for editor, edit in checked]
         changed_parts = {part: _serialise(editor.root) for part, editor in editors.items()}
-        return {"edits": report, **save_package(zf, out, changed_parts, full_calc_on_load)}
+        return {"edits": report, "warnings": warnings, **save_package(zf, out, changed_parts, full_calc_on_load)}
 
 
 class _EditOption(argparse.Action):
@@ -1017,13 +1346,16 @@ def prepare_copy(source: Path, dest: Path) -> int:
     return rewrites
 
 
+RECALCULATED_NAME = "recalculated.xlsx"
+
+
 def recalculate(office: Office, workbook: Path, scratch: Path) -> tuple[Path, dict]:
     t0 = time.monotonic()
     copy = scratch / workbook.name
     rewrites = prepare_copy(workbook, copy)
     doc = office.load(copy)
     t1 = time.monotonic()
-    out = scratch / "recalculated.xlsx"
+    out = scratch / RECALCULATED_NAME
     doc.save_as(out, "xlsx")
     t2 = time.monotonic()
     doc.close()
@@ -1033,7 +1365,8 @@ def recalculate(office: Office, workbook: Path, scratch: Path) -> tuple[Path, di
     return out, timings
 
 
-def diff(before: dict[str, dict], after: dict[str, dict], cells: dict[str, dict], volatile: set[str]) -> list[dict]:
+def diff(before: dict[str, dict], after: dict[str, dict], cells: dict[str, dict], volatile: set[str],
+         format_of) -> list[dict]:
     changes = []
     for sheet, refs in cells.items():
         for ref in refs:
@@ -1042,26 +1375,47 @@ def diff(before: dict[str, dict], after: dict[str, dict], cells: dict[str, dict]
             old = before.get(sheet, {}).get(ref)
             new = after.get(sheet, {}).get(ref)
             if not same(old, new):
-                changes.append({"cell": f"{sheet}!{ref}", "before": jsonable(old), "after": jsonable(new)})
+                changes.append({
+                    "cell": f"{sheet}!{ref}", "before": jsonable(old), "after": jsonable(new),
+                    "format": format_of(sheet, ref),
+                })
     return changes
 
 
+def _package_limit_reason(zf: zipfile.ZipFile) -> str | None:
+    """Read from the zip directory alone, so a zip bomb is refused before any part is decompressed."""
+    parts = zf.infolist()
+    if len(parts) > MAX_PACKAGE_PARTS:
+        return f"the package has {len(parts)} parts, over the limit of {MAX_PACKAGE_PARTS} for a workbook"
+    uncompressed = sum(info.file_size for info in parts)
+    if uncompressed > MAX_UNCOMPRESSED_MB * BYTES_PER_MB:
+        return (
+            f"the package unpacks to {uncompressed / BYTES_PER_MB:.1f} MB, over the limit of "
+            f"{MAX_UNCOMPRESSED_MB} MB for a workbook"
+        )
+    return None
+
+
 def require_package(path: Path) -> None:
-    """A workbook this tool can read back: an OOXML spreadsheet package, checked before LibreOffice
-    sees it, because LibreOffice opens a text file or a damaged zip as something else."""
+    """A workbook this tool can read back: an OOXML spreadsheet package within the size limits,
+    checked before LibreOffice or a parser sees it, because LibreOffice opens a text file or a
+    damaged zip as something else."""
     reason = None
     if not path.exists():
         reason = "no such file"
     elif not path.is_file():
         reason = "not a regular file"
+    elif (size := path.stat().st_size) > MAX_PACKAGE_MB * BYTES_PER_MB:
+        reason = f"the file is {size / BYTES_PER_MB:.1f} MB, over the limit of {MAX_PACKAGE_MB} MB for a workbook"
     elif not zipfile.is_zipfile(path):
         reason = "not an .xlsx or .xlsm package (damaged, truncated or another format)"
     else:
         try:
             with zipfile.ZipFile(path) as zf:
-                if WORKBOOK_PART not in zf.namelist():
+                reason = _package_limit_reason(zf)
+                if reason is None and WORKBOOK_PART not in zf.namelist():
                     reason = "not an .xlsx or .xlsm package (no xl/workbook.xml)"
-                elif zf.testzip() is not None:
+                elif reason is None and zf.testzip() is not None:
                     reason = "the package is damaged"
         except (zipfile.BadZipFile, OSError) as exc:
             reason = f"the package is damaged ({exc})"
@@ -1069,45 +1423,259 @@ def require_package(path: Path) -> None:
         raise RuntimeError(f"could not open {path.name}: {reason}")
 
 
-def cmd_recalc(args, scratch: Scratch) -> int:
+def stopped_message(tool: str, detail: str, limit_mb: int) -> str:
+    return (
+        f"{tool}: LibreOffice stopped before it finished ({detail}): the file needs more than the "
+        f"{limit_mb} MB of memory a LibreOffice call may use, so it cannot be processed here"
+    )
+
+
+def out_of_memory(exc: Exception) -> bool:
+    """Python's MemoryError, or libxml2 refusing a document because an allocation failed."""
+    return isinstance(exc, MemoryError) or (
+        isinstance(exc, SyntaxError) and type(exc).__module__ == LXML_MODULE and getattr(exc, "code", None) == XML_ERR_NO_MEMORY
+    )
+
+
+class PoolBusy(RuntimeError):
+    """No slot came free within the wait."""
+
+
+def pool_slots() -> list[Path] | None:
+    """The slot files of the runtime's pool in order, or None outside a run, where there is none."""
+    directory = os.environ.get(POOL_ENV)
+    if not directory:
+        return None
+    return sorted(path for path in Path(directory).iterdir() if path.name.startswith(SLOT_PREFIX))
+
+
+def take_slots(count: int) -> tuple[list[int], float]:
+    """Holds count slots of the runtime's pool until this process exits, and returns their descriptors
+    and the seconds waited. One slot is any free one. Several are taken in file order and each is
+    kept once held: a call wanting one slot never waits while holding one, so the calls that want
+    several queue on the first file and never block each other."""
+    slots = pool_slots()
+    if slots is None:
+        return [], 0.0
+    descriptors = [os.open(slot, os.O_RDONLY | os.O_NOFOLLOW) for slot in slots]
+    wanted = descriptors if count == 1 else descriptors[:count]
+    held: list[int] = []
     started = time.monotonic()
-    workbook = Path(args.workbook)
-    require_package(workbook)
+    while True:
+        for descriptor in wanted:
+            if descriptor in held:
+                continue
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if count > 1:
+                    break
+                continue
+            held.append(descriptor)
+            if len(held) == count:
+                for other in descriptors:
+                    if other not in held:
+                        os.close(other)
+                return held, round(time.monotonic() - started, 3)
+        if time.monotonic() - started >= POOL_WAIT_SECONDS:
+            for descriptor in descriptors:
+                os.close(descriptor)
+            raise PoolBusy(
+                f"LibreOffice is busy: the {len(slots)} LibreOffice calls this runtime runs at once have not "
+                f"finished in {POOL_WAIT_SECONDS} seconds; run this again in a minute"
+            )
+        time.sleep(POOL_POLL_SECONDS)
+
+
+@dataclass
+class Attempt:
+    """One try at a call: its own scratch directory, the seconds it waited for slots, the data limit
+    its processes run under, and whether a failure is reported here or left to a retry."""
+
+    scratch: "Scratch"
+    waited: float
+    limit_mb: int
+    last: bool
+
+
+def run_child(tool: str, phase, attempt: Attempt) -> int:
+    """Runs phase(attempt) in a fresh child process under the attempt's data limit and returns its
+    exit code."""
+    parent = os.getpid()
+    pid = os.fork()
+    if pid == 0:
+        ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
+        if os.getppid() != parent:
+            os._exit(1)
+        limit = attempt.limit_mb * BYTES_PER_MB
+        resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
+        try:
+            code = CHILD_REPORTED if phase(attempt) else 0
+        except Exception as exc:
+            if out_of_memory(exc) or (isinstance(exc, LibreOfficeFailed) and not attempt.last):
+                code = CHILD_OUT_OF_MEMORY
+            else:
+                print(f"{tool}: {exc}", file=sys.stderr)
+                code = CHILD_REPORTED
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+
+
+def run_attempt(tool: str, phases: list, waited: float, limit_mb: int, last: bool) -> int:
+    """Runs the phases one after another, each in its own process, so the memory LibreOffice keeps
+    until it exits is given back before the next phase reads what it wrote."""
+    attempt = Attempt(Scratch(), waited, limit_mb, last)
+    try:
+        for phase in phases:
+            code = run_child(tool, phase, attempt)
+            if code != 0:
+                return code
+        return 0
+    finally:
+        attempt.scratch.remove()
+
+
+def ending(code: int) -> str:
+    return "out of memory" if code == CHILD_OUT_OF_MEMORY else f"signal {-code}" if code < 0 else f"exit status {code}"
+
+
+def run_in_pool(tool: str, phases: list, outputs: list[str]) -> int:
+    """Runs a LibreOffice call once a pool slot is free, under the memory limit. A call that runs out
+    of memory, or whose LibreOffice could not start or save (how it fails short of memory), runs once
+    more holding two slots under twice the limit, so the pool's memory stays what the runtime
+    budgets and small files never pay for it. This process removes half-written outputs and reports
+    a call that still fails."""
+    held, waited = take_slots(1)
+    limit_mb = PROCESS_MEMORY_LIMIT_MB
+    code = run_attempt(tool, phases, waited, limit_mb, last=False)
+    if code not in (0, CHILD_REPORTED):
+        for descriptor in held:
+            os.close(descriptor)
+        first = (code, limit_mb)
+        try:
+            held, waited_again = take_slots(RETRY_SLOTS)
+        except PoolBusy:
+            code, limit_mb = first
+        else:
+            limit_mb = RETRY_SLOTS * PROCESS_MEMORY_LIMIT_MB
+            code = run_attempt(tool, phases, waited + waited_again, limit_mb, last=True)
+    if code == 0:
+        return 0
+    for output in outputs:
+        Path(output + PARTIAL_SUFFIX).unlink(missing_ok=True)
+    if code != CHILD_REPORTED:
+        print(stopped_message(tool, ending(code), limit_mb), file=sys.stderr, flush=True)
+    return 1
+
+
+def check_recalc_inputs(args) -> None:
+    """Everything that can be refused before LibreOffice starts, so only LibreOffice's own failures
+    happen under the memory limit."""
+    require_package(Path(args.workbook))
     if args.baseline:
         require_package(Path(args.baseline))
-    office = Office(scratch, RECALC_ALWAYS)
+    for output in (args.json, args.write_back):
+        if output and not Path(output).resolve().parent.is_dir():
+            raise RuntimeError(f"cannot write {output}: its folder does not exist")
+
+
+REPORT_LISTS = ("changes", "errors", "values", "volatile", "newErrors", "uncalculated")
+
+
+RECALCULATED_DIR = "after"
+BASELINE_DIR = "before"
+ENGINE_REPORT = "engine.json"
+
+
+def recalc_engine(args, attempt: Attempt) -> int:
+    """The first phase: LibreOffice alone recalculates the workbook, and the baseline, into copies in
+    the attempt's scratch directory, then its process exits and gives back what LibreOffice held."""
+    started = time.monotonic()
+    office = Office(attempt.scratch, RECALC_ALWAYS)
     booted = time.monotonic()
-    recalculated, timings = recalculate(office, workbook, scratch.dir("after"))
+    _, timings = recalculate(office, Path(args.workbook), attempt.scratch.dir(RECALCULATED_DIR))
+    if args.baseline:
+        recalculate(office, Path(args.baseline), attempt.scratch.dir(BASELINE_DIR))
+    engine = {"engine": office.version(), "started": started, "bootSeconds": round(booted - started, 3), **timings,
+              "peakRssMb": round(peak_rss_mb(), 1)}
+    (attempt.scratch.root / ENGINE_REPORT).write_text(json.dumps(engine))
+    return 0
+
+
+def recalc_report(args, attempt: Attempt) -> int:
+    """The second phase: reads the copies, lists what moved and writes the results back, with no
+    LibreOffice in its process."""
+    engine = json.loads((attempt.scratch.root / ENGINE_REPORT).read_text())
+    started = engine.pop("started")
+    engine_peak = engine.pop("peakRssMb")
+    workbook = Path(args.workbook)
+    recalculated = attempt.scratch.root / RECALCULATED_DIR / RECALCULATED_NAME
     cells = formula_cells(workbook)
     volatile = volatile_cells(cells)
-    computed = all_values(recalculated)
+    computed = all_values(recalculated, cells)
+    with zipfile.ZipFile(workbook) as zf:
+        formats = number_formats(zf)
+
+    def format_of(sheet: str, ref: str) -> str:
+        style = cells[sheet][ref]["style"]
+        return formats[style] if style < len(formats) else BUILTIN_NUMBER_FORMATS[0]
+
     report = {
-        "engine": office.version(),
+        "engine": engine.pop("engine"),
         "workbook": workbook.name,
         "formulaCells": sum(len(refs) for refs in cells.values()),
-        "bootSeconds": round(booted - started, 3),
-        **timings,
+        "poolWaitSeconds": attempt.waited,
+        "memoryLimitMb": attempt.limit_mb,
+        **engine,
     }
     if args.baseline:
-        baseline, _ = recalculate(office, Path(args.baseline), scratch.dir("before"))
-        before = all_values(baseline)
+        before = all_values(attempt.scratch.root / BASELINE_DIR / RECALCULATED_NAME, cells)
         report["comparedWith"] = "the baseline workbook, recalculated by the same engine"
     else:
         before = {sheet: {ref: c["value"] for ref, c in refs.items()} for sheet, refs in cells.items()}
         report["comparedWith"] = "the values stored in the workbook"
-    changes = diff(before, computed, cells, volatile)
+    changes = diff(before, computed, cells, volatile, format_of)
     report["changed"] = len(changes)
     report["changes"] = changes[: args.limit]
     report["volatileCells"] = len(volatile)
     report["volatile"] = sorted(volatile)[: args.limit]
     errors = [
-        {"cell": f"{sheet}!{ref}", "value": computed[sheet][ref]["error"]}
+        {"cell": f"{sheet}!{ref}", "value": computed[sheet][ref]["error"], "format": format_of(sheet, ref)}
         for sheet, refs in cells.items()
         for ref in refs
         if isinstance(computed.get(sheet, {}).get(ref), dict)
     ]
     report["errorCells"] = len(errors)
     report["errors"] = errors[: args.limit]
+    uncalculated = set()
+    if args.baseline:
+        new_errors = [
+            {"cell": change["cell"], "value": change["after"]["error"], "format": change["format"]}
+            for change in changes
+            if isinstance(change["after"], dict) and not isinstance(change["before"], dict)
+        ]
+        report["newErrors"] = new_errors[: args.limit]
+        # A stored number LibreOffice cannot reproduce in either workbook: a function it lacks, or
+        # one it calculates differently. Excel's number stays; the cell is named, not its dependants.
+        unverified = [
+            {
+                "cell": f"{sheet}!{ref}",
+                "value": jsonable(cell["value"]),
+                "calculated": computed[sheet][ref]["error"],
+                "format": format_of(sheet, ref),
+            }
+            for sheet, refs in cells.items()
+            for ref, cell in refs.items()
+            if f"{sheet}!{ref}" not in volatile
+            and isinstance(cell["value"], float)
+            and isinstance(computed.get(sheet, {}).get(ref), dict)
+            and isinstance(before.get(sheet, {}).get(ref), dict)
+        ]
+        uncalculated = {entry["cell"] for entry in unverified}
+        report["uncalculatedCells"] = len(unverified)
+        report["uncalculated"] = unverified[: args.limit]
     if args.values:
         report["values"] = {
             sheet: {ref: jsonable(computed.get(sheet, {}).get(ref)) for ref in refs} for sheet, refs in cells.items()
@@ -1121,7 +1689,7 @@ def cmd_recalc(args, scratch: Scratch) -> int:
         def refresh(sheet: str, ref: str) -> bool:
             if cells[sheet][ref]["value"] is None:
                 return True
-            if f"{sheet}!{ref}" in volatile:
+            if f"{sheet}!{ref}" in volatile or f"{sheet}!{ref}" in uncalculated:
                 return False
             return not args.baseline or f"{sheet}!{ref}" in moved
 
@@ -1129,13 +1697,20 @@ def cmd_recalc(args, scratch: Scratch) -> int:
             sheet: {ref: computed.get(sheet, {}).get(ref) for ref in refs if refresh(sheet, ref)}
             for sheet, refs in cells.items()
         }
-        report["writeBack"] = write_back(workbook, selected, Path(args.write_back), args.full_calc_on_load)
+        report["writeBack"] = write_back(
+            workbook, selected, Path(args.write_back), args.full_calc_on_load, replace=False
+        )
     report["totalSeconds"] = round(time.monotonic() - started, 3)
-    report["peakRssMb"] = round(peak_rss_mb(), 1)
+    report["peakRssMb"] = max(engine_peak, round(peak_rss_mb(), 1))
     text = json.dumps(report, indent=1, ensure_ascii=False)
+    # Every output is complete before any takes its name, so a call that stops leaves none.
     if args.json:
-        Path(args.json).write_text(text)
-        print(json.dumps({k: v for k, v in report.items() if k not in ("changes", "errors", "values", "volatile")}))
+        Path(args.json + PARTIAL_SUFFIX).write_text(text)
+    if args.write_back:
+        Path(args.write_back + PARTIAL_SUFFIX).replace(args.write_back)
+    if args.json:
+        Path(args.json + PARTIAL_SUFFIX).replace(args.json)
+        print(json.dumps({k: v for k, v in report.items() if k not in REPORT_LISTS}))
     else:
         print(text)
     return 0
@@ -1226,10 +1801,8 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "soffice":
         argv = sys.argv[2:]
         denied = unix_sockets_denied()
-        scratch = Scratch() if denied and argv in (["--version"], ["-version"]) else None
-        if scratch is not None:
-            print(Office(scratch, None).version(), flush=True)
-            code = 0
+        if denied and argv in (["--version"], ["-version"]):
+            phases = [lambda attempt: print(Office(attempt.scratch, None).version())]
         else:
             parsed = parse_soffice(argv) if denied else NOT_HANDLED
             if parsed is NOT_HANDLED and not denied:
@@ -1239,12 +1812,12 @@ def main() -> None:
                 print(CSV_OPTIONS_MESSAGE if parsed == CSV_OPTIONS_REFUSED else PLAIN_CONVERT_ONLY,
                       file=sys.stderr, flush=True)
                 os._exit(1)
-            scratch = Scratch()
-            try:
-                code = convert(scratch, *parsed)
-            except (RuntimeError, OSError) as exc:
-                print(f"soffice: {exc}", file=sys.stderr, flush=True)
-                code = 1
+            phases = [lambda attempt: convert(attempt.scratch, *parsed)]
+        try:
+            code = run_in_pool("soffice", phases, [])
+        except (RuntimeError, OSError) as exc:
+            print(f"soffice: {exc}", file=sys.stderr, flush=True)
+            code = 1
     else:
         parser = argparse.ArgumentParser(prog="lok")
         sub = parser.add_subparsers(dest="command", required=True)
@@ -1276,22 +1849,22 @@ def main() -> None:
         edit.add_argument("--full-calc-on-load", action=argparse.BooleanOptionalAction, default=True,
                           help="set fullCalcOnLoad so Excel recalculates on open (default on)")
         args = parser.parse_args(sys.argv[1:])
-        scratch = Scratch()
         try:
             if args.command == "recalc":
-                code = cmd_recalc(args, scratch)
+                check_recalc_inputs(args)
+                outputs = [output for output in (args.json, args.write_back) if output]
+                phases = [lambda attempt: recalc_engine(args, attempt), lambda attempt: recalc_report(args, attempt)]
+                code = run_in_pool(args.tool, phases, outputs)
             elif args.command == "edit":
                 code = cmd_edit(args)
             else:
-                code = convert(scratch, args.convert_to, Path(args.outdir or os.getcwd()), args.files)
+                outdir = Path(args.outdir or os.getcwd())
+                code = run_in_pool(args.tool, [lambda attempt: convert(attempt.scratch, args.convert_to, outdir, args.files)], [])
         except (RuntimeError, OSError, KeyError, zipfile.BadZipFile) as exc:
             print(f"{args.tool}: {exc}", file=sys.stderr, flush=True)
             code = 1
     sys.stdout.flush()
     sys.stderr.flush()
-    scratch.remove()
-    # LibreOfficeKit's own teardown takes longer than the work and is not needed: every output is
-    # already on disk.
     os._exit(code)
 
 

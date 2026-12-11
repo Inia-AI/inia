@@ -122,6 +122,12 @@ public class AgentConversationTurn
     public DateTime? CompletedAt { get; set; }
 
     /// <summary>
+    /// When the analyst stopped the turn. The platform's tools refuse its calls from then on,
+    /// while its run is still ending; null until a stop.
+    /// </summary>
+    public DateTime? StopRequestedAt { get; set; }
+
+    /// <summary>
     /// When the retention sweep removed what the turn's agent read, so a sweep prunes each turn
     /// once; null while the turn keeps it.
     /// </summary>

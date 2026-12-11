@@ -3,8 +3,8 @@ import { RUN_CHILD_MEMORY_BUDGET_MIB, UID_POOL_SIZE } from "./config.js";
 import { createUidPool, UidPoolExhaustedError } from "./uid-pool.js";
 
 describe("pool size against the production memory budget", () => {
-  it("derives exactly the advertised 32 slots from the deployed memory budget", () => {
-    expect(UID_POOL_SIZE).toBe(32);
+  it("derives exactly the advertised 26 slots from the deployed memory budget, after the LibreOffice pool", () => {
+    expect(UID_POOL_SIZE).toBe(26);
   });
 
   it("budgets each child above the top of the band the production OOM kills measured", () => {

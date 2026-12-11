@@ -35,6 +35,7 @@ export type ServerConfig = {
   fuses: RunFuseConfig;
   pauseGraceMinutes: number;
   admissionClasses: AdmissionClassConfig;
+  libreOfficePoolSize: number;
   checkpointRoot: string;
   documentRoot: string;
   subprocessEnv: Record<string, string>;
@@ -225,9 +226,44 @@ export const RUN_CHILD_MEMORY_BUDGET_MIB = 256;
 // The supervisor's ~1 GiB decode transient plus the budgeted retained tmpfs
 // bytes (inputs, outputs, checkpoints) and baseline RSS.
 export const SUPERVISOR_MEMORY_RESERVE_MIB = 4096;
+// Every LibreOffice call of every run goes through one pool of processes, each a fresh process under
+// this much data memory (ADR 0172). toolbelt/libreoffice/lok.py PROCESS_MEMORY_LIMIT_MB mirrors it.
+export const LIBREOFFICE_PROCESS_MEMORY_MIB = 768;
+export const DEFAULT_LIBREOFFICE_POOL_SIZE = 2;
+// A call that runs out of memory retries holding two slots, so a pool has at least two.
+const MIN_LIBREOFFICE_POOL_SIZE = 2;
+const MAX_LIBREOFFICE_POOL_SIZE = 8;
+// The LibreOffice pool's memory is budgeted once, before the run children's.
 export const UID_POOL_SIZE = Math.floor(
-  (PRODUCTION_MEM_LIMIT_MIB - SUPERVISOR_MEMORY_RESERVE_MIB) / RUN_CHILD_MEMORY_BUDGET_MIB,
+  (PRODUCTION_MEM_LIMIT_MIB -
+    SUPERVISOR_MEMORY_RESERVE_MIB -
+    DEFAULT_LIBREOFFICE_POOL_SIZE * LIBREOFFICE_PROCESS_MEMORY_MIB) /
+    RUN_CHILD_MEMORY_BUDGET_MIB,
 );
+
+// What the container must hold: the supervisor, every run child, and every LibreOffice process.
+export function requiredContainerMemoryMib(libreOfficePoolSize: number): number {
+  return (
+    SUPERVISOR_MEMORY_RESERVE_MIB +
+    UID_POOL_SIZE * RUN_CHILD_MEMORY_BUDGET_MIB +
+    libreOfficePoolSize * LIBREOFFICE_PROCESS_MEMORY_MIB
+  );
+}
+
+export function parseLibreOfficePoolSize(raw: string | undefined): number {
+  if (raw === undefined || raw === "") {
+    return DEFAULT_LIBREOFFICE_POOL_SIZE;
+  }
+  const size = Number(raw);
+  if (!Number.isInteger(size) || size < MIN_LIBREOFFICE_POOL_SIZE || size > MAX_LIBREOFFICE_POOL_SIZE) {
+    throw new ConfigError(
+      `AGENT_RUNTIME_LIBREOFFICE_POOL_SIZE must be a whole number of LibreOffice processes between ` +
+        `${MIN_LIBREOFFICE_POOL_SIZE} (the two a call that runs out of memory retries with) and ` +
+        `${MAX_LIBREOFFICE_POOL_SIZE}, got "${raw}"`,
+    );
+  }
+  return size;
+}
 // Tasks the supervisor keeps for itself — including the kill and sweep spawns
 // that must still run when every pool uid sits at its cap.
 export const SUPERVISOR_TASK_RESERVE = 256;
@@ -545,6 +581,7 @@ export function loadServerConfig(env: Record<string, string | undefined>): Serve
       env["AGENT_RUNTIME_CHAT_MAX_SLOTS"],
       env["AGENT_RUNTIME_CHAT_BORROW_HEADROOM_SLOTS"],
     ),
+    libreOfficePoolSize: parseLibreOfficePoolSize(env["AGENT_RUNTIME_LIBREOFFICE_POOL_SIZE"]),
     checkpointRoot: parseCheckpointRoot(env["AGENT_RUNTIME_CHECKPOINT_ROOT"]),
     documentRoot: parseDocumentRoot(env["AGENT_RUNTIME_DOCUMENT_ROOT"]),
     subprocessEnv: buildProviderSubprocessEnv(modelProvider.provider, env),

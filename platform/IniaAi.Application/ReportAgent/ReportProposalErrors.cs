@@ -22,6 +22,7 @@ public static class ReportProposalErrors
     public const string SET_CLOSED = "SET_CLOSED";
     public const string SOURCE_NOT_FOUND = "SOURCE_NOT_FOUND";
     public const string MARKER_NOT_EXACT = "MARKER_NOT_EXACT";
+    public const string BUSY = "BUSY";
 
     public const string SET_NOT_FOUND_CODE = "ReportProposalSet.NotFound";
     public const string SET_CHANGED_CODE = "ReportProposalSet.Changed";
@@ -80,6 +81,9 @@ public static class ReportProposalErrors
 
     public static Error MarkerNotExact => Tool(
         MARKER_NOT_EXACT, "newText has a fact marker not written exactly as <fact id=\"...\">. Write each marker in lower case, with the id in double quotes and nothing else in the tag, and call again.");
+
+    public static Error Busy => Tool(
+        BUSY, "other proposals of this request were being recorded at the same moment, so this one was not. Call again with the same arguments.");
 
     public static Error SetClosed => Tool(
         SET_CLOSED, "the set this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.");

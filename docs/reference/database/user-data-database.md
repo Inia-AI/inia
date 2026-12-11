@@ -1025,6 +1025,7 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `DispatchedAt` | datetime (nullable) | When the turn was handed to a host's job queue; null while it waits. The overdue sweep measures from here |
 | `StartedAt` | datetime (nullable) | When its run started |
 | `CompletedAt` | datetime (nullable) | When it settled |
+| `StopRequestedAt` | datetime (nullable) | When the sender stopped the turn, set before its run is told to stop, so the platform's MCP tools refuse its calls from then on while the run is still ending; null until a stop |
 | `PrunedAt` | datetime (nullable) | When the retention sweep removed what the turn's agent read (its run evidence, session bundles, activity digest and the consumer's rows), past its purpose's retention window in a conversation still in use; null while the turn keeps it. Each sweep prunes only turns where it is null |
 
 ### EditorAgentDrafts
@@ -1141,6 +1142,25 @@ The reports a **Use feedback** message stages for its feedback count as opened i
 | `SourcesJson` | text (nullable) | Each new figure's source as JSON: a document and page, or the analyst |
 | `ArgumentsSha256` | string (64) | SHA-256 of the checked arguments, so the same call twice writes nothing |
 | `CreatedAt` | datetime | When the row was written |
+
+### ReportAgentToolCalls
+**Purpose**: One call of Inia's to a tool of the platform's MCP server, the audit row and the count the [limits](../../features/report-agent.md#the-platforms-tools) read. Written for every call that names a turn of a known organization, refused ones included; no row for an unknown tool or arguments outside the schema. Holds ids, codes and hashes, never proposed text. Cascade-deletes with its turn, so it goes with the report's conversation.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `Id` | string (PK) | The row's id |
+| `OrganizationId` | string (450) | The run's organization; indexed with `CalledAt` for the per-minute limits |
+| `WorkflowExecutionId`, `ConversationId`, `UserId` | string (450) | From the checked token |
+| `TurnId` | string (FK) | The turn. Cascade; indexed with `Tool` for the per-request limits |
+| `Tool` | string (64) | The tool's name, such as `propose_paragraph_edit` |
+| `Outcome` | string (64) | `OK`, `PENDING` while the tool runs (the row is written first, under the organization's lock, so it holds the call's place under the limits), `FAILED` when the tool threw, or the refusal's code (`BASE_CHANGED`, `BUDGET_USED`, `TURN_CLOSED` and the rest) |
+| `Repeated` | bool | The same call again, which wrote nothing |
+| `CalledAt` | datetime | When the call arrived |
+| `DurationMs` | int | How long the call took |
+| `ParagraphId`, `WorkbookId` | string (450, nullable) | The target, as the call named it, kept only when it has the shape of an id |
+| `BaseSha256`, `ArgumentsSha256` | string (64, nullable) | The base the call named, kept only when it is 64 lowercase hex characters, and the SHA-256 of the checked arguments |
+| `ProposalItemId` | string (450, nullable) | The `ReportProposalItems` row a recorded proposal wrote |
+| `FromCurrency`, `ToCurrency`, `RateDate`, `Ticker`, `Kind` | string (3), string (3), date, string (16), string (32), all nullable | For the exchange rate and market data tools, which are not offered yet |
 
 ### EditorAgentTurnFeedback
 **Purpose**: The [report feedback](../../features/report-feedback.md) one editor agent turn works on: the open items the user chose with **Use feedback**, and the items the agent then suggested dismissing. A save marks addressed the items the conversation was sent and the agent named for a saved change. The item ids are loose: an item purged since is skipped. Written before the turn row exists, so it hangs off the conversation, keyed by the turn's id, and is deleted with the conversation.

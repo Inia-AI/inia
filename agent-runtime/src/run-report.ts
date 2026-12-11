@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { isIPv4, isIPv6 } from "node:net";
 import { join } from "node:path";
 import { type EffortLevel, type Options, query } from "@anthropic-ai/claude-agent-sdk";
 import { AGENT_TOOL_MATCHERS, createAgentGateHook } from "./agent-gate.js";
@@ -26,11 +27,12 @@ import {
 import { composeSystemPrompt } from "./environment-section.js";
 import { messageOf } from "./errors.js";
 import { sha256HexOfJson } from "./hash.js";
+import { existingLibreOfficeSlots, LIBREOFFICE_SLOTS_ENV_VAR } from "./libreoffice-pool.js";
 import { MODEL_PROVIDERS, type ModelProvider } from "./model-provider.js";
 import { createNarrower, type Narrower } from "./narrow.js";
 import { createReadGateHook, READ_TOOL_NAME, type ReadMirror } from "./read-gate.js";
 import type { ResolvedRunAgent } from "./run-agents.js";
-import { BASH_TOOL_NAME } from "./run-tool-names.js";
+import { BASH_TOOL_NAME, PLATFORM_MCP_SERVER_NAME, PLATFORM_MCP_TOOL_PREFIX } from "./run-tool-names.js";
 import { EXECUTION_ID_PATTERN } from "./safe-path.js";
 import {
   createRestoredSessionCostReader,
@@ -73,6 +75,7 @@ export const RUNTIME_FAILURE_SUBTYPES = [
   "malformed_result",
   "mcp_connect_failed",
   "missing_result",
+  "model_refusal",
   "pause_rejected",
   "pause_unsupported",
   "retained_budget_exceeded",
@@ -207,17 +210,29 @@ export function parseRunEffort(value: unknown, parse: Narrower, label: string): 
 export type McpServerBinding = {
   url: string;
   runToken?: string;
+  // Only tests shorten it; a run uses PLATFORM_MCP_TOOL_TIMEOUT_MS.
+  toolTimeoutMs?: number;
 };
 
-function urlProtocolOf(value: string): string | undefined {
+function urlOf(value: string): URL | undefined {
   try {
-    return new URL(value).protocol;
+    return new URL(value);
   } catch {
     return undefined;
   }
 }
 
-const MCP_URL_PROTOCOLS: readonly string[] = ["http:", "https:"];
+const HTTP_PROTOCOL = "http:";
+const MCP_URL_PROTOCOLS: readonly string[] = [HTTP_PROTOCOL, "https:"];
+const LOCALHOST = "localhost";
+const CLUSTER_SUFFIXES: readonly string[] = [".svc", ".svc.cluster.local", ".cluster.local"];
+const IPV6_LOOPBACK = "::1";
+// fc00::/7: the first 7 bits of the first group.
+const IPV6_ULA_MASK = 0xfe00;
+const IPV6_ULA_PREFIX = 0xfc00;
+// An internationalised name, which the URL parser has turned into punycode. It can look like
+// a container name, so plain http to it is refused.
+const PUNYCODE_LABEL_PREFIX = "xn--";
 
 const RUN_TOKEN_PATTERN = /^[\x21-\x7E]+$/;
 
@@ -234,15 +249,64 @@ export function parseRunToken(value: unknown, parse: Narrower, label: string): s
   return value;
 }
 
+// The platform's McpServerAddress applies the same rule, so the two refuse the same addresses:
+// plain http carries the run token unencrypted, so only to an address off the public internet.
 export function parseMcpServerUrl(value: unknown, parse: Narrower, label: string): string {
   if (typeof value !== "string" || value === "") {
     parse.fail(`${label} must be a non-empty string`);
   }
-  const protocol = urlProtocolOf(value);
-  if (protocol === undefined || !MCP_URL_PROTOCOLS.includes(protocol)) {
+  const url = urlOf(value);
+  if (url === undefined || !MCP_URL_PROTOCOLS.includes(url.protocol)) {
     parse.fail(`${label} must be an absolute http or https URL`);
   }
+  if (url.protocol === HTTP_PROTOCOL && !isPrivateMcpHost(url.hostname)) {
+    parse.fail(
+      `${label} must use https, or http only to loopback, a name without a dot, ` +
+        "a name ending .svc, .svc.cluster.local or .cluster.local, or a private IP address, " +
+        "and never to an internationalised (xn--) name",
+    );
+  }
   return value;
+}
+
+function isPrivateMcpHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    return isPrivateIpv6(host.slice(1, -1));
+  }
+  if (isIPv4(host)) {
+    return isPrivateIpv4(host);
+  }
+  if (host.split(".").some((label) => label.startsWith(PUNYCODE_LABEL_PREFIX))) {
+    return false;
+  }
+  if (host === LOCALHOST || !host.includes(".")) {
+    return true;
+  }
+  return CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
+}
+
+function isPrivateIpv4(host: string): boolean {
+  const [first = -1, second = -1] = host.split(".").map(Number);
+  return (
+    first === 127 ||
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168)
+  );
+}
+
+// An IPv4-mapped address (::ffff:a.b.c.d, which the URL parser writes as ::ffff:xxxx:xxxx) has a
+// first group of 0, so it is refused like every IPv6 address outside ::1 and fc00::/7.
+function isPrivateIpv6(host: string): boolean {
+  if (!isIPv6(host)) {
+    return false;
+  }
+  if (host === IPV6_LOOPBACK) {
+    return true;
+  }
+  const firstGroup = Number.parseInt(host.split(":")[0] || "0", 16);
+  return (firstGroup & IPV6_ULA_MASK) === IPV6_ULA_PREFIX;
 }
 
 export type RunReportResult = {
@@ -296,6 +360,7 @@ export type RunStreamMessage = {
   claude_code_version?: string;
   num_turns?: number;
   result?: string;
+  stop_reason?: string | null;
   structured_output?: unknown;
   mcp_servers?: { name: string; status: string }[];
   skills?: string[];
@@ -403,9 +468,11 @@ export const UPSTREAM_ERROR_CODES: readonly string[] = ["server_error", "overloa
 
 export type ResultStreamContext = {
   assistantError?: AssistantErrorObservation;
+  refused?: boolean;
 };
 
 const NO_ERROR_TEXT_REPORTED = "the SDK reported no error text";
+const REFUSAL_STOP_REASON = "refusal";
 
 function erroredResultFailure(
   message: RunStreamMessage,
@@ -423,6 +490,12 @@ function erroredResultFailure(
       : []),
   ];
   const suffix = classification.length === 0 ? "" : ` [${classification.join(", ")}]`;
+  if (context.refused === true || message.stop_reason === REFUSAL_STOP_REASON) {
+    return new RunFailedError(`agent run failed (model_refusal): ${cause}${suffix}`, {
+      subtype: "model_refusal",
+      ...details,
+    });
+  }
   if (assistantError !== undefined && UPSTREAM_ERROR_CODES.includes(assistantError.code)) {
     return new RunFailedError(`agent run failed (upstream_error): ${cause}${suffix}`, {
       subtype: "upstream_error",
@@ -562,8 +635,10 @@ export const RUN_TOOLS: readonly string[] = [BASH_TOOL_NAME, READ_TOOL_NAME];
 // model's tool_use blocks call it "Agent" (both measured).
 export const RUN_AGENT_TOOL_NAME = "Task";
 
-export const PLATFORM_MCP_SERVER_NAME = "platform";
-const PLATFORM_MCP_TOOL_PATTERN = `mcp__${PLATFORM_MCP_SERVER_NAME}__*`;
+// The SDK's hard wall-clock limit on one platform tool call; a silent server fails that call,
+// not the run.
+export const PLATFORM_MCP_TOOL_TIMEOUT_MS = 60_000;
+const PLATFORM_MCP_TOOL_PATTERN = `${PLATFORM_MCP_TOOL_PREFIX}*`;
 
 // A superset of STATIC_CREDENTIAL_VARS, not an alias: the metadata endpoint is denied to the
 // sandbox but must stay in the run child's own env.
@@ -594,6 +669,7 @@ export function buildQueryOptions(input: {
   outputFormat?: RunOutputFormat;
   systemPrompt?: RunSystemPrompt;
   mcpServer?: McpServerBinding;
+  libreOfficeSlots?: string;
 }): Options {
   const declaredAgents = input.agents ?? [];
   const skillAssetsPath = input.skillPlugin?.assetsPath;
@@ -636,6 +712,7 @@ export function buildQueryOptions(input: {
               ...(input.mcpServer.runToken === undefined
                 ? {}
                 : { headers: { Authorization: `Bearer ${input.mcpServer.runToken}` } }),
+              timeout: input.mcpServer.toolTimeoutMs ?? PLATFORM_MCP_TOOL_TIMEOUT_MS,
               // Blocks the first turn until connected, so the init status check below is meaningful.
               alwaysLoad: true,
             },
@@ -667,7 +744,11 @@ export function buildQueryOptions(input: {
       network: { allowedDomains: [], strictAllowlist: true },
       filesystem: {
         denyRead: [...SANDBOX_DENIED_READ_ROOTS],
-        allowRead: [input.workspacePath, ...(skillAssetsPath === undefined ? [] : [skillAssetsPath])],
+        allowRead: [
+          input.workspacePath,
+          ...(skillAssetsPath === undefined ? [] : [skillAssetsPath]),
+          ...(input.libreOfficeSlots === undefined ? [] : [input.libreOfficeSlots]),
+        ],
         allowWrite: [input.workspacePath],
       },
       credentials: {
@@ -681,6 +762,9 @@ export function buildQueryOptions(input: {
     env: {
       ...input.env,
       ...RUN_GIT_IDENTITY_ENV,
+      ...(input.libreOfficeSlots === undefined
+        ? {}
+        : { [LIBREOFFICE_SLOTS_ENV_VAR]: input.libreOfficeSlots }),
       ...(skillAssetsPath === undefined ? {} : { [SKILL_ASSETS_ENV_VAR]: skillAssetsPath }),
     },
     ...(input.effort === undefined ? {} : { effort: input.effort }),
@@ -1167,11 +1251,10 @@ async function runSegmentLoop(input: SegmentLoopInput): Promise<RunReportResult>
         const assistantError = input.assistantErrors.last();
         const result =
           salvagedBudgetKillResult(segment.message, input.executionId, input.structuredOutputs) ??
-          toRunResult(
-            segment.message,
-            input.executionId,
-            assistantError === undefined ? {} : { assistantError },
-          );
+          toRunResult(segment.message, input.executionId, {
+            ...(assistantError === undefined ? {} : { assistantError }),
+            refused: input.assistantErrors.refused(),
+          });
         // A success under outputFormat always carries structured_output (SDK-enforced); one without it
         // is malformed, not an absent-output success.
         if (input.outputFormat !== undefined && result.structuredOutput === undefined) {
@@ -1279,6 +1362,7 @@ export async function runReport(
   const effort = options.effort;
   const subprocessEnv = options.subprocessEnv ?? {};
   const workspaceRoot = options.workspaceRoot ?? WORKSPACE_ROOT;
+  const libreOfficeSlots = existingLibreOfficeSlots(workspaceRoot);
   const abortController = new AbortController();
   const checkpointer = options.checkpointer ?? defaultCheckpointer(subprocessEnv);
   const trace = options.trace;
@@ -1301,6 +1385,7 @@ export async function runReport(
           ...(options.outputFormat === undefined ? {} : { outputFormat: options.outputFormat }),
           ...(options.systemPrompt === undefined ? {} : { systemPrompt: options.systemPrompt }),
           ...(options.mcpServer === undefined ? {} : { mcpServer: options.mcpServer }),
+          ...(libreOfficeSlots === undefined ? {} : { libreOfficeSlots }),
         }),
       }));
   const meter = createCostMeter({

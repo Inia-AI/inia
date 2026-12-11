@@ -10,6 +10,7 @@ using IniaAi.WebApi.BackgroundServices;
 using IniaAi.WebApi.Configuration;
 using IniaAi.WebApi.Extensions;
 using IniaAi.WebApi.Filters;
+using IniaAi.WebApi.ReportAgent;
 
 namespace IniaAi.WebApi;
 
@@ -34,6 +35,7 @@ public static class DependencyInjection
         _ = services.AddClientForwardedHeaders(builder.Configuration);
         _ = services.AddSignInRateLimiting(builder.Configuration);
         _ = services.AddAuthentication(builder.Configuration);
+        _ = services.AddReportAgentMcp(builder.Configuration);
         _ = services.AddSwaggerDocs(builder.Configuration);
         _ = services.AddProblemDetails();
 

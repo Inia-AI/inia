@@ -477,16 +477,28 @@ const activeSection = computed(() => {
 
 const activeParagraphId = ref<string | null>(null)
 
-const onNavItemClick = (sectionId: string) => {
+// A newly chosen section starts at its top, not at the depth the reader had scrolled the last one to.
+const showFromTop = async () => {
+  await nextTick()
+  const body = reportBodyRef.value
+  const main = body?.closest('main')
+  if (!body || !main) return
+  const bodyTop = body.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop
+  main.scrollTop = Math.min(main.scrollTop, bodyTop)
+}
+
+const onNavItemClick = async (sectionId: string) => {
   if (activeSection.value?.id === sectionId) return
   selectedSectionId.value = sectionId
   selectedDataOutputIndex.value = null
   activeParagraphId.value = null
+  await showFromTop()
 }
 
-const onDataOutputClick = (index: number) => {
+const onDataOutputClick = async (index: number) => {
   selectedDataOutputIndex.value = index
   activeParagraphId.value = null
+  await showFromTop()
 }
 
 const onSubsectionClick = async (sectionId: string, paragraphId: string) => {

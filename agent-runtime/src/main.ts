@@ -13,6 +13,7 @@ import {
 import { assertCredentialsFileReadable } from "./credentials-file.js";
 import { createLocalDocumentStore } from "./document-store.js";
 import { toError } from "./errors.js";
+import { prepareLibreOfficeSlots } from "./libreoffice-pool.js";
 import { createLogger, type Logger } from "./logger.js";
 import type { LoopbackProcessHandle } from "./loopback-process.js";
 import { assertMemoryFeedsUidPool, readCgroupMemoryLimit } from "./memory-pairing.js";
@@ -105,7 +106,11 @@ async function main(): Promise<void> {
     ]);
     const config = loadServerConfig(configValues);
     runtimeLog = createLogger({ level: config.logLevel });
-    assertMemoryFeedsUidPool(readCgroupMemoryLimit(), configValues["AGENT_RUNTIME_MEMORY_CHECK_DISABLED"]);
+    assertMemoryFeedsUidPool(
+      readCgroupMemoryLimit(),
+      configValues["AGENT_RUNTIME_MEMORY_CHECK_DISABLED"],
+      config.libreOfficePoolSize,
+    );
     assertPidsFeedUidPool(readCgroupPidsLimit());
     const cliTmpDir = cliTmpDirOf(config.subprocessEnv);
     assertCliTmpDirExecutable(
@@ -135,6 +140,7 @@ async function main(): Promise<void> {
       claimRetainedRoot(root.path, root.mode);
       sealEveryRunDir(root.path);
     }
+    prepareLibreOfficeSlots(WORKSPACE_ROOT, config.libreOfficePoolSize);
     const pool = createUidPool({ baseUid: UID_POOL_BASE, size: UID_POOL_SIZE });
     const admission = createAdmissionQueue(
       { poolSize: UID_POOL_SIZE, ...config.admissionClasses },

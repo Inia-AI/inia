@@ -55,6 +55,7 @@ import {
   withHandlerDeadline,
 } from "./http-transport.js";
 import { createLogger, type Logger } from "./logger.js";
+import { createMemoryGaugeSampler, DEFAULT_MEMORY_SOURCES, type MemorySources } from "./memory-gauges.js";
 import {
   createEmfMetrics,
   createGuardedMetrics,
@@ -116,6 +117,7 @@ export type ServerDeps = {
   logger?: Logger;
   metrics?: Metrics;
   gaugeIntervalMs?: number;
+  memorySources?: MemorySources;
   checkpointReapIntervalMs?: number;
   checkpointOrphanMaxAgeMs?: number;
   handlerProcessingBudgetMs?: number;
@@ -950,6 +952,11 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
     void handle(req, res);
   });
 
+  const sampleMemoryGauges = createMemoryGaugeSampler(
+    deps.memorySources ?? DEFAULT_MEMORY_SOURCES,
+    (path, error) => log.warn("memory_source_unreadable", { path, error }),
+  );
+
   function sampleRuntimeGauges(): void {
     const counts = registry.statusCounts();
     emitRuntimeGauges(metrics, {
@@ -966,6 +973,7 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
       runsActive: counts.running + counts.cancelling,
       runsAwaitingInput: counts.awaiting_input,
     });
+    sampleMemoryGauges(metrics);
   }
 
   const gaugeTimer = setInterval(sampleRuntimeGauges, deps.gaugeIntervalMs ?? GAUGE_SAMPLE_INTERVAL_MS);

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace IniaAi.Application.ReportAgent;
 
@@ -7,9 +8,18 @@ namespace IniaAi.Application.ReportAgent;
 /// schema and annotations it is listed with. A snapshot test pins every definition by its hash, so
 /// a change to what Inia is told about a tool is a reviewed change.
 /// </summary>
-public static class ReportAgentTools
+public static partial class ReportAgentTools
 {
     public const string PROPOSE_PARAGRAPH_EDIT = "propose_paragraph_edit";
+
+    /// <summary>
+    /// Tools the server does not list yet, named so their limits and audit fields are in place
+    /// (<see cref="ReportAgentToolLimits"/>). A call to one is a call to an unknown tool.
+    /// </summary>
+    public const string PROPOSE_WORKBOOK_EDIT = "propose_workbook_edit";
+
+    public const string FX_RATE = "fx_rate";
+    public const string MARKET_DATA = "market_data";
 
     public const int PARAGRAPH_ID_MAX_LENGTH = 64;
     public const int NEW_TEXT_MAX_LENGTH = 50_000;
@@ -58,10 +68,10 @@ public static class ReportAgentTools
     private const string PROPERTIES = "properties";
     private const string SOURCES = "sources";
 
-    /// <summary>The paragraph id's pattern, which <see cref="ProposeParagraphEditCommandHandler"/> checks too.</summary>
+    /// <summary>The paragraph id's pattern, which <see cref="IsParagraphId"/> checks.</summary>
     public const string PARAGRAPH_ID_PATTERN = "^[A-Za-z0-9_-]+$";
 
-    /// <summary>The base's pattern, which <see cref="ProposeParagraphEditCommandHandler"/> checks too.</summary>
+    /// <summary>The base's pattern, which <see cref="IsSha256"/> checks.</summary>
     public const string SHA256_PATTERN = "^[0-9a-f]{64}$";
 
     private const int SHA256_LENGTH = 64;
@@ -70,10 +80,14 @@ public static class ReportAgentTools
     public static IReadOnlyList<ReportAgentTool> All { get; } = [ProposeParagraphEdit];
 
     /// <summary>
-    /// The tools a report turn is offered today. None until the platform's MCP server serves report
-    /// turns: until then Inia explains and suggests, and is not told it can propose.
+    /// The tools a report turn is offered: <see cref="PROPOSE_PARAGRAPH_EDIT"/> when the deployment
+    /// names the platform's MCP server (<paramref name="mcpServerUrl"/>), none otherwise. A turn
+    /// offered none explains and suggests, and is not told it can propose.
     /// </summary>
-    public static IReadOnlyList<string> Offered { get; } = [];
+    public static IReadOnlyList<string> Offered(string? mcpServerUrl)
+    {
+        return mcpServerUrl is null ? [] : [PROPOSE_PARAGRAPH_EDIT];
+    }
 
     /// <summary>The input schema of <c>propose_paragraph_edit</c>, closed, with the limits above.</summary>
     private static JsonObject ProposeParagraphEditSchema()
@@ -123,6 +137,18 @@ public static class ReportAgentTools
         };
     }
 
+    /// <summary>True when <paramref name="value"/> is a paragraph id as the input schema bounds it.</summary>
+    public static bool IsParagraphId(string? value)
+    {
+        return value is { Length: > 0 and <= PARAGRAPH_ID_MAX_LENGTH } && ParagraphIdRegex().IsMatch(value);
+    }
+
+    /// <summary>True when <paramref name="value"/> is 64 lowercase hex characters.</summary>
+    public static bool IsSha256(string? value)
+    {
+        return value is not null && Sha256Regex().IsMatch(value);
+    }
+
     private static JsonObject Text(int minLength, int maxLength, string description, string? pattern = null)
     {
         var text = new JsonObject { [TYPE] = STRING, [MIN_LENGTH] = minLength, [MAX_LENGTH] = maxLength };
@@ -134,6 +160,12 @@ public static class ReportAgentTools
         text[DESCRIPTION] = description;
         return text;
     }
+
+    [GeneratedRegex(PARAGRAPH_ID_PATTERN)]
+    private static partial Regex ParagraphIdRegex();
+
+    [GeneratedRegex(SHA256_PATTERN)]
+    private static partial Regex Sha256Regex();
 }
 
 /// <summary>One tool as the MCP server lists it.</summary>

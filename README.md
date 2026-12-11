@@ -54,7 +54,10 @@ makes every other secret.
    | The admin app, with the workflow editor | http://localhost:8081 |
 
 The stack serves plain HTTP on 127.0.0.1, for use on one machine. Before other machines reach it,
-put a TLS proxy in front of it, and set `INIA_BIND_ADDRESS` in `.env`.
+put a TLS proxy in front of it, and set `INIA_BIND_ADDRESS` in `.env`. Inside the stack, the agent
+runtime reaches the API's tools for Inia at `http://api:80/mcp/report-agent`, over plain HTTP on the
+stack's own network, with a token the API signs for each request; the first start makes that
+signing key with the other secrets.
 
 - [What the host needs](platform/README.md#what-the-host-needs): Docker versions, memory, disk and
   the settings an Ubuntu host needs for the Agent block.

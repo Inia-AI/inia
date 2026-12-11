@@ -53,6 +53,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
     private readonly AgentRuntimeSettings _settings;
     private readonly ILogger<AgentConversationRunner> _logger;
     private readonly IAgentRunLimitsProvider? _limits;
+    private readonly IPlatformMcpTokens? _mcpTokens;
 
     public AgentConversationRunner(
         IAgentRunExecutor executor,
@@ -63,7 +64,8 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         IServiceScopeFactory scopeFactory,
         IOptions<AgentRuntimeSettings> settings,
         ILogger<AgentConversationRunner> logger,
-        IAgentRunLimitsProvider? limits = null)
+        IAgentRunLimitsProvider? limits = null,
+        IPlatformMcpTokens? mcpTokens = null)
     {
         _executor = executor;
         _custodian = custodian;
@@ -74,6 +76,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         _settings = settings.Value;
         _logger = logger;
         _limits = limits;
+        _mcpTokens = mcpTokens;
     }
 
     public async Task<AgentConversationTurnOutcome> RunTurnAsync(
@@ -127,6 +130,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         string freshPrompt = WithTranscript(earlier, request.Prompt);
         string prompt = continuation is null ? freshPrompt : request.Prompt;
         bool continuedFirstRound = continuation is not null;
+        PlatformMcpAccess? platform = PlatformAccessFor(request, turn, conversation);
         DateTime? startedAt = null;
         IReadOnlyList<AgentRunDocument> extraDocuments = [];
 
@@ -145,6 +149,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                 turn,
                 conversation,
                 new RoundPlan(prompt, continuation, continuation is null ? null : freshPrompt, bought.Count, request.ResumeSession, extraDocuments),
+                platform,
                 budget,
                 attempts,
                 cancellationToken);
@@ -250,6 +255,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         AgentConversationTurn turn,
         AgentConversation conversation,
         RoundPlan plan,
+        PlatformMcpAccess? platform,
         RunBudget budget,
         List<AgentRunAttempt> attempts,
         CancellationToken cancellationToken)
@@ -258,8 +264,9 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         AgentRunStartRequest startRequest = new(
             AgentRunIds.ForConversationTurn(conversation.Purpose, conversation.Id, turn.Number, passOffset + AgentRunIds.FIRST_PASS),
             plan.Prompt,
-            RunToken: null)
+            RunToken: platform?.Token)
         {
+            McpServerUrl = platform?.ServerUrl,
             Documents = [.. request.Documents, .. plan.ExtraDocuments],
             SkillFiles = request.SkillFiles,
             Model = turn.ModelId,
@@ -313,6 +320,26 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         {
             LimitReached = concluded.IsError ? null : LimitReached(concluded.Value.Monitor),
         };
+    }
+
+    /// <summary>
+    /// The platform's MCP server and the one token every round of the turn carries to it, when the
+    /// turn may call platform tools and the deployment names the server. The token lives until the
+    /// turn's deadline plus five minutes (<see cref="PlatformMcpToken.LifetimeFor"/>).
+    /// </summary>
+    private PlatformMcpAccess? PlatformAccessFor(AgentConversationTurnRequest request, AgentConversationTurn turn, AgentConversation conversation)
+    {
+        if (!request.PlatformTools || _mcpTokens?.ServerUrl is not string serverUrl)
+        {
+            return null;
+        }
+
+        string executionId = conversation.SubjectId
+            ?? throw new InvalidOperationException($"Conversation '{conversation.Id}' names no run, so its turn cannot be offered platform tools");
+        string token = _mcpTokens.Mint(
+            new PlatformMcpTokenSubject(turn.UserId, executionId, conversation.Id, turn.Id, conversation.Purpose),
+            PlatformMcpToken.LifetimeFor(request.Limits?.TurnDeadline));
+        return new PlatformMcpAccess(serverUrl, token);
     }
 
     private static string MachineryErrorOf(Error error)
@@ -399,6 +426,8 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         IReadOnlyList<AgentRunDocument> ExtraDocuments);
 
     private sealed record Exchange(string UserMessage, string? AnswerMarkdown);
+
+    private sealed record PlatformMcpAccess(string ServerUrl, string Token);
 
     private sealed record RunBudget(decimal? MaxBudgetUsd, long? DeadlineMs)
     {

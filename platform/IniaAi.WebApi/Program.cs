@@ -9,6 +9,7 @@ using IniaAi.Infrastructure.Persistence.Seed;
 using IniaAi.Infrastructure.Persistence.Setup;
 using IniaAi.WebApi.Configuration;
 using IniaAi.WebApi.Extensions;
+using IniaAi.WebApi.ReportAgent;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Serilog;
 
@@ -82,6 +83,9 @@ public class Program
         // Routing must come before endpoint metadata checks in middleware
         _ = app.UseRouting();
 
+        // Before CORS and authentication, so the MCP route refuses a browser's request whatever it carries.
+        _ = app.UseReportAgentMcpGuard();
+
         // After routing, so an endpoint's own CORS policy wins over the API's.
         _ = app.UseCors(CorsConfiguration.POLICY_NAME);
 
@@ -103,6 +107,8 @@ public class Program
         _ = app.UseAuthorization();
 
         _ = app.MapControllers();
+
+        _ = app.MapReportAgentMcp();
 
         _ = app.MapReadOnlyHealthChecks("/health");
 

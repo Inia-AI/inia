@@ -70,6 +70,7 @@ export type WireStartRequest = {
   systemPrompt?: RunSystemPrompt;
   mcpServerUrl?: string;
   runToken?: string;
+  mcpToolTimeoutMs?: number;
 };
 
 // `continuation` marks a platform-carried restore: the checkpoint must carry a matching
@@ -98,6 +99,7 @@ export type WireResumeRequest = {
   systemPrompt?: RunSystemPrompt;
   mcpServerUrl?: string;
   runToken?: string;
+  mcpToolTimeoutMs?: number;
 } & PauseResolution;
 
 export type WireRequest = WireStartRequest | WireResumeRequest;
@@ -200,6 +202,10 @@ export function parseWireRequest(body: unknown): WireRequest {
   const systemPrompt = parse.optionalWith(record, "systemPrompt", parseRunSystemPrompt, "run request");
   const mcpServerUrl = parse.optionalWith(record, "mcpServerUrl", parseMcpServerUrl, "run request");
   const runToken = parse.optionalWith(record, "runToken", parseRunToken, "run request");
+  const mcpToolTimeoutMs =
+    record["mcpToolTimeoutMs"] === undefined
+      ? undefined
+      : parse.requirePositiveInteger(record, "mcpToolTimeoutMs", "run request");
   const effort = parse.optionalWith(record, "effort", parseRunEffort, "run request");
   const common = {
     executionId,
@@ -218,6 +224,7 @@ export function parseWireRequest(body: unknown): WireRequest {
     ...(systemPrompt === undefined ? {} : { systemPrompt }),
     ...(mcpServerUrl === undefined ? {} : { mcpServerUrl }),
     ...(runToken === undefined ? {} : { runToken }),
+    ...(mcpToolTimeoutMs === undefined ? {} : { mcpToolTimeoutMs }),
   };
   if (kind === "start") {
     return { kind, ...common, prompt: parse.requireString(record, "prompt", "run request") };

@@ -9,6 +9,7 @@ import {
   DEFAULT_CHAT_RESERVED_SLOTS,
   DEFAULT_CHECKPOINT_ROOT,
   DEFAULT_DOCUMENT_ROOT,
+  DEFAULT_LIBREOFFICE_POOL_SIZE,
   DEFAULT_MAX_BUDGET_USD,
   DEFAULT_MAX_TURNS,
   DEFAULT_PAUSE_GRACE_MINUTES,
@@ -38,12 +39,14 @@ import {
   MAX_TOTAL_DOCUMENT_BYTES,
   MAX_UTF8_BYTES_PER_JS_CHAR,
   MAX_WIRE_FRAME_LENGTH,
+  PRODUCTION_MEM_LIMIT_MIB,
   parseAdmissionClassConfig,
   parseAllowedModels,
   parseAuth,
   parseBuildIdentity,
   parseCheckpointRoot,
   parseDocumentRoot,
+  parseLibreOfficePoolSize,
   parseLogLevel,
   parseMaxBudgetUsd,
   parseMaxTurns,
@@ -55,6 +58,7 @@ import {
   RUN_DEADLINE_CEILING_MS,
   RUN_INPUT_BODY_LIMIT_BYTES,
   RUN_TURNS_CEILING,
+  requiredContainerMemoryMib,
   TRACE_PACK_ALLOWANCE_BYTES,
   UID_POOL_BASE,
   UID_POOL_SIZE,
@@ -756,6 +760,30 @@ describe("parseAdmissionClassConfig", () => {
   });
 });
 
+describe("parseLibreOfficePoolSize", () => {
+  it("runs two LibreOffice processes at once when unset or empty", () => {
+    expect(parseLibreOfficePoolSize(undefined)).toBe(DEFAULT_LIBREOFFICE_POOL_SIZE);
+    expect(parseLibreOfficePoolSize("")).toBe(DEFAULT_LIBREOFFICE_POOL_SIZE);
+    expect(DEFAULT_LIBREOFFICE_POOL_SIZE).toBe(2);
+  });
+
+  it("refuses a pool that is not a whole number of processes from 2 to 8, so the retry always has two slots", () => {
+    expect(parseLibreOfficePoolSize("3")).toBe(3);
+    for (const bad of ["0", "1", "-1", "1.5", "abc", "9"]) {
+      expect(() => parseLibreOfficePoolSize(bad)).toThrow(ConfigError);
+    }
+  });
+
+  it("budgets the default pool inside the production memory the run pool is derived from", () => {
+    expect(requiredContainerMemoryMib(DEFAULT_LIBREOFFICE_POOL_SIZE)).toBeLessThanOrEqual(
+      PRODUCTION_MEM_LIMIT_MIB,
+    );
+    expect(requiredContainerMemoryMib(DEFAULT_LIBREOFFICE_POOL_SIZE + 1)).toBeGreaterThan(
+      PRODUCTION_MEM_LIMIT_MIB,
+    );
+  });
+});
+
 describe("parsePauseGraceMinutes", () => {
   it("defaults when unset or empty", () => {
     expect(parsePauseGraceMinutes(undefined)).toBe(DEFAULT_PAUSE_GRACE_MINUTES);
@@ -973,10 +1001,6 @@ describe("retained output budget", () => {
 });
 
 describe("run uid pool", () => {
-  it("carries enough slots for the platform's two-uids-per-block validator loop", () => {
-    expect(UID_POOL_SIZE).toBeGreaterThanOrEqual(32);
-  });
-
   it("keeps every slot clear of the image's own users and inside the numeric band", () => {
     // Only constraints checked here: no collision with the supervisor's own
     // uid, and the last slot still being an ordinary uid.

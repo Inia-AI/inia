@@ -46,6 +46,10 @@ versions, the memory and the disk.
    The command returns when every service is healthy. The first start also loads the two sample
    workflows, **Sample: annual report key figures** and **Sample: block showcase**. If a sample does
    not show in the next step, `docker compose logs sample` says why, and the next start tries again.
+   The first start also makes the stack's secrets, among them the key that signs the token each of
+   Inia's requests carries to the API's tools at `http://api:80/mcp/report-agent`. That call stays on
+   the stack's own network, over plain HTTP
+   ([How the secrets reach the services](docker-stack.md#how-the-secrets-reach-the-services)).
 
 ## 2. Run the sample in the Vue app
 

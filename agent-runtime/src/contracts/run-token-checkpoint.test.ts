@@ -3,25 +3,19 @@
 // A scripted run in anthropic mode, with an MCP server configured, ends with a terminal checkpoint;
 // the token must appear nowhere in it. Zero model cost.
 import { describe, expect, it } from "bun:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAnthropicProxyServer } from "../anthropic-proxy.js";
 import { decodeCheckpointManifest } from "../checkpoint-bundle.js";
 import type { CheckpointBundle } from "../checkpoint-store.js";
 import { UID_POOL_BASE } from "../config.js";
 import { createLocalDocumentStore } from "../document-store.js";
 import { createLogger } from "../logger.js";
-import { buildProviderSubprocessEnv, LOOPBACK_HOST, LOOPBACK_PORT } from "../model-provider.js";
 import { isRecord } from "../narrow.js";
-import { removeRunResidue } from "../run-files-test-helpers.js";
 import { createRunSpawner } from "../run-spawner.js";
 import { createUidPool } from "../uid-pool.js";
-import { claimRetainedRoot, RESERVED_WORKSPACE_DIRS, retainedRootsUnder } from "../workspace-layout.js";
-import { startScriptedAnthropicStub } from "./anthropic-stub.js";
+import { RESERVED_WORKSPACE_DIRS } from "../workspace-layout.js";
+import { startLiveRun } from "./live-run.js";
 import { SCRIPTED_FINAL_TEXT, SCRIPTED_RUN_MARKER } from "./scripted-run-contract.js";
 
 const RUN_TIMEOUT_MS = 180000;
@@ -111,47 +105,25 @@ describe("a terminal checkpoint of a run with an MCP server", () => {
   it(
     "holds no trace of the run token",
     async () => {
-      const scratch = mkdtempSync(join(tmpdir(), "run-token-checkpoint-"));
-      const workspaceRoot = join(scratch, "workspaces");
-      const tmpRoot = join(scratch, "tmp");
-      mkdirSync(workspaceRoot);
-      mkdirSync(tmpRoot);
-      execFileSync("chmod", ["1777", scratch, workspaceRoot, tmpRoot]);
-      const stub = await startScriptedAnthropicStub({
-        toolCommand: `echo ${SCRIPTED_RUN_MARKER}`,
-        finalText: SCRIPTED_FINAL_TEXT,
-      });
-      const proxy = await startAnthropicProxyServer({
+      const live = await startLiveRun({
+        name: "run-token-checkpoint",
         apiKey: API_KEY,
-        upstreamUrl: stub.baseUrl,
-        host: LOOPBACK_HOST,
-        port: LOOPBACK_PORT,
-        logger: createLogger({ level: "error" }),
+        model: MODEL,
+        script: { toolCommand: `echo ${SCRIPTED_RUN_MARKER}`, finalText: SCRIPTED_FINAL_TEXT },
+        proxyLogger: createLogger({ level: "error" }),
       });
       const mcp = await startMcpStub();
       const checkpoints: CheckpointBundle[] = [];
       try {
-        for (const root of retainedRootsUnder(workspaceRoot)) {
-          claimRetainedRoot(root.path, root.mode);
-        }
         const spawnRun = createRunSpawner({
           pool: createUidPool({ baseUid: UID_POOL_BASE, size: 1 }),
-          workspaceRoot,
-          tmpRoot,
-          subprocessEnv: buildProviderSubprocessEnv("anthropic", {
-            PATH: process.env["PATH"],
-            HOME: process.env["HOME"],
-            NODE_PATH: process.env["NODE_PATH"],
-            CLAUDE_CONFIG_DIR: process.env["CLAUDE_CONFIG_DIR"],
-            ANTHROPIC_API_KEY: API_KEY,
-            ANTHROPIC_MODEL: MODEL,
-            ANTHROPIC_DEFAULT_HAIKU_MODEL: MODEL,
-            CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-          }),
+          workspaceRoot: live.workspaceRoot,
+          tmpRoot: live.tmpRoot,
+          subprocessEnv: live.subprocessEnv,
           modelProvider: { provider: "anthropic", proxy: { apiKey: API_KEY } },
           buildIdentity: { version: "0.0.0-test", revision: "testrev" },
           pauseGraceMs: 60_000,
-          documentStore: createLocalDocumentStore(join(scratch, "documents")),
+          documentStore: createLocalDocumentStore(join(live.scratch, "documents")),
           logger: createLogger({ level: "error" }),
         });
         const run = spawnRun(
@@ -175,14 +147,14 @@ describe("a terminal checkpoint of a run with an MCP server", () => {
         expect((await run).output).toBe(SCRIPTED_FINAL_TEXT);
         expect(mcp.authorizations).toContain(`Bearer ${RUN_TOKEN}`);
         expect(checkpoints.length).toBe(1);
-        const text = checkpoints.map((checkpoint) => checkpointText(checkpoint, workspaceRoot)).join("\n");
+        const text = checkpoints
+          .map((checkpoint) => checkpointText(checkpoint, live.workspaceRoot))
+          .join("\n");
         expect(text).toContain(SCRIPTED_RUN_MARKER);
         expect(text).not.toContain(RUN_TOKEN);
       } finally {
-        await proxy.close();
-        await stub.close();
         await mcp.close();
-        await removeRunResidue({ scratch, workspaceRoot, tmpRoot, uid: UID_POOL_BASE });
+        await live.close();
       }
     },
     RUN_TIMEOUT_MS,

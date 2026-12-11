@@ -31,6 +31,7 @@
       "malformed_result",
       "mcp_connect_failed",
       "missing_result",
+      "model_refusal",
       "pause_rejected",
       "pause_unsupported",
       "retained_budget_exceeded",

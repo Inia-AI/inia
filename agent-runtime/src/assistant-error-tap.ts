@@ -7,6 +7,9 @@ import type { RunStreamMessage } from "./run-report.js";
 // empty on a mid-response failure. This tap holds the main thread's latest such message
 // so the result can be classified by the SDK's own error class and named by the text the
 // stream did carry.
+//
+// A model refusal that no fallback answered also yields a structured `system` message,
+// `model_refusal_no_fallback`, which marks the run refused; the error text is never read for it.
 export const ASSISTANT_ERROR_TEXT_MAX_CHARS = 500;
 
 export type AssistantErrorObservation = { code: string; text: string };
@@ -14,10 +17,13 @@ export type AssistantErrorObservation = { code: string; text: string };
 export type AssistantErrorTap = {
   recordMessage(message: RunStreamMessage): void;
   last(): AssistantErrorObservation | undefined;
+  refused(): boolean;
 };
 
 const ASSISTANT_MESSAGE_TYPE = "assistant";
 const TEXT_BLOCK_TYPE = "text";
+const SYSTEM_MESSAGE_TYPE = "system";
+const MODEL_REFUSAL_NO_FALLBACK_SUBTYPE = "model_refusal_no_fallback";
 
 function isMainThreadAssistant(message: RunStreamMessage): boolean {
   return (
@@ -44,15 +50,26 @@ function textOf(message: RunStreamMessage): string {
 
 export function createAssistantErrorTap(): AssistantErrorTap {
   let last: AssistantErrorObservation | undefined;
+  let refused = false;
   return {
     recordMessage(message) {
+      if (message.type === SYSTEM_MESSAGE_TYPE && message.subtype === MODEL_REFUSAL_NO_FALLBACK_SUBTYPE) {
+        refused = true;
+        return;
+      }
       if (!isMainThreadAssistant(message)) {
         return;
       }
       // Latest main-thread assistant message wins: a turn the CLI recovered from leaves no
       // error behind it, so only an error the stream ended on can classify the result.
-      last = typeof message.error === "string" ? { code: message.error, text: textOf(message) } : undefined;
+      if (typeof message.error !== "string") {
+        last = undefined;
+        refused = false;
+        return;
+      }
+      last = { code: message.error, text: textOf(message) };
     },
     last: () => last,
+    refused: () => refused,
   };
 }

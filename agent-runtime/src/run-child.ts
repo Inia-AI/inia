@@ -547,6 +547,7 @@ async function prepareWorkspace(
           mcpServer: {
             url: request.mcpServerUrl,
             ...(request.runToken === undefined ? {} : { runToken: request.runToken }),
+            ...(request.mcpToolTimeoutMs === undefined ? {} : { toolTimeoutMs: request.mcpToolTimeoutMs }),
           },
         }),
   };

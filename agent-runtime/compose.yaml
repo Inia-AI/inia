@@ -33,8 +33,9 @@ x-agent: &agent
     - /tmp:size=512m,exec
     - /home/bun:uid=1000,gid=1000,mode=700,size=64m
     - /workspaces:mode=1777,size=4g
-  # Derived, not chosen: REQUIRED_PIDS_LIMIT = SUPERVISOR_TASK_RESERVE +
-  # UID_POOL_SIZE * RUN_CHILD_TASK_LIMIT. Boot refuses below it.
+  # At or above REQUIRED_PIDS_LIMIT = SUPERVISOR_TASK_RESERVE +
+  # UID_POOL_SIZE * RUN_CHILD_TASK_LIMIT (3584); boot refuses below it. The deployed fragment
+  # carries the same 4352.
   pids_limit: 4352
   mem_limit: 6g
   cpus: 2

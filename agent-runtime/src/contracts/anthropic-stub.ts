@@ -12,6 +12,7 @@ export type ScriptedStubObservations = {
   messageRequests: number;
   toolResultTexts: string[];
   toolResultImages: ToolResultImage[];
+  erroredToolResults: number;
   toolNamesOffered: string[];
   requestEfforts: (string | null)[];
   requestPaths: string[];
@@ -26,11 +27,15 @@ export type ScriptedStub = {
 };
 
 // The script is a fixed sequence keyed on how many tool results the request carries: the Bash
-// call first, then (when a path is scripted) one Read of it, then the final text.
+// call first (or `firstToolUse` in its place), then (when a path is scripted) one Read of it, then the final text. With
+// `restartsOnEachPrompt`, only the tool results after the latest prompt count, so a resumed
+// session's new turn runs the script again.
 export type ScriptedStubScript = {
   toolCommand: string;
+  firstToolUse?: ScriptedToolUse;
   readFilePath?: string;
   finalText: string;
+  restartsOnEachPrompt?: boolean;
 };
 
 const STUB_INPUT_TOKENS = 25;
@@ -38,14 +43,14 @@ const STUB_OUTPUT_TOKENS = 42;
 const BASH_TOOL_NAME = "Bash";
 const READ_TOOL_NAME = "Read";
 
-type ScriptedToolUse = { name: string; input: Record<string, unknown> };
+export type ScriptedToolUse = { name: string; input: Record<string, unknown> };
 
 function scriptedToolUseFor(
   script: ScriptedStubScript,
   toolResultsSeen: number,
 ): ScriptedToolUse | undefined {
   if (toolResultsSeen === 0) {
-    return { name: BASH_TOOL_NAME, input: { command: script.toolCommand } };
+    return script.firstToolUse ?? { name: BASH_TOOL_NAME, input: { command: script.toolCommand } };
   }
   if (toolResultsSeen === 1 && script.readFilePath !== undefined) {
     return { name: READ_TOOL_NAME, input: { file_path: script.readFilePath } };
@@ -88,20 +93,51 @@ function collectImages(value: unknown, sink: ToolResultImage[]): void {
   });
 }
 
-type ObservedToolResults = { texts: string[]; images: ToolResultImage[]; count: number };
+type ObservedToolResults = {
+  texts: string[];
+  images: ToolResultImage[];
+  errored: number;
+  count: number;
+  countSinceLatestPrompt: number;
+};
+
+function isToolResult(block: unknown): block is Record<string, unknown> {
+  return isRecord(block) && block["type"] === "tool_result";
+}
+
+function isPrompt(message: Record<string, unknown>): boolean {
+  const content = message["content"];
+  return (
+    message["role"] === "user" &&
+    (typeof content === "string" || (Array.isArray(content) && !content.some(isToolResult)))
+  );
+}
 
 function toolResultsOf(messages: unknown): ObservedToolResults {
-  const observed: ObservedToolResults = { texts: [], images: [], count: 0 };
+  const observed: ObservedToolResults = {
+    texts: [],
+    images: [],
+    errored: 0,
+    count: 0,
+    countSinceLatestPrompt: 0,
+  };
   if (!Array.isArray(messages)) {
     return observed;
   }
   for (const message of messages) {
+    if (isRecord(message) && isPrompt(message)) {
+      observed.countSinceLatestPrompt = 0;
+    }
     if (!isRecord(message) || !Array.isArray(message["content"])) {
       continue;
     }
     for (const block of message["content"]) {
-      if (isRecord(block) && block["type"] === "tool_result") {
+      if (isToolResult(block)) {
         observed.count += 1;
+        observed.countSinceLatestPrompt += 1;
+        if (block["is_error"] === true) {
+          observed.errored += 1;
+        }
         collectText(block["content"], observed.texts);
         collectImages(block["content"], observed.images);
       }
@@ -238,6 +274,7 @@ export function startScriptedAnthropicStub(script: ScriptedStubScript): Promise<
     messageRequests: 0,
     toolResultTexts: [],
     toolResultImages: [],
+    erroredToolResults: 0,
     toolNamesOffered: [],
     requestEfforts: [],
     requestPaths: [],
@@ -276,6 +313,7 @@ export function startScriptedAnthropicStub(script: ScriptedStubScript): Promise<
         const toolResults = toolResultsOf(requestBody["messages"]);
         observations.toolResultTexts.push(...toolResults.texts);
         observations.toolResultImages.push(...toolResults.images);
+        observations.erroredToolResults += toolResults.errored;
         // The model-visible tool surface is part of the contract: collect every name any request
         // offered, so a bump that widens the surface on a later request trips the gate test too.
         for (const name of toolNamesOf(requestBody["tools"])) {
@@ -290,7 +328,8 @@ export function startScriptedAnthropicStub(script: ScriptedStubScript): Promise<
             requestBody,
             script,
             messageId: `msg_scripted_${messageCounter}`,
-            toolResultsSeen: toolResults.count,
+            toolResultsSeen:
+              script.restartsOnEachPrompt === true ? toolResults.countSinceLatestPrompt : toolResults.count,
           }),
         );
         return;

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { PRODUCTION_MEM_LIMIT_MIB } from "./config.js";
+import {
+  DEFAULT_LIBREOFFICE_POOL_SIZE,
+  LIBREOFFICE_PROCESS_MEMORY_MIB,
+  PRODUCTION_MEM_LIMIT_MIB,
+} from "./config.js";
 import { ConfigError } from "./config-error.js";
 import {
   assertMemoryFeedsUidPool,
@@ -88,55 +92,97 @@ describe("readCgroupMemoryLimit", () => {
 describe("assertMemoryFeedsUidPool", () => {
   it("refuses a limit below the production pairing the pool was derived from", () => {
     const belowMib = PRODUCTION_MEM_LIMIT_MIB - 1;
-    expect(() => assertMemoryFeedsUidPool({ kind: "bounded", mib: belowMib }, undefined)).toThrow(
-      ConfigError,
-    );
-    expect(() => assertMemoryFeedsUidPool({ kind: "bounded", mib: belowMib }, undefined)).toThrow(
+    expect(() =>
+      assertMemoryFeedsUidPool({ kind: "bounded", mib: belowMib }, undefined, DEFAULT_LIBREOFFICE_POOL_SIZE),
+    ).toThrow(ConfigError);
+    expect(() =>
+      assertMemoryFeedsUidPool({ kind: "bounded", mib: belowMib }, undefined, DEFAULT_LIBREOFFICE_POOL_SIZE),
+    ).toThrow(
       new RegExp(`${belowMib}.*${PRODUCTION_MEM_LIMIT_MIB}|${PRODUCTION_MEM_LIMIT_MIB}.*${belowMib}`),
     );
   });
 
   it("names the opt-out in the refusal", () => {
-    expect(() => assertMemoryFeedsUidPool({ kind: "bounded", mib: 6144 }, undefined)).toThrow(
-      /AGENT_RUNTIME_MEMORY_CHECK_DISABLED/,
-    );
+    expect(() =>
+      assertMemoryFeedsUidPool({ kind: "bounded", mib: 6144 }, undefined, DEFAULT_LIBREOFFICE_POOL_SIZE),
+    ).toThrow(/AGENT_RUNTIME_MEMORY_CHECK_DISABLED/);
   });
 
   it("accepts a limit at exactly the production pairing", () => {
     expect(() =>
-      assertMemoryFeedsUidPool({ kind: "bounded", mib: PRODUCTION_MEM_LIMIT_MIB }, undefined),
+      assertMemoryFeedsUidPool(
+        { kind: "bounded", mib: PRODUCTION_MEM_LIMIT_MIB },
+        undefined,
+        DEFAULT_LIBREOFFICE_POOL_SIZE,
+      ),
     ).not.toThrow();
   });
 
   it("accepts a higher limit as headroom", () => {
     expect(() =>
-      assertMemoryFeedsUidPool({ kind: "bounded", mib: PRODUCTION_MEM_LIMIT_MIB + 4096 }, undefined),
+      assertMemoryFeedsUidPool(
+        { kind: "bounded", mib: PRODUCTION_MEM_LIMIT_MIB + 4096 },
+        undefined,
+        DEFAULT_LIBREOFFICE_POOL_SIZE,
+      ),
+    ).not.toThrow();
+  });
+
+  it("refuses a container that cannot also feed a larger LibreOffice pool", () => {
+    const largerPool = DEFAULT_LIBREOFFICE_POOL_SIZE + 1;
+    expect(() =>
+      assertMemoryFeedsUidPool({ kind: "bounded", mib: PRODUCTION_MEM_LIMIT_MIB }, undefined, largerPool),
+    ).toThrow(/AGENT_RUNTIME_LIBREOFFICE_POOL_SIZE/);
+    expect(() =>
+      assertMemoryFeedsUidPool(
+        { kind: "bounded", mib: PRODUCTION_MEM_LIMIT_MIB + LIBREOFFICE_PROCESS_MEMORY_MIB },
+        undefined,
+        largerPool,
+      ),
     ).not.toThrow();
   });
 
   it("accepts an unbounded cgroup", () => {
-    expect(() => assertMemoryFeedsUidPool({ kind: "unbounded" }, undefined)).not.toThrow();
+    expect(() =>
+      assertMemoryFeedsUidPool({ kind: "unbounded" }, undefined, DEFAULT_LIBREOFFICE_POOL_SIZE),
+    ).not.toThrow();
   });
 
   it("refuses an unreadable limit, fail-closed", () => {
     expect(() =>
-      assertMemoryFeedsUidPool({ kind: "unreadable", detail: "no cgroup files" }, undefined),
+      assertMemoryFeedsUidPool(
+        { kind: "unreadable", detail: "no cgroup files" },
+        undefined,
+        DEFAULT_LIBREOFFICE_POOL_SIZE,
+      ),
     ).toThrow(ConfigError);
     expect(() =>
-      assertMemoryFeedsUidPool({ kind: "unreadable", detail: "no cgroup files" }, undefined),
+      assertMemoryFeedsUidPool(
+        { kind: "unreadable", detail: "no cgroup files" },
+        undefined,
+        DEFAULT_LIBREOFFICE_POOL_SIZE,
+      ),
     ).toThrow(/no cgroup files/);
   });
 
   it("boots an undersized or unreadable limit only under the explicit opt-out", () => {
-    expect(() => assertMemoryFeedsUidPool({ kind: "bounded", mib: 6144 }, "true")).not.toThrow();
     expect(() =>
-      assertMemoryFeedsUidPool({ kind: "unreadable", detail: "no cgroup files" }, "true"),
+      assertMemoryFeedsUidPool({ kind: "bounded", mib: 6144 }, "true", DEFAULT_LIBREOFFICE_POOL_SIZE),
+    ).not.toThrow();
+    expect(() =>
+      assertMemoryFeedsUidPool(
+        { kind: "unreadable", detail: "no cgroup files" },
+        "true",
+        DEFAULT_LIBREOFFICE_POOL_SIZE,
+      ),
     ).not.toThrow();
   });
 
   it("treats any opt-out value other than the literal 'true' as no opt-out", () => {
     for (const flag of ["TRUE", "1", "yes", ""]) {
-      expect(() => assertMemoryFeedsUidPool({ kind: "bounded", mib: 6144 }, flag)).toThrow(ConfigError);
+      expect(() =>
+        assertMemoryFeedsUidPool({ kind: "bounded", mib: 6144 }, flag, DEFAULT_LIBREOFFICE_POOL_SIZE),
+      ).toThrow(ConfigError);
     }
   });
 });

@@ -21,6 +21,7 @@ keep "$ROOT/postgres/password"
 keep "$ROOT/platform/Jwt__SecretKey"
 keep "$ROOT/platform/OpenIddict__ClientSecret"
 keep "$ROOT/runtime/AUTH_TOKEN"
+keep "$ROOT/platform/PlatformSettings__AgentRuntime__McpTokenSigningKey"
 
 cp "$ROOT/runtime/AUTH_TOKEN" "$ROOT/platform/PlatformSettings__AgentRuntime__AuthToken"
 for context in CoreDbConnection UserDataDbConnection; do

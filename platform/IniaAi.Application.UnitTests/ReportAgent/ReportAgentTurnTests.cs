@@ -17,6 +17,7 @@ using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common.Interfaces.Services.AgentRuntime.Activity;
 using IniaAi.Configuration;
 using IniaAi.Configuration.Platform;
+using IniaAi.Configuration.Security;
 using IniaAi.Configuration.Storage;
 using IniaAi.Core.Documents;
 using IniaAi.Domain.Entities.AgentRuntime;
@@ -47,6 +48,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using TokenExecutionContext = IniaAi.Domain.Entities.TokenUsage.Enums.ExecutionContext;
 
 namespace IniaAi.Application.UnitTests.ReportAgent;
@@ -63,6 +65,8 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     private const string USER_ID = "user-analyst";
     private const string COLLEAGUE_ID = "user-colleague";
     private const string MODEL = "us.anthropic.claude-sonnet-5-5";
+    private const string MCP_SERVER_URL = "http://api:80/mcp/report-agent";
+    private const string MCP_ISSUER = "https://issuer.test";
     private const decimal COST_PER_RUN = 0.04m;
     private const string FAILED_SUBTYPE = "error_during_execution";
     private const string INPUT_NAME = "FOCUS Part II.pdf";
@@ -85,6 +89,13 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     private readonly TestFileStorageService _storage = new();
     private readonly CapturingLoggerProvider _logs = new();
     private readonly ReportAgentSettings _settings = new() { Enabled = true, Model = MODEL };
+    private readonly AgentRuntimeSettings _runtime = new()
+    {
+        Enabled = true,
+        AllowedModels = [MODEL],
+        MaxRunPasses = 1,
+        SendAdmissionClass = true,
+    };
     private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"report-agent-{Guid.NewGuid():N}.db");
     private volatile bool _holdRuns;
     private volatile string? _failWith;
@@ -113,13 +124,10 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         _ = services.AddTransient(provider => new IniaCapability(
             Options.Create(_settings), provider.GetRequiredService<IOptions<AgentRuntimeSettings>>()));
         _ = services.AddApplication();
-        _ = services.AddSingleton(Options.Create(new AgentRuntimeSettings
-        {
-            Enabled = true,
-            AllowedModels = [MODEL],
-            MaxRunPasses = 1,
-            SendAdmissionClass = true,
-        }));
+        _ = services.AddSingleton(Options.Create(_runtime));
+        _ = services.AddSingleton(Options.Create(new JwtSettings { Issuer = MCP_ISSUER }));
+        _ = services.AddSingleton(TimeProvider.System);
+        _ = services.AddSingleton<IPlatformMcpTokens, PlatformMcpTokens>();
         _ = services.AddSingleton(Options.Create(_settings));
         _ = services.AddSingleton(Options.Create(new EditorAgentSettings()));
         _ = services.AddSingleton(Options.Create(new AgentConversationSettings()));
@@ -205,7 +213,8 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         Assert.Equal(AgentRunAdmissionClass.Chat, start.AdmissionClass);
         Assert.Null(start.McpServerUrl);
         Assert.Empty(start.SkillFiles);
-        Assert.Equal(ReportAgentConversationConsumer.SystemPrompt, start.SystemPrompt);
+        Assert.Equal(ReportAgentConversationConsumer.SystemPromptFor([]), start.SystemPrompt);
+        Assert.Null(start.RunToken);
         Assert.Contains(start.Documents, static file => file.Name == ReportTurnFiles.REPORT_FILE);
         Assert.Contains(start.Documents, file => file.Name == $"report-{run.ExecutionId}.in.{INPUT_NAME}.pages.txt");
         Assert.StartsWith($"The analyst points at the paragraph \"{SUBHEADING}\" of the section \"{SECTION_TITLE}\"", start.Prompt, StringComparison.Ordinal);
@@ -224,6 +233,29 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         {
             Assert.Contains(file, instructions, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task WithThePlatformsMcpServerNamed_ATurnCarriesItsOwnToken_AndIsToldToPropose()
+    {
+        _runtime.McpServerUrl = MCP_SERVER_URL;
+        _runtime.McpTokenSigningKey = "mcp-token-signing-key-that-is-long-enough-for-hs256";
+        Run run = await SeedRunAsync();
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        AgentRunStartRequest start = Assert.Single(_client.StartRequests);
+        Assert.Equal(MCP_SERVER_URL, start.McpServerUrl);
+        Assert.Equal(ReportAgentConversationConsumer.SystemPromptFor([ReportAgentTools.PROPOSE_PARAGRAPH_EDIT]), start.SystemPrompt);
+        var token = new JsonWebToken(start.RunToken);
+        Assert.Equal(PlatformMcpToken.TYPE, token.Typ);
+        Assert.Equal([MCP_SERVER_URL], token.Audiences);
+        Assert.Equal(
+            (USER_ID, run.ExecutionId, sent.Id, ReportAgentConversation.PURPOSE),
+            (token.GetClaim(PlatformMcpToken.USER_CLAIM).Value, token.GetClaim(PlatformMcpToken.EXECUTION_CLAIM).Value,
+                token.GetClaim(PlatformMcpToken.TURN_CLAIM).Value, token.GetClaim(PlatformMcpToken.PURPOSE_CLAIM).Value));
+        Assert.Equal(TimeSpan.FromMinutes(17), token.ValidTo - token.IssuedAt);
     }
 
     [Fact]
@@ -746,7 +778,7 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     [Fact]
     public void TheInstructions_ShowTheCitationAndFileNamesWithoutBackticks_AndSayToWriteTheNameAsListed()
     {
-        string instructions = ReportAgentConversationConsumer.SystemPrompt;
+        string instructions = ReportAgentConversationConsumer.SystemPromptFor([]);
 
         Assert.DoesNotContain("`", instructions, StringComparison.Ordinal);
         Assert.Contains("\"the line as printed\" (file name, page N)", instructions, StringComparison.Ordinal);

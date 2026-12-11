@@ -409,6 +409,23 @@ describe('WorkflowDetails section navigation', () => {
     wrapper.unmount()
   })
 
+  it('shows a newly chosen section from its top, wherever the reader had scrolled the last one', async () => {
+    const main = document.body.appendChild(document.createElement('main'))
+    Object.defineProperty(main, 'scrollTop', { value: 900, writable: true })
+    setExecution({})
+    setSections(TWO_SECTIONS)
+    const wrapper = factory({ attachTo: main })
+    await flushPromises()
+    vi.spyOn(wrapper.get('.content-layout').element, 'getBoundingClientRect').mockReturnValue({ top: -900 } as DOMRect)
+
+    await wrapper.findAll('.nav-section-link')[1]!.trigger('click')
+    await flushPromises()
+
+    expect(main.scrollTop).toBe(0)
+    wrapper.unmount()
+    main.remove()
+  })
+
   it('offers every subsection entry as a keyboard-focusable button', () => {
     const wrapper = mountWithSections()
 

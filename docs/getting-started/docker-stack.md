@@ -75,7 +75,8 @@ No secret reaches a service as an environment variable, so `docker inspect` show
 - Compose does not recreate a service when a config's content changes. After a change in `.env`,
   `docker compose up --wait --force-recreate` gives every service the new values.
 - The `secrets` service makes the PostgreSQL password, the JWT signing key, the OAuth client
-  secret and the runtime's token once, and keeps them in the `secrets` volume. Each service mounts
+  secret, the runtime's token and the key that signs Inia's MCP tokens once, and keeps them in the
+  `secrets` volume. A stack made before the MCP key existed gets it on its next start. Each service mounts
   only its own folder of that volume. PostgreSQL takes its password only when it creates its data,
   so the secrets live and die with the data: `docker compose down -v` deletes both.
 - The API and the WebApp read every file in the folders that `SETTINGS_DIRECTORIES` names as a

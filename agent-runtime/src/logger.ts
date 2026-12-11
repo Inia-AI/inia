@@ -104,6 +104,7 @@ export type LogEventFields = {
   terminal_checkpoint_shed: { executionId: string; bytes: number };
   checkpoint_orphans_reaped: { count: number };
   checkpoint_orphan_reap_failed: { name?: string; error: Error };
+  memory_source_unreadable: { path: string; error: Error };
   tool_call_errored: { toolName: string; erroredCalls: number };
   cost_update_dropped: { error: Error };
   trace_creation_failed: { error: Error };
@@ -214,6 +215,7 @@ export const LOG_EVENT_KEYS = {
   terminal_checkpoint_shed: ["executionId", "bytes"],
   checkpoint_orphans_reaped: ["count"],
   checkpoint_orphan_reap_failed: ["name", "error"],
+  memory_source_unreadable: ["path", "error"],
   tool_call_errored: ["toolName", "erroredCalls"],
   cost_update_dropped: ["error"],
   trace_creation_failed: ["error"],

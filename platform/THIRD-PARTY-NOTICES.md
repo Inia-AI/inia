@@ -420,6 +420,9 @@ writes this list, and CI fails when it is out of date or a licence is outside th
 | Microsoft.VisualStudio.SolutionPersistence | MIT |
 | Microsoft.Win32.Registry | MIT |
 | MimeKit | MIT |
+| ModelContextProtocol | Apache-2.0 |
+| ModelContextProtocol.AspNetCore | Apache-2.0 |
+| ModelContextProtocol.Core | Apache-2.0 |
 | Mono.TextTemplating | MIT |
 | Moq | BSD-3-Clause |
 | MudBlazor | MIT |

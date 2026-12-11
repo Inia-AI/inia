@@ -102,6 +102,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
     public DbSet<ReportAgentTurn> ReportAgentTurns { get; set; } = default!;
     public DbSet<ReportProposalSet> ReportProposalSets { get; set; } = default!;
     public DbSet<ReportProposalItem> ReportProposalItems { get; set; } = default!;
+    public DbSet<ReportAgentToolCall> ReportAgentToolCalls { get; set; } = default!;
     public DbSet<BlockCitationTrace> BlockCitationTraces { get; set; } = default!;
     public DbSet<VerificationCriterionRecord> VerificationCriterionRecords { get; set; } = default!;
     public DbSet<Block> Blocks { get; set; } = default!;

@@ -22,13 +22,15 @@ namespace IniaAi.Application.ReportAgent;
 /// only the paragraph's own citation markers, sources the text holds, a real change and an
 /// explanation that fits. The set is the turn's own, or the open set of an earlier request the
 /// message joins. A later call for the same paragraph replaces the item; the same call twice
-/// writes nothing.
+/// writes nothing. Calls of one turn that write at the same moment can collide on the set's or
+/// the item's unique index: each tries again, and one still colliding after
+/// <see cref="ATTEMPTS"/> tries gets <see cref="ReportProposalErrors.Busy"/>.
 /// </summary>
 public sealed partial class ProposeParagraphEditCommandHandler
     : IRequestHandler<ProposeParagraphEditCommand, ErrorOr<ProposeParagraphEditResult>>
 {
     private const string RECORDED = "OK: recorded. This request's set now changes {0}. A later call for this paragraph replaces this proposal.";
-    private const int ATTEMPTS = 2;
+    private const int ATTEMPTS = 3;
 
     private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
 
@@ -54,9 +56,13 @@ public sealed partial class ProposeParagraphEditCommandHandler
             {
                 return await ProposeAsync(request, cancellationToken);
             }
-            catch (DbUpdateException) when (attempt < ATTEMPTS)
+            catch (DbUpdateException)
             {
                 _userData.ClearChangeTracker();
+                if (attempt == ATTEMPTS)
+                {
+                    return ReportProposalErrors.Busy;
+                }
             }
         }
     }
@@ -64,12 +70,12 @@ public sealed partial class ProposeParagraphEditCommandHandler
     /// <summary>The paragraph's new text, its sources and its explanation, as the schema bounds them.</summary>
     private static Error? CheckInput(ProposeParagraphEditCommand request)
     {
-        if (request.ParagraphId.Length is 0 or > ReportAgentTools.PARAGRAPH_ID_MAX_LENGTH || !ParagraphIdRegex().IsMatch(request.ParagraphId))
+        if (!ReportAgentTools.IsParagraphId(request.ParagraphId))
         {
             return ReportProposalErrors.InputInvalid("paragraphId", "is not a paragraph id from report.json");
         }
 
-        if (!Sha256Regex().IsMatch(request.BaseSha256))
+        if (!ReportAgentTools.IsSha256(request.BaseSha256))
         {
             return ReportProposalErrors.InputInvalid("baseSha256", "is not 64 lowercase hex characters");
         }
@@ -135,7 +141,7 @@ public sealed partial class ProposeParagraphEditCommandHandler
     private async Task<ErrorOr<ProposeParagraphEditResult>> ProposeAsync(ProposeParagraphEditCommand request, CancellationToken cancellationToken)
     {
         AgentConversationTurn? turn = await TurnAsync(request, cancellationToken);
-        if (turn is null || !turn.Status.IsInFlight())
+        if (turn is null || !turn.Status.IsInFlight() || turn.StopRequestedAt is not null)
         {
             return ReportProposalErrors.TurnClosed;
         }
@@ -172,11 +178,17 @@ public sealed partial class ProposeParagraphEditCommandHandler
 
         ReportProposalSet set = found.Value;
         string arguments = ArgumentsSha256(request);
-        ReportProposalItem? item = set.Items.FirstOrDefault(existing =>
+        ReportProposalItem? earlier = set.Items.FirstOrDefault(existing =>
             existing.Kind == ReportProposalItemKind.Paragraph && existing.TargetId == request.ParagraphId);
-        if (item?.ArgumentsSha256 != arguments)
+        bool repeated = earlier?.ArgumentsSha256 == arguments;
+        if (!repeated && request.RefuseNew is Error refused)
         {
-            item ??= NewItem(set, request.ParagraphId);
+            return refused;
+        }
+
+        ReportProposalItem item = earlier ?? NewItem(set, request.ParagraphId);
+        if (!repeated)
+        {
             item.BaseSha256 = request.BaseSha256;
             item.OldContent = paragraph.Content;
             item.NewContent = request.NewText;
@@ -189,7 +201,8 @@ public sealed partial class ProposeParagraphEditCommandHandler
         }
 
         int count = set.Items.Count(static existing => existing.Kind == ReportProposalItemKind.Paragraph);
-        return new ProposeParagraphEditResult(set.Id, item.Id, string.Format(CultureInfo.InvariantCulture, RECORDED, ReportProposalSetViews.Summary(count)));
+        return new ProposeParagraphEditResult(
+            set.Id, item.Id, string.Format(CultureInfo.InvariantCulture, RECORDED, ReportProposalSetViews.Summary(count)), arguments, repeated);
     }
 
     /// <summary>Proposal-mode HTML, only the paragraph's own markers, sources in the text, and a real change.</summary>
@@ -319,10 +332,4 @@ public sealed partial class ProposeParagraphEditCommandHandler
     /// <summary>The start of a fact tag in any case, followed by what a browser reads as the end of its name.</summary>
     [GeneratedRegex(@"<fact(?=[\s/>])", RegexOptions.IgnoreCase)]
     private static partial Regex FactTagRegex();
-
-    [GeneratedRegex(ReportAgentTools.PARAGRAPH_ID_PATTERN)]
-    private static partial Regex ParagraphIdRegex();
-
-    [GeneratedRegex(ReportAgentTools.SHA256_PATTERN)]
-    private static partial Regex Sha256Regex();
 }

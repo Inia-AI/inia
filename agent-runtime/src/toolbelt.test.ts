@@ -9,8 +9,18 @@ import { getCACertificates } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { EXPECTED_CLAUDE_CODE_VERSION } from "./claude-code-pin.js";
-import { RUN_CHILD_OOM_SCORE_ADJ, RUN_CHILD_TASK_LIMIT, UID_POOL_BASE } from "./config.js";
+import {
+  LIBREOFFICE_PROCESS_MEMORY_MIB,
+  RUN_CHILD_OOM_SCORE_ADJ,
+  RUN_CHILD_TASK_LIMIT,
+  UID_POOL_BASE,
+} from "./config.js";
 import { sha256Hex } from "./hash.js";
+import {
+  LIBREOFFICE_RETRY_SLOTS,
+  LIBREOFFICE_SLOT_PREFIX,
+  LIBREOFFICE_SLOTS_ENV_VAR,
+} from "./libreoffice-pool.js";
 import { createNarrower } from "./narrow.js";
 import { biasOomScoreAdj } from "./oom.js";
 import { buildQueryOptions, RUN_GIT_IDENTITY_ENV } from "./run-report.js";
@@ -112,6 +122,8 @@ const LEGACY_WORKBOOK_FIXTURE = fileURLToPath(
 const GETENT_KEY_NOT_FOUND = 2;
 
 const SOFFICE_LAUNCHER_PATH = "/usr/lib/libreoffice/program/soffice";
+
+const LOK_SCRIPT_PATH = "/usr/local/lib/lok/lok.py";
 
 const SOFFICE_PROFILE_FLAG = "-env:UserInstallation=";
 
@@ -473,6 +485,14 @@ describe("image permissions", () => {
     expect(() => execFileSync("prlimit", ["--version"], { encoding: "utf8" })).not.toThrow();
   });
 
+  it("runs LibreOffice under the pool, the names and the memory limit the runtime budgets for", () => {
+    const lok = readFileSync(LOK_SCRIPT_PATH, "utf8");
+    expect(lok).toContain(`\nPROCESS_MEMORY_LIMIT_MB = ${LIBREOFFICE_PROCESS_MEMORY_MIB}\n`);
+    expect(lok).toContain(`\nPOOL_ENV = "${LIBREOFFICE_SLOTS_ENV_VAR}"\n`);
+    expect(lok).toContain(`\nSLOT_PREFIX = "${LIBREOFFICE_SLOT_PREFIX}"\n`);
+    expect(lok).toContain(`\nRETRY_SLOTS = ${LIBREOFFICE_RETRY_SLOTS}\n`);
+  });
+
   it("lets a process bias itself toward the OOM killer, which the run child does at entry", () => {
     expect(biasOomScoreAdj()).toBe(true);
     expect(readFileSync("/proc/self/oom_score_adj", "utf8").trim()).toBe(String(RUN_CHILD_OOM_SCORE_ADJ));
@@ -724,7 +744,8 @@ const INSPECT = 'python3 -I -c "$INSPECT_PACKAGE"';
 const EDIT = 'python3 -I -c "$EDIT_SHEET"';
 
 // Timing and memory differ between two runs of the same input; nothing else in a report may.
-const UNSTABLE_REPORT_FIELDS = ".bootSeconds, .loadAndRecalcSeconds, .saveSeconds, .totalSeconds, .peakRssMb";
+const UNSTABLE_REPORT_FIELDS =
+  ".poolWaitSeconds, .bootSeconds, .loadAndRecalcSeconds, .saveSeconds, .totalSeconds, .peakRssMb";
 
 const CSV_WITH_FILTER_OPTIONS =
   "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1";
@@ -734,6 +755,99 @@ const CSV_OPTIONS_REFUSAL = "CSV filter options";
 const PLAIN_CONVERT_ONLY_REFUSAL = "only a plain";
 
 const PEAK_RSS_CEILING_MB = 400;
+
+const GENERAL_FORMAT = "General";
+
+const PERCENT_FORMAT = "0.0%";
+
+// A pool of two slots in the workspace, as the runtime prepares one for the whole container.
+const POOL_DIR = "slots";
+
+const POOL_SLOTS = 2;
+
+const SLOTS_HELD_SECONDS = 2;
+
+const ROW_1_END = '</row><row r="2">';
+
+// One array formula over 26 million cells: LibreOffice runs out of its memory limit building it.
+const HUGE_ARRAY_FORMULA_I1 = '<c r="I1"><f t="array" ref="I1:Z1000000">ROW(I1:Z1000000)*2</f></c>';
+
+// 1.8 million array cells: more than one LibreOffice process may use, less than two.
+const LARGE_ARRAY_FORMULA_I1 = '<c r="I1"><f t="array" ref="I1:Z100000">ROW(I1:Z100000)*2</f></c>';
+
+const BYTES_PER_MIB = 1024 * 1024;
+
+// Imports lok.py as the module it is, so a probe calls its functions directly.
+const LOAD_LOK = [
+  "import importlib.util, sys",
+  `spec = importlib.util.spec_from_file_location('lok', '${LOK_SCRIPT_PATH}')`,
+  "lok = importlib.util.module_from_spec(spec); sys.modules['lok'] = lok; spec.loader.exec_module(lok)",
+].join("\n");
+
+// A sheet of 200,000 rows, each a number and a formula. Read as a stream with its formula cells kept,
+// it needs about 120 MB; read as one tree, about 450 MB.
+const STREAM_READ_ROWS = 200_000;
+
+const STREAM_READ_LIMIT_MB = 200;
+
+const STREAM_READ_PROBE = [
+  "import sys, zipfile",
+  "M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'",
+  "R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'",
+  "if sys.argv[1] == 'make':",
+  "    with zipfile.ZipFile('rows.xlsx', 'w', zipfile.ZIP_DEFLATED) as z:",
+  '        z.writestr(\'xl/workbook.xml\', f\'<workbook xmlns="{M}" xmlns:r="{R}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>\')',
+  '        z.writestr(\'xl/_rels/workbook.xml.rels\', \'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="\' + R + \'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>\')',
+  `        z.writestr('xl/worksheets/sheet1.xml', f'<worksheet xmlns="{M}"><sheetData>' + ''.join(f'<row r="{r}"><c r="A{r}"><v>{r}</v></c><c r="B{r}"><f>A{r}*2</f><v>{r * 2}</v></c></row>' for r in range(1, ${STREAM_READ_ROWS} + 1)) + '</sheetData></worksheet>')`,
+  "    sys.exit(0)",
+  LOAD_LOK,
+  "if sys.argv[1] == 'stream':",
+  "    cells = lok.formula_cells(lok.Path('rows.xlsx'))",
+  "    values = lok.all_values(lok.Path('rows.xlsx'), cells)",
+  "    print('READ', len(values['Sheet1']))",
+  "else:",
+  "    from lxml import etree",
+  "    with zipfile.ZipFile('rows.xlsx') as z:",
+  "        root = etree.fromstring(z.read('xl/worksheets/sheet1.xml'))",
+  "    print('READ', sum(1 for c in root.iter(lok.Q + 'c') if c.find(lok.Q + 'f') is not None))",
+].join("\n");
+
+const TAKE_TWO_SLOTS = [
+  LOAD_LOK,
+  `held, waited = lok.take_slots(${LIBREOFFICE_RETRY_SLOTS})`,
+  "print('TOOK', len(held), waited)",
+].join("\n");
+
+const ROW_4_END = '<c r="D4"><f>D3+1</f><v>46001.5</v></c>';
+
+// A function LibreOffice does not know, holding the number Excel stored, in the 0.0% format.
+const UNCALCULABLE_F3 = '<c r="F3" s="1"><f>_xlfn.NOSUCHFUNCTION(B1)</f><v>0.25</v></c>';
+
+const DIVIDE_BY_B1_E4 = '<c r="E4" s="1"><f>1/B1</f><v>0.5</v></c>';
+
+// G1 already has an x14 list over $E$2:$E$3 (a, b); G2 to G5 get an inline list, a range, the
+// defined name Choices and a list this tool cannot read.
+const LIST_VALIDATIONS =
+  '<dataValidations count="4">' +
+  '<dataValidation type="list" sqref="G2"><formula1>"Yes,No"</formula1></dataValidation>' +
+  '<dataValidation type="list" sqref="G3"><formula1>$E$2:$E$3</formula1></dataValidation>' +
+  '<dataValidation type="list" sqref="G4"><formula1>Choices</formula1></dataValidation>' +
+  '<dataValidation type="list" sqref="G5"><formula1>OFFSET($E$2,0,0,2,1)</formula1></dataValidation>' +
+  "</dataValidations>";
+
+// Writes three packages over one limit each: 21 MB on disk, 150 MB unpacked from a few hundred
+// kilobytes, and 1,002 parts.
+const OVERSIZED_PACKAGES = [
+  "import os, zipfile",
+  "def package(name, parts, method=zipfile.ZIP_DEFLATED):",
+  "    with zipfile.ZipFile(name, 'w', method) as zf:",
+  "        zf.writestr('xl/workbook.xml', '<workbook/>')",
+  "        for part, data in parts:",
+  "            zf.writestr(part, data)",
+  "package('large.xlsx', [('xl/media/image1.bin', os.urandom(21 * 1024 * 1024 - 400))], zipfile.ZIP_STORED)",
+  "package('bomb.xlsx', [('xl/worksheets/sheet1.xml', bytes(150 * 1024 * 1024))])",
+  "package('parts.xlsx', [(f'xl/media/image{i}.bin', b'x') for i in range(1001)])",
+].join("\n");
 
 const PARALLEL_RECALCULATIONS = 4;
 
@@ -1004,16 +1118,16 @@ describe("toolbelt inside the run sandbox", () => {
           ].join(" && "),
         );
         const report: unknown = JSON.parse(labelledLine(output, "REPORT"));
-        expect(report).toMatchObject({ changed: 6, volatileCells: 2 });
+        expect(report).toMatchObject({ changed: 6, volatileCells: 2, newErrors: [], uncalculated: [] });
         expect(report).toHaveProperty(
           "changes",
           expect.arrayContaining([
-            { cell: "Sheet1!B3", before: 6, after: 15 },
-            { cell: "Sheet1!C1", before: 20, after: 50 },
-            { cell: "Sheet1!C3", before: 60, after: 150 },
-            { cell: "Sheet1!D1", before: 4, after: 10 },
-            { cell: "Sheet1!F2", before: 102, after: 105 },
-            { cell: "Sheet1!H1", before: 102, after: 105 },
+            { cell: "Sheet1!B3", before: 6, after: 15, format: GENERAL_FORMAT },
+            { cell: "Sheet1!C1", before: 20, after: 50, format: GENERAL_FORMAT },
+            { cell: "Sheet1!C3", before: 60, after: 150, format: GENERAL_FORMAT },
+            { cell: "Sheet1!D1", before: 4, after: 10, format: GENERAL_FORMAT },
+            { cell: "Sheet1!F2", before: 102, after: 105, format: GENERAL_FORMAT },
+            { cell: "Sheet1!H1", before: 102, after: 105, format: GENERAL_FORMAT },
           ]),
         );
       });
@@ -1530,6 +1644,273 @@ describe("toolbelt inside the run sandbox", () => {
         expect(labelledLine(output, "CALC")).not.toBe("0");
         expect(labelledLine(output, "CALC_STDERR")).toContain(PLAIN_CONVERT_ONLY_REFUSAL);
         expect(labelledLine(output, "VERSION")).toMatch(/^LibreOffice \d+\.\d+/);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc and soffice wait for a free slot of the runtime's LibreOffice pool",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const calls = Array.from({ length: PARALLEL_RECALCULATIONS }, (_, index) => index + 1).join(" ");
+        const holdBoth =
+          `flock ${POOL_DIR}/${LIBREOFFICE_SLOT_PREFIX}1 flock ${POOL_DIR}/${LIBREOFFICE_SLOT_PREFIX}2 ` +
+          `sh -c 'touch held; sleep ${SLOTS_HELD_SECONDS}; rm held' &`;
+        const untilHeld = "until [ -e held ]; do sleep 0.05; done";
+        const output = await run(
+          [
+            `mkdir ${POOL_DIR}`,
+            `touch ${POOL_DIR}/${LIBREOFFICE_SLOT_PREFIX}1 ${POOL_DIR}/${LIBREOFFICE_SLOT_PREFIX}2`,
+            `python3 -c "import docx; d=docx.Document(); d.add_paragraph('pool'); d.save('in.docx')"`,
+            `${holdBoth} ${untilHeld}`,
+            "xlsx-recalc in.xlsx --json held.json > /dev/null",
+            'echo "HELD $(jq -c .poolWaitSeconds held.json)"',
+            `${holdBoth} ${untilHeld}`,
+            "started=$(date +%s%N); soffice --headless --convert-to pdf in.docx > /dev/null",
+            'echo "CONVERT_MS $(( ($(date +%s%N) - started) / 1000000 ))"',
+            `for i in ${calls}; do xlsx-recalc in.xlsx --json r$i.json > /dev/null & done; wait`,
+            `for i in ${calls}; do echo "WAITED $(jq -c .poolWaitSeconds r$i.json)"; done`,
+          ].join("; "),
+          { [LIBREOFFICE_SLOTS_ENV_VAR]: POOL_DIR, [SANDBOX_RUNTIME_VARIABLE]: "1" },
+        );
+        expect(Number(labelledLine(output, "HELD"))).toBeGreaterThan(SLOTS_HELD_SECONDS / 2);
+        expect(Number(labelledLine(output, "CONVERT_MS"))).toBeGreaterThan((SLOTS_HELD_SECONDS / 2) * 1000);
+        const waits = labelledLines(output, "WAITED").map(Number);
+        expect(waits).toHaveLength(PARALLEL_RECALCULATIONS);
+        expect(waits.filter((seconds) => seconds > 0).length).toBeGreaterThanOrEqual(POOL_SLOTS);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "a recalculation over the memory limit ends with a message, writes no JSON and leaves no process of the run uid",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx huge.xlsx '${ROW_1_END}' '${HUGE_ARRAY_FORMULA_I1}${ROW_1_END}'`,
+            "xlsx-recalc huge.xlsx --json r.json --write-back out.xlsx > /dev/null 2> err",
+            'echo "EXIT $?"',
+            'echo "STDERR $(grep xlsx-recalc: err)"',
+            'echo "LEFT $(ls r.json* out.xlsx* 2>/dev/null | wc -l)"',
+          ].join("; "),
+        );
+        expect(labelledLine(output, "EXIT")).toBe("1");
+        expect(labelledLine(output, "STDERR")).toContain(
+          `LibreOffice stopped before it finished (exit status 1): the file needs more than the ${LIBREOFFICE_RETRY_SLOTS * LIBREOFFICE_PROCESS_MEMORY_MIB} MB`,
+        );
+        expect(labelledLine(output, "LEFT")).toBe("0");
+        expect(await waitForUidIdle(UID_POOL_BASE, { settleBudgetMs: UID_IDLE_SETTLE_MS })).toBe(true);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "a call that runs out of memory runs once more holding two slots under twice the limit",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx large.xlsx '${ROW_1_END}' '${LARGE_ARRAY_FORMULA_I1}${ROW_1_END}'`,
+            `mkdir two && touch two/${LIBREOFFICE_SLOT_PREFIX}1 two/${LIBREOFFICE_SLOT_PREFIX}2`,
+            `${LIBREOFFICE_SLOTS_ENV_VAR}=two xlsx-recalc large.xlsx --json two.json > /dev/null 2> /dev/null`,
+            'echo "TWO $? $(jq -c .memoryLimitMb two.json)"',
+          ].join("; "),
+        );
+        expect(labelledLine(output, "TWO")).toBe(
+          `0 ${LIBREOFFICE_RETRY_SLOTS * LIBREOFFICE_PROCESS_MEMORY_MIB}`,
+        );
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "reads 200,000 formula cells as a stream within a data limit that a whole-tree read of them exceeds",
+    () => {
+      const workDir = mkdtempSync(join(tmpdir(), "stream-read-"));
+      try {
+        const read = (mode: string) =>
+          spawnSync(
+            "prlimit",
+            [
+              `--data=${STREAM_READ_LIMIT_MB * BYTES_PER_MIB}`,
+              "python3",
+              "-I",
+              "-c",
+              STREAM_READ_PROBE,
+              mode,
+            ],
+            { cwd: workDir, encoding: "utf8" },
+          );
+        expect(spawnSync("python3", ["-I", "-c", STREAM_READ_PROBE, "make"], { cwd: workDir }).status).toBe(
+          0,
+        );
+        const streamed = read("stream");
+        expect(streamed.stdout.trim()).toBe(`READ ${STREAM_READ_ROWS}`);
+        // qemu-user accepts a data limit but does not apply it to the emulated process.
+        if (RUNS_UNDER_QEMU) {
+          return;
+        }
+        expect(read("tree").status).not.toBe(0);
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it("a retry waits for the two slots it needs, keeping the first while the second is busy", () => {
+    const workDir = mkdtempSync(join(tmpdir(), "two-slots-"));
+    try {
+      const output = execFileSync(
+        "sh",
+        [
+          "-c",
+          [
+            `touch ${LIBREOFFICE_SLOT_PREFIX}1 ${LIBREOFFICE_SLOT_PREFIX}2`,
+            `flock ${LIBREOFFICE_SLOT_PREFIX}2 sh -c 'touch held; sleep ${SLOTS_HELD_SECONDS}' & ` +
+              "until [ -e held ]; do sleep 0.05; done",
+            `${LIBREOFFICE_SLOTS_ENV_VAR}=$PWD python3 -I -c "$TAKE_TWO_SLOTS"`,
+            "wait",
+          ].join("; "),
+        ],
+        { cwd: workDir, encoding: "utf8", env: { ...process.env, TAKE_TWO_SLOTS } },
+      );
+      const [held, waited] = labelledLine(output, "TOOK").split(" ");
+      expect(held).toBe(String(LIBREOFFICE_RETRY_SLOTS));
+      // Under qemu, starting python3 takes up most of the time the other slot is held.
+      if (RUNS_UNDER_QEMU) {
+        return;
+      }
+      expect(Number(waited)).toBeGreaterThan(SLOTS_HELD_SECONDS / 2);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    "both tools refuse a package over the size, unpacked size or part count limit before parsing it",
+    async () => {
+      await inRecalcSandbox({}, async (run) => {
+        const output = await run(
+          [
+            `python3 -I -c "$OVERSIZED_PACKAGES"`,
+            "for name in large bomb parts; do " +
+              "xlsx-recalc $name.xlsx --json $name.json > /dev/null 2> recalc.err; " +
+              'echo "RECALC $name $? $(cat recalc.err)"; ' +
+              "xlsx-edit $name.xlsx out.xlsx --set Sheet1!A1 1 > /dev/null 2> edit.err; " +
+              'echo "EDIT $name $? $(cat edit.err)"; done',
+            'echo "LEFT $(ls *.json out.xlsx 2>/dev/null | wc -l)"',
+          ].join("; "),
+          { OVERSIZED_PACKAGES },
+        );
+        const expected = [
+          "large 1 could not open large.xlsx: the file is 21.0 MB, over the limit of 20 MB for a workbook",
+          "bomb 1 could not open bomb.xlsx: the package unpacks to 150.0 MB, over the limit of 100 MB for a workbook",
+          "parts 1 could not open parts.xlsx: the package has 1002 parts, over the limit of 1000 for a workbook",
+        ];
+        expect(labelledLines(output, "RECALC")).toEqual(
+          expected.map((line) => line.replace("could not", "xlsx-recalc: could not")),
+        );
+        expect(labelledLines(output, "EDIT")).toEqual(
+          expected.map((line) => line.replace("could not", "xlsx-edit: could not")),
+        );
+        expect(labelledLine(output, "LEFT")).toBe("0");
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit stores newer functions, LET names and spill references as Excel does, leaves sheets, tables and strings, and xlsx-recalc calculates them",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `xlsx-edit in.xlsx edited.xlsx --set Sheet1!H3 '=xlookup("b",Table1[Key],Table1[Val])' ` +
+              `--set Sheet1!H4 '=SUM(FILTER(B1:B2,B1:B2>2))' --set Sheet1!H5 '=LET(rate,B1,rate*3)' ` +
+              `--set Sheet1!H6 '="XLOOKUP("&IF(FALSE,XLOOKUP!A1,"FILTER")' ` +
+              `--set Sheet1!H7 '=LET(Data,2,Table1,3,Data!A1+SUM(Table1[Val])+Data+Table1)' ` +
+              `--set Sheet1!H8 '=SUM(C1#)+REGEXTEST("ab","b")' > edit.json`,
+            'echo "EDIT $(jq -c . edit.json)"',
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back out.xlsx > /dev/null",
+            `${READ} out.xlsx H3 H4 H5`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "EDIT"))).toMatchObject({
+          edits: [
+            { cell: "Sheet1!H3", after: { formula: '_xlfn.XLOOKUP("b",Table1[Key],Table1[Val])' } },
+            { cell: "Sheet1!H4", after: { formula: "SUM(_xlfn._xlws.FILTER(B1:B2,B1:B2>2))" } },
+            { cell: "Sheet1!H5", after: { formula: "_xlfn.LET(_xlpm.rate,B1,_xlpm.rate*3)" } },
+            { cell: "Sheet1!H6", after: { formula: '"XLOOKUP("&IF(FALSE,XLOOKUP!A1,"FILTER")' } },
+            {
+              cell: "Sheet1!H7",
+              after: {
+                formula:
+                  "_xlfn.LET(_xlpm.Data,2,_xlpm.Table1,3,Data!A1+SUM(Table1[Val])+_xlpm.Data+_xlpm.Table1)",
+              },
+            },
+            { cell: "Sheet1!H8", after: { formula: 'SUM(_xlfn.ANCHORARRAY(C1))+_xlfn.REGEXTEST("ab","b")' } },
+          ],
+        });
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ H3: 7, H4: 3, H5: 6 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-edit writes a value outside a cell's list and warns, for inline, range, defined-name and x14 lists",
+    async () => {
+      await inRecalcSandbox({ "in.xlsm": RECALC_MACRO_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsm lists.xlsm '${SHEET_END}' '${SHEET_END}${LIST_VALIDATIONS}'`,
+            "xlsx-edit lists.xlsm out.xlsm --set Sheet1!G1 zzz --set Sheet1!G2 Maybe --set Sheet1!G3 b " +
+              "--set Sheet1!G4 c --set Sheet1!G5 a > edit.json",
+            'echo "EXIT $?"',
+            'echo "EDIT $(jq -c . edit.json)"',
+            `${READ} out.xlsm G1 G2 G4`,
+          ].join("; "),
+        );
+        expect(labelledLine(output, "EXIT")).toBe("0");
+        expect(JSON.parse(labelledLine(output, "EDIT"))).toMatchObject({
+          warnings: [
+            { cell: "Sheet1!G1", value: "zzz", allowed: ["a", "b"] },
+            { cell: "Sheet1!G2", value: "Maybe", allowed: ["Yes", "No"] },
+            { cell: "Sheet1!G4", value: "c", allowed: ["a", "b"] },
+            { cell: "Sheet1!G5", value: "a", listSource: "OFFSET($E$2,0,0,2,1)" },
+          ],
+        });
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ G1: "zzz", G2: "Maybe", G4: "c" });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline lists a new #DIV/0! and a stored number it cannot calculate, which --write-back keeps",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx a.xlsx '${CONSTANT_F3}' '${UNCALCULABLE_F3}'`,
+            `${EDIT} a.xlsx base.xlsx '${ROW_4_END}' '${DIVIDE_BY_B1_E4}${ROW_4_END}'`,
+            "xlsx-edit base.xlsx edited.xlsx --set Sheet1!B1 0 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline base.xlsx --write-back out.xlsx --json r.json > /dev/null",
+            'echo "REPORT $(jq -c "{newErrors, uncalculated}" r.json)"',
+            `${READ} out.xlsx F3`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toEqual({
+          newErrors: [{ cell: "Sheet1!E4", value: "#DIV/0!", format: PERCENT_FORMAT }],
+          uncalculated: [{ cell: "Sheet1!F3", value: 0.25, calculated: "#NAME?", format: PERCENT_FORMAT }],
+        });
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ F3: 0.25 });
       });
     },
     SANDBOX_CAPABILITY_TIMEOUT_MS,

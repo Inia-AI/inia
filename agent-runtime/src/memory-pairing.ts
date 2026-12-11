@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { PRODUCTION_MEM_LIMIT_MIB, UID_POOL_SIZE } from "./config.js";
+import { LIBREOFFICE_PROCESS_MEMORY_MIB, requiredContainerMemoryMib, UID_POOL_SIZE } from "./config.js";
 import { ConfigError } from "./config-error.js";
 
 export const CGROUP_V2_MEMORY_MAX_PATH = "/sys/fs/cgroup/memory.max";
@@ -56,6 +56,7 @@ function parseCgroupMemoryLimit(raw: string, path: string): CgroupMemoryLimit {
 export function assertMemoryFeedsUidPool(
   limit: CgroupMemoryLimit,
   checkDisabledFlag: string | undefined,
+  libreOfficePoolSize: number,
 ): void {
   if (checkDisabledFlag === "true") {
     return;
@@ -66,12 +67,15 @@ export function assertMemoryFeedsUidPool(
         `set ${MEMORY_CHECK_OPT_OUT} explicitly only outside a deployed environment`,
     );
   }
-  if (limit.kind === "bounded" && limit.mib < PRODUCTION_MEM_LIMIT_MIB) {
+  const requiredMib = requiredContainerMemoryMib(libreOfficePoolSize);
+  if (limit.kind === "bounded" && limit.mib < requiredMib) {
     throw new ConfigError(
       `memory pairing is fail-closed: the container memory limit is ${limit.mib} MiB but ` +
-        `UID_POOL_SIZE=${UID_POOL_SIZE} is derived from PRODUCTION_MEM_LIMIT_MIB=${PRODUCTION_MEM_LIMIT_MIB}, ` +
-        "so the pool would advertise more children than the cgroup can feed — raise the deployment's " +
-        `memory to match, or set ${MEMORY_CHECK_OPT_OUT} explicitly only outside a deployed environment`,
+        `UID_POOL_SIZE=${UID_POOL_SIZE} run children and ${libreOfficePoolSize} LibreOffice processes of ` +
+        `${LIBREOFFICE_PROCESS_MEMORY_MIB} MiB need ${requiredMib} MiB, so the pools would advertise more ` +
+        "than the cgroup can feed — raise the deployment's memory to match, lower " +
+        `AGENT_RUNTIME_LIBREOFFICE_POOL_SIZE, or set ${MEMORY_CHECK_OPT_OUT} explicitly only outside a ` +
+        "deployed environment",
     );
   }
 }

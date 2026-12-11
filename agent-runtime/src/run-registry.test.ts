@@ -941,6 +941,12 @@ describe("restore-failure subtypes", () => {
     expect(isRetryableFailure({ status: "failed", error: { subtype: "upstream_error" } })).toBe(false);
   });
 
+  it("keeps model_refusal non-retryable and in the closed vocabulary, as the same prompt is refused again", () => {
+    expect(RUNTIME_FAILURE_SUBTYPES).toContain("model_refusal");
+    expect(RETRYABLE_FAILURE_SUBTYPES).not.toContain("model_refusal");
+    expect(isRetryableFailure({ status: "failed", error: { subtype: "model_refusal" } })).toBe(false);
+  });
+
   it("treats none of the restore subtypes as retryable — a broken bundle restores broken every time", () => {
     for (const subtype of RESTORE_SUBTYPES) {
       expect(RETRYABLE_FAILURE_SUBTYPES).not.toContain(subtype);
