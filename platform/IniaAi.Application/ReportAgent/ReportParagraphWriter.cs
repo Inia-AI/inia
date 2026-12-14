@@ -174,7 +174,9 @@ public sealed class ReportParagraphWriter
     /// Makes version <paramref name="version"/> of <see cref="ParagraphVersions"/> the paragraph's
     /// text, with a Restore revision that names it. The text goes back exactly as that version had
     /// it, and a citation whose marker it brings back comes back too. Every open set on the
-    /// paragraph goes stale. Restoring the text the paragraph already has writes nothing.
+    /// paragraph goes stale. When another place of the report still states a figure the restore
+    /// replaced, the revision keeps one sentence that says so (<see cref="StaleFigures"/>). Restoring
+    /// the text the paragraph already has writes nothing.
     /// </summary>
     public async Task<ErrorOr<Success>> RestoreVersionAsync(ParagraphTarget target, int version, string? baseSha256, CancellationToken cancellationToken)
     {
@@ -200,6 +202,8 @@ public sealed class ReportParagraphWriter
             ReportParagraphRevision revision = NewRevision(paragraph, target, ReportParagraphRevisionOrigin.Restore);
             revision.RestoredVersion = version;
             Record(paragraph, revision, restored.Content, ParagraphVersions.DroppedCitations(revisions));
+            revision.FigureNotice = await FigureNoticeAsync(
+                target.OrganizationId, target.WorkflowExecutionId, [new TextChange(paragraph.Id, revision.OldContent, restored.Content)], StaleFigureCause.Restore, token);
             return true;
         }, cancellationToken), target);
     }
@@ -248,7 +252,8 @@ public sealed class ReportParagraphWriter
     /// and then the set, in the order a hand edit takes them, reads them again, and refuses unless the
     /// set is the caller's (they sent the request that opened it; anyone else is told it does not
     /// exist), still open at <see cref="SetAcceptance.SeenVersion"/>, holds only paragraph changes,
-    /// every request that feeds it completed, a headline warning is confirmed, and every paragraph
+    /// no message that feeds it still runs, every message that wrote one of its changes completed,
+    /// a headline warning is confirmed, and every paragraph
     /// still has its item's base and the item still passes <see cref="ReportHtml.Problems"/>. It then
     /// writes every item with an Accept revision, marks every other open set on those paragraphs
     /// stale, and records the decision. A set already accepted at that version is a success that
@@ -257,6 +262,7 @@ public sealed class ReportParagraphWriter
     public async Task<ErrorOr<Success>> AcceptSetAsync(SetAcceptance acceptance, CancellationToken cancellationToken)
     {
         SetDecision decision = acceptance.Decision;
+        string? movedSetId = null;
         ErrorOr<Success> result = await _userData.InTransactionAsync<ErrorOr<Success>>(
             async token =>
             {
@@ -284,29 +290,35 @@ public sealed class ReportParagraphWriter
                         return ReportProposalErrors.ParagraphRemoved(PlaceName(paragraph));
                     }
 
-                    if (!string.Equals(BaseOf(paragraph.Content), item.BaseSha256, StringComparison.Ordinal)
-                        || ReportHtml.Problems(item.NewContent).Count > 0)
+                    if (!string.Equals(BaseOf(paragraph.Content), item.BaseSha256, StringComparison.Ordinal))
+                    {
+                        movedSetId = set.Id;
+                        return ReportProposalErrors.ParagraphChanged(PlaceName(paragraph));
+                    }
+
+                    if (ReportHtml.Problems(item.NewContent).Count > 0)
                     {
                         return ReportProposalErrors.ParagraphChanged(PlaceName(paragraph));
                     }
                 }
 
-                string? request = await _userData.Repository<AgentConversationTurn>().GetAll()
-                    .Where(turn => turn.Id == set.TurnId)
-                    .Select(static turn => turn.UserMessage)
-                    .SingleOrDefaultAsync(token);
+                HashSet<string> writing = ReportProposalSetViews.WritingTurnIds(set);
+                Dictionary<string, string> requests = await _userData.Repository<AgentConversationTurn>().GetAll()
+                    .Where(turn => writing.Contains(turn.Id))
+                    .ToDictionaryAsync(static turn => turn.Id, static turn => turn.UserMessage, StringComparer.Ordinal, token);
                 string seenSha256 = SetSha256(items);
                 foreach (ReportProposalItem item in items)
                 {
                     ReportParagraph paragraph = locked.Paragraphs[item.TargetId];
                     var target = new ParagraphTarget(decision.OrganizationId, decision.WorkflowExecutionId, paragraph.Id, decision.UserId);
                     ReportParagraphRevision revision = NewRevision(paragraph, target, ReportParagraphRevisionOrigin.Accept);
+                    string turnId = item.TurnId ?? set.TurnId;
                     revision.ProposalSetId = set.Id;
-                    revision.TurnId = set.TurnId;
-                    revision.Request = request;
+                    revision.TurnId = turnId;
+                    revision.Request = requests.GetValueOrDefault(turnId);
                     revision.Explanation = item.Explanation;
                     revision.SeenSha256 = seenSha256;
-                    revision.FigureSources = FigureSources(item, set.TurnId);
+                    revision.FigureSources = FigureSources(item, turnId);
                     Record(paragraph, revision, ReportHtml.Clean(item.NewContent));
                 }
 
@@ -323,6 +335,11 @@ public sealed class ReportParagraphWriter
             static outcome => !outcome.IsError,
             cancellationToken);
 
+        if (movedSetId is not null)
+        {
+            await MarkMovedStaleAsync(movedSetId, cancellationToken);
+        }
+
         return Logged(result, decision, "accepted");
     }
 
@@ -331,8 +348,9 @@ public sealed class ReportParagraphWriter
     /// Accept does, and refuses unless the set is the caller's and accepted, and every paragraph is
     /// still in the report with the text the Accept wrote. It then writes back each paragraph's text
     /// from before the Accept, with the citations the Accept dropped, and an Undo revision, marks
-    /// every open set on those paragraphs stale, and moves the set to Restored. A set already
-    /// restored is a success that writes nothing.
+    /// every open set on those paragraphs stale, and moves the set to Restored, with one sentence
+    /// when another place of the report still states a figure the Undo replaced
+    /// (<see cref="StaleFigures"/>). A set already restored is a success that writes nothing.
     /// </summary>
     public async Task<ErrorOr<Success>> RestoreSetAsync(SetDecision decision, CancellationToken cancellationToken)
     {
@@ -389,6 +407,12 @@ public sealed class ReportParagraphWriter
                 }
 
                 await MarkOpenSetsStaleAsync(decision.OrganizationId, decision.WorkflowExecutionId, locked.ParagraphIds, ReportProposalStaleReason.Restore, set.Id, token);
+                set.FigureNotice = await FigureNoticeAsync(
+                    decision.OrganizationId,
+                    decision.WorkflowExecutionId,
+                    [.. accepted.Select(static revision => new TextChange(revision.ReportParagraphId, revision.NewContent, revision.OldContent ?? string.Empty))],
+                    StaleFigureCause.Undo,
+                    token);
                 set.State = ReportProposalSetState.Restored;
                 set.Version = ReportProposalSet.NewVersion();
                 set.UpdatedAt = DateTime.UtcNow;
@@ -448,6 +472,31 @@ public sealed class ReportParagraphWriter
         }
 
         return new LockedSet(set, ids, paragraphs);
+    }
+
+    /// <summary>
+    /// The sentence for the analyst when a place of the report still states a figure that
+    /// <paramref name="changes"/> replaced (<see cref="StaleFigures"/>); null when none does. It logs
+    /// the run's id and the count of places, never a figure or a place's name.
+    /// </summary>
+    private async Task<string?> FigureNoticeAsync(
+        string organizationId,
+        string workflowExecutionId,
+        IReadOnlyList<TextChange> changes,
+        StaleFigureCause cause,
+        CancellationToken cancellationToken)
+    {
+        List<StaleFigure> stale = await StaleFigures.FindAsync(_userData, organizationId, workflowExecutionId, changes, cancellationToken);
+        if (stale.Count > 0)
+        {
+            _logger.LogInformation(
+                "Report of execution {ExecutionId}: {Places} place(s) still state a figure the {Cause} replaced",
+                LogSanitizer.ForLog(workflowExecutionId),
+                stale.Count,
+                cause);
+        }
+
+        return StaleFigures.Notice(stale, cause);
     }
 
     /// <summary>Whether the paragraph, its section or its report was removed, all of which a decision refuses.</summary>
@@ -512,16 +561,17 @@ public sealed class ReportParagraphWriter
         IQueryable<string> joining = _userData.Repository<ReportAgentTurn>().GetAll()
             .Where(row => row.ProposalSetId == set.Id)
             .Select(static row => row.TurnId);
-        List<AgentConversationTurnStatus> feeding = await _userData.Repository<AgentConversationTurn>().GetAll()
-            .Where(turn => turn.Id == set.TurnId || joining.Contains(turn.Id))
-            .Select(static turn => turn.Status)
+        HashSet<string> writing = ReportProposalSetViews.WritingTurnIds(set);
+        var feeding = await _userData.Repository<AgentConversationTurn>().GetAll()
+            .Where(turn => turn.Id == set.TurnId || joining.Contains(turn.Id) || writing.Contains(turn.Id))
+            .Select(static turn => new { turn.Id, turn.Status })
             .ToListAsync(cancellationToken);
-        if (feeding.Any(static status => status.IsInFlight()))
+        if (feeding.Any(static turn => turn.Status.IsInFlight()))
         {
             return ReportProposalErrors.SetInProgress;
         }
 
-        if (feeding.Any(static status => status != AgentConversationTurnStatus.Completed))
+        if (feeding.Any(turn => writing.Contains(turn.Id) && turn.Status != AgentConversationTurnStatus.Completed))
         {
             return ReportProposalErrors.SetIncomplete;
         }
@@ -657,6 +707,25 @@ public sealed class ReportParagraphWriter
                 set => set
                     .SetProperty(row => row.State, ReportProposalSetState.Stale)
                     .SetProperty(row => row.StaleReason, reason)
+                    .SetProperty(row => row.Version, version)
+                    .SetProperty(row => row.UpdatedAt, now),
+                cancellationToken);
+    }
+
+    /// <summary>
+    /// Marks an open set stale when Accept found one of its paragraphs moved from the text Inia first
+    /// worked on, so later messages stop joining it and the analyst is offered Redo.
+    /// </summary>
+    private Task<int> MarkMovedStaleAsync(string setId, CancellationToken cancellationToken)
+    {
+        DateTime now = DateTime.UtcNow;
+        string version = ReportProposalSet.NewVersion();
+        return _userData.Repository<ReportProposalSet>().GetAll()
+            .Where(set => set.Id == setId && set.State == ReportProposalSetState.Open)
+            .ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(row => row.State, ReportProposalSetState.Stale)
+                    .SetProperty(row => row.StaleReason, ReportProposalStaleReason.ParagraphChanged)
                     .SetProperty(row => row.Version, version)
                     .SetProperty(row => row.UpdatedAt, now),
                 cancellationToken);

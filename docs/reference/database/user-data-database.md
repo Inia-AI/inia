@@ -1105,12 +1105,12 @@ The reports a **Use feedback** message stages for its feedback count as opened i
 | `TurnId` | string (PK) | The turn's id. No foreign key, since the row is written first |
 | `ConversationId` | string (FK, indexed) | Cascade-deletes with the conversation |
 | `PlaceJson` | text (nullable) | The place as JSON: a paragraph id with its section title and subheading, or a document id and page with the document's name, and the selected words |
-| `ProposalSetId` | string (450, nullable) | The open `ReportProposalSets` row of an earlier request that this message's proposals join (**Update it too**); null when they form their own set. No foreign key |
+| `ProposalSetId` | string (450, nullable) | The conversation's open `ReportProposalSets` row, its draft, when the message was sent, which the message's proposals join; null when no draft was open, so the message's first proposal opens one. No foreign key |
 | `CitationsJson` | text (nullable) | The answer's citations as JSON, written when the turn completes: each with its text, quote, document, page, and the document id, page id and page number it resolved to |
 | `CreatedAt` | datetime | When the row was written |
 
 ### ReportProposalSets
-**Purpose**: The paragraph changes [Inia](../../features/report-agent.md#proposed-changes) proposed for one request, which the analyst accepts or discards whole. One per turn; a later message joins an open set through `ReportAgentTurns.ProposalSetId`. Cascade-deletes with its turn, so it goes with the report's conversation.
+**Purpose**: The paragraph changes [Inia](../../features/report-agent.md#proposed-changes) proposed in a conversation, which the analyst accepts or discards whole. At most one is open per conversation, its draft: the turn that opened it is `TurnId`, and every later message joins it through `ReportAgentTurns.ProposalSetId` while it is open. Cascade-deletes with its turn, so it goes with the report's conversation.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -1119,7 +1119,7 @@ The reports a **Use feedback** message stages for its feedback count as opened i
 | `ConversationId` | string | Copied from the turn |
 | `TurnId` | string (FK, unique) | The turn whose request opened the set. Cascade |
 | `State` | integer | `ReportProposalSetState` enum (Open=0, Accepted=1, Discarded=2, Stale=3, Restored=4) |
-| `StaleReason` | integer (nullable) | `ReportProposalStaleReason` enum (HandEdit=0, Restore=1, OtherSet=2); set when the set went stale |
+| `StaleReason` | integer (nullable) | `ReportProposalStaleReason` enum (HandEdit=0, Restore=1, OtherSet=2, ParagraphChanged=3); set when the set went stale |
 | `HeadlineWarning` | text (nullable) | A warning Accept must confirm |
 | `Version` | string (32) | Concurrency token, renewed on every write of the set (a change added or replaced, Accept, Discard, going stale); Accept names the version the analyst saw |
 | `AcceptedVersion` | string (32, nullable) | The version the analyst accepted, so the same Accept again succeeds |

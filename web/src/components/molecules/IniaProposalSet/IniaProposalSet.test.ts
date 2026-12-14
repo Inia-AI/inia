@@ -7,7 +7,7 @@ import API from '@/api'
 import { EN } from '@/assets/locales/en'
 import type { ReportConversation, ReportProposalItem, ReportProposalSet, ReportTurn } from '@/api/reportConversation/schema'
 import { answerService, type Answer, type Sent } from '@/test/helpers/answerService'
-import { INIA_REVIEW_KEY, proposalSetsOf } from '@/lib/proposalSets'
+import { draftOf, INIA_REVIEW_KEY, proposalSetsOf } from '@/lib/proposalSets'
 import IniaProposalSet from './IniaProposalSet.vue'
 
 const BASE = 'api/v1/workflow-reports/exec-1'
@@ -59,6 +59,9 @@ const setOf = (state: ReportProposalSet['state'], items: ReportProposalItem[], s
   items,
 })
 
+const NOTICE = 'Liquidity · Funding still states $421.6m, which these changes replace: check it, then edit it by hand or ask Inia to update it.'
+const UNDO_NOTICE = 'Liquidity · Funding still states $412.6m, which this undo replaced: check it, and edit it by hand if it should change too.'
+
 const turnWith = (set: ReportProposalSet, status: ReportTurn['status'] = 'completed'): ReportTurn => ({
   id: 'turn-1',
   number: 1,
@@ -81,6 +84,9 @@ let wrapper: VueWrapper | null = null
 let currentContent: Record<string, string>
 let sendFromPanel: (message: string) => Promise<unknown>
 const visited: string[] = []
+const decided: string[] = []
+const failed: string[] = []
+let reviewed = 0
 
 const Host = defineComponent({
   setup() {
@@ -88,18 +94,25 @@ const Host = defineComponent({
     const panelSend = API.ReportConversation.useSendMessage('exec-1')
     sendFromPanel = message => panelSend.mutateAsync({ conversationId: 'conv-1', request: { message, place: null } })
     const entries = computed(() => proposalSetsOf(data.value?.turns ?? []))
+    const draft = computed(() => draftOf(entries.value))
     provide(INIA_REVIEW_KEY, {
       executionId: 'exec-1',
       conversationId: () => 'conv-1',
       changeAt: () => null,
       entryOf: setId => entries.value.get(setId) ?? null,
       currentContentOf: paragraphId => currentContent[paragraphId] ?? null,
-      showRequest: () => {},
       goToParagraph: paragraphId => visited.push(paragraphId),
+      draft: () => draft.value,
+      reviewDraft: () => {
+        reviewed++
+      },
     })
     return () => {
       const turn = data.value?.turns[0]
-      return turn?.proposalSet ? h(IniaProposalSet, { set: turn.proposalSet, turnId: turn.id }) : null
+      return h('div', [
+        turn?.proposalSet ? h(IniaProposalSet, { set: turn.proposalSet, turnId: turn.id }) : null,
+        draft.value ? h(IniaProposalSet, { set: draft.value.set, pinned: true, onDecided: (text: string) => decided.push(text), onFailed: (text: string) => failed.push(text) }) : null,
+      ])
     }
   },
 })
@@ -142,6 +155,9 @@ describe('IniaProposalSet', () => {
   beforeEach(() => {
     currentContent = {}
     visited.length = 0
+    decided.length = 0
+    failed.length = 0
+    reviewed = 0
     onPost = () => ({ status: 204 })
     sent = answerService(API.ReportConversation.service.instance, request =>
       request.method === 'GET' && request.url === CONVERSATION_URL ? { status: 200, data: thread } : onPost(request),
@@ -154,13 +170,19 @@ describe('IniaProposalSet', () => {
     document.body.innerHTML = ''
   })
 
-  it('ends an open set with Accept changes and Discard, and keeps the rest behind Details', async () => {
+  it('pins the open draft above the box, not on the message, with Review, Accept all and Discard, and keeps the rest behind Details', async () => {
     await mountSet(setOf('open', [FIGURE, FROM_YOU, REWORDED]))
 
-    expect(get('inia-set').text()).toContain('Changes to 3 paragraphs are marked in the report.')
-    expect(get('inia-set-accept').text()).toBe('Accept changes')
+    expect(wrapper!.findAll('[data-testid="inia-set"]')).toHaveLength(1)
+    expect(get('inia-set').classes()).toContain('inia-set--pinned')
+    expect(get('inia-set').attributes('role')).toBe('region')
+    expect(get('inia-set').text()).toContain('Changes to 3 paragraphs')
+    expect(get('inia-set-review').text()).toBe('Review')
+    expect(get('inia-set-accept').text()).toBe('Accept all')
     expect(get('inia-set-discard').text()).toBe('Discard')
     expect(find('inia-set-redo').exists()).toBe(false)
+    await get('inia-set-review').trigger('click')
+    expect(reviewed).toBe(1)
     const toggle = get('inia-set-details-toggle')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(find('inia-set-details').exists()).toBe(false)
@@ -194,10 +216,10 @@ describe('IniaProposalSet', () => {
     await get('inia-set-details-toggle').trigger('click')
 
     expect(find('inia-set-data-download').exists()).toBe(false)
-    expect(get('inia-set').text()).toContain('Changes to 1 paragraph are marked in the report.')
+    expect(get('inia-set').text()).toContain('Changes to 1 paragraph')
   })
 
-  it('accepts at the version shown, then says so with Undo, announces it and moves focus to the line', async () => {
+  it('accepts the draft at the version shown, tells the panel, and leaves the done line with Undo on the message', async () => {
     await mountSet(setOf('open', [FIGURE, FROM_YOU]))
     onPost = () => {
       thread = { ...thread, turns: [turnWith(setOf('accepted', [FIGURE, FROM_YOU]))] }
@@ -212,9 +234,8 @@ describe('IniaProposalSet', () => {
     expect(done.text()).toContain('Accepted 2 changes.')
     expect(get('inia-set-undo').text()).toBe('Undo')
     expect(find('inia-set-accept').exists()).toBe(false)
-    expect(get('inia-set-status').attributes('role')).toBe('status')
-    expect(get('inia-set-status').text()).toBe('Accepted 2 changes.')
-    expect(document.activeElement).toBe(done.element)
+    expect(wrapper!.findAll('[data-testid="inia-set"]')).toHaveLength(1)
+    expect(decided).toEqual(['Accepted 2 changes.'])
   })
 
   it('undoes an accepted set in one click', async () => {
@@ -244,6 +265,7 @@ describe('IniaProposalSet', () => {
 
     expect(posts()).toEqual([expect.objectContaining({ url: `${SET_URL}/discard` })])
     expect(get('inia-set-done').text()).toBe('Discarded. Nothing changed.')
+    expect(decided).toEqual(['Discarded. Nothing changed.'])
   })
 
   it('disables both choices while one is pending', async () => {
@@ -260,15 +282,15 @@ describe('IniaProposalSet', () => {
     expect(posts().map(request => request.url)).toEqual([`${SET_URL}/accept`])
   })
 
-  it('keeps the set open with the platform message when Accept fails', async () => {
+  it('keeps the draft open and hands the platform message to the panel when Accept fails', async () => {
     await mountSet(setOf('open', [FIGURE]))
     onPost = () => ({ status: 409, data: { title: 'These changes include a workbook, which cannot be accepted yet, so nothing was accepted.' } })
 
     await get('inia-set-accept').trigger('click')
     await flushPromises()
 
-    expect(get('inia-set-problem').text()).toBe('These changes include a workbook, which cannot be accepted yet, so nothing was accepted.')
-    expect(get('inia-set-problem').attributes('role')).toBe('alert')
+    expect(failed).toEqual(['', 'These changes include a workbook, which cannot be accepted yet, so nothing was accepted.'])
+    expect(get('inia-set-problem').text()).toBe('')
     expect(get('inia-set-accept').attributes('aria-disabled')).toBeUndefined()
   })
 
@@ -282,12 +304,12 @@ describe('IniaProposalSet', () => {
     await get('inia-set-accept').trigger('click')
     await flushPromises()
 
-    expect(get('inia-set-problem').text()).toBe(CHANGED)
+    expect(failed.at(-1)).toBe(CHANGED)
     expect(find('inia-set-stale').exists()).toBe(true)
     expect(find('inia-set-accept').exists()).toBe(false)
   })
 
-  it('offers Ask Inia to redo and Discard on a stale set, not Accept, and names why each moved place changed', async () => {
+  it('offers Ask Inia to redo and Discard on a stale set, not Accept, names why each moved place changed, and redo asks for the set\'s paragraphs, not the first request again', async () => {
     currentContent = { p1: '<p>Net capital was $400m.</p>', p2: FROM_YOU.oldText! }
     await mountSet(setOf('stale', [FIGURE, FROM_YOU], 'handEdit'))
 
@@ -308,20 +330,42 @@ describe('IniaProposalSet', () => {
     expect(posts()).toEqual([
       expect.objectContaining({
         url: `${CONVERSATION_URL}/messages`,
-        body: { message: 'Net capital should be $412.6m.', place: { paragraphId: 'p1', quote: '$421.6m' } },
+        body: {
+          message:
+            'Redo your changes to Capital Adequacy · Net capital; Liquidity · Funding on the current text. The report changed after you proposed them, so they were not accepted.',
+          place: null,
+        },
       }),
     ])
     expect(find('inia-set-redo').exists()).toBe(false)
   })
 
-  it('names each choice after its request, and keeps its alert region on the page before any failure', async () => {
+  it('names the draft choices for the whole draft, and keeps its alert region on the page before any failure', async () => {
     await mountSet(setOf('open', [FIGURE]))
 
-    expect(get('inia-set-accept').attributes('aria-label')).toBe('Accept changes for “Net capital should be $412.6m.”')
-    expect(get('inia-set-discard').attributes('aria-label')).toBe('Discard the changes for “Net capital should be $412.6m.”')
-    expect(get('inia-set-details-toggle').attributes('aria-label')).toBe('Details of the changes for “Net capital should be $412.6m.”')
+    expect(get('inia-set-accept').attributes('aria-label')).toBe("Accept all of Inia's changes")
+    expect(get('inia-set-discard').attributes('aria-label')).toBe("Discard all of Inia's changes")
+    expect(get('inia-set-details-toggle').attributes('aria-label')).toBe("Details of Inia's changes")
+    expect(get('inia-set-review').attributes('aria-label')).toBe('Review: go to the first change in the report')
     expect(get('inia-set-problem').attributes('role')).toBe('alert')
     expect(get('inia-set-problem').text()).toBe('')
+  })
+
+  it('says why a draft went stale when Accept found its paragraph moved', async () => {
+    currentContent = { p1: '<p>Net capital was $400m.</p>' }
+    await mountSet(setOf('stale', [FIGURE], 'paragraphChanged'))
+
+    await get('inia-set-details-toggle').trigger('click')
+
+    expect(get('inia-set-moved').text()).toBe('Changed since Inia proposed this. The paragraph changed after Inia first proposed a change to it.')
+    expect(get('inia-set-redo').exists()).toBe(true)
+  })
+
+  it('names the choices on a stale set after its request', async () => {
+    await mountSet(setOf('stale', [FIGURE], 'handEdit'))
+
+    expect(get('inia-set-discard').attributes('aria-label')).toBe('Discard the changes for “Net capital should be $412.6m.”')
+    expect(get('inia-set-details-toggle').attributes('aria-label')).toBe('Details of the changes for “Net capital should be $412.6m.”')
   })
 
   it('offers no Accept while Inia still answers a later message in the conversation', async () => {
@@ -355,7 +399,7 @@ describe('IniaProposalSet', () => {
   })
 
   it('says an incomplete set cannot be accepted, and offers only Discard', async () => {
-    await mountSet(setOf('open', [FIGURE]), 'stoppedAtCap')
+    await mountSet({ ...setOf('open', [FIGURE]), incomplete: true }, 'stoppedAtCap')
 
     expect(get('inia-set-incomplete').text()).toBe(
       'Inia stopped before it finished these changes, so they cannot be accepted. Discard them, or ask Inia again.',
@@ -363,5 +407,42 @@ describe('IniaProposalSet', () => {
     expect(find('inia-set-accept').exists()).toBe(false)
     expect(find('inia-set-redo').exists()).toBe(false)
     expect(get('inia-set-discard').exists()).toBe(true)
+  })
+
+  it('shows the one sentence when a place still states a replaced figure, and nothing when none does', async () => {
+    await mountSet({ ...setOf('open', [FIGURE]), figureNotice: NOTICE })
+
+    expect(get('inia-set-figure-notice').text()).toBe(NOTICE)
+    expect(get('inia-set-accept').exists()).toBe(true)
+    wrapper!.unmount()
+
+    await mountSet(setOf('open', [FIGURE]))
+
+    expect(find('inia-set-figure-notice').exists()).toBe(false)
+  })
+
+  it('holds the sentence back while Inia still answers in the conversation', async () => {
+    await mountSet({ ...setOf('open', [FIGURE]), figureNotice: NOTICE }, 'completed', [{ ...turnWith(setOf('open', [])), id: 'turn-2', status: 'running', proposalSet: null }])
+
+    expect(find('inia-set-figure-notice').exists()).toBe(false)
+  })
+
+  it('keeps the sentence under the done line of an accepted set, when the stale place is in the report', async () => {
+    await mountSet({ ...setOf('accepted', [FIGURE]), figureNotice: NOTICE })
+
+    expect(get('inia-set-done').text()).toContain('Accepted 1 change.')
+    expect(get('inia-set-figure-notice').text()).toBe(NOTICE)
+  })
+
+  it('shows the sentence of an Undo under the done line, and none on a discarded set', async () => {
+    await mountSet({ ...setOf('restored', [FIGURE]), figureNotice: UNDO_NOTICE })
+
+    expect(get('inia-set-done').text()).toContain('Undone.')
+    expect(get('inia-set-figure-notice').text()).toBe(UNDO_NOTICE)
+    wrapper!.unmount()
+
+    await mountSet({ ...setOf('discarded', [FIGURE]), figureNotice: NOTICE })
+
+    expect(find('inia-set-figure-notice').exists()).toBe(false)
   })
 })

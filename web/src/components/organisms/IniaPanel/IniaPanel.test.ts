@@ -281,6 +281,13 @@ describe('IniaPanel', () => {
     expect(live().text()).toBe('Waiting to start')
   })
 
+  it('says Inia is reading the message and the report once it starts, before its first step', async () => {
+    thread = conversationOf(turn({ status: 'running', answer: null }))
+    await mountPanel()
+
+    expect(wrapper!.get('[data-testid="inia-turn-line"]').text()).toBe('Reading your message and the report')
+  })
+
   it('keeps the last line through a polling error, and announces the failure the poll finds as an alert', async () => {
     vi.useFakeTimers()
     thread = conversationOf(turn({ status: 'running', step: 'Searching FOCUS Part II.pdf', steps: ['Searching FOCUS Part II.pdf'], answer: null }))

@@ -1,7 +1,7 @@
 namespace IniaAi.Domain.Entities.WorkflowExecutions;
 
 /// <summary>
-/// Defines the layout configuration for report generation (Word/PDF export).
+/// Defines the page layout of a report's Word (.docx) export.
 /// Currently supports page orientation and page size, with room for future enhancements.
 /// </summary>
 public class ReportLayout

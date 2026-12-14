@@ -157,7 +157,7 @@
                         <MudCardContent>
                             <MudText Typo="Typo.h6" Class="mb-4">Document Export Settings</MudText>
                             <MudText Typo="Typo.body2" Class="mb-4">
-                                Configure how this workflow's output is exported to Word and PDF documents.
+                                Configure the pages of this workflow's report when it is exported as a Word document (.docx). A Markdown export has no pages, so these settings do not change it.
                             </MudText>
 
                             <MudDivider Class="my-4" />
@@ -167,7 +167,7 @@
                                        @bind-Value="_reportOrientation"
                                        @bind-Value:after="SaveReportLayoutConfiguration"
                                        Variant="Variant.Outlined"
-                                       HelperText="Select the page orientation for exported documents"
+                                       HelperText="Select the page orientation of the exported Word document"
                                        Class="mb-4">
                                 <MudSelectItem Value="@("Portrait")">Portrait (Default)</MudSelectItem>
                                 <MudSelectItem Value="@("Landscape")">Landscape</MudSelectItem>
@@ -175,8 +175,8 @@
 
                             <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
                                 <MudText Typo="Typo.caption">
-                                    <strong>Portrait:</strong> Standard vertical page layout (8.5" × 11")<br/>
-                                    <strong>Landscape:</strong> Horizontal page layout (11" × 8.5") - useful for wide charts and tables
+                                    <strong>Portrait:</strong> Pages taller than they are wide, the standard layout<br/>
+                                    <strong>Landscape:</strong> Pages wider than they are tall - useful for wide charts and tables
                                 </MudText>
                             </MudAlert>
                         </MudCardContent>

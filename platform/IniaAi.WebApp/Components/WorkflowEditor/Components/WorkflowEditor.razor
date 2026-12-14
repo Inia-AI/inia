@@ -69,11 +69,16 @@
 
 <style>
     .floating-button-json-save,
-    .floating-button-bundle-export,
+    .floating-button-bundle-export-place,
     .floating-button-db-save {
         position: fixed;
         bottom: var(--editor-fab-bottom);
         z-index: 1000;
+    }
+
+    .floating-button-json-save,
+    .floating-button-bundle-export,
+    .floating-button-db-save {
         box-shadow: var(--mud-elevation-4);
         border-radius: 50%;
         transition: all 0.3s ease;
@@ -90,7 +95,8 @@
         right: 20px;
     }
 
-    .floating-button-bundle-export {
+    .mud-tooltip-root.floating-button-bundle-export-place {
+        display: flex;
         right: 100px;
     }
 
@@ -144,12 +150,14 @@
             </MudButton>
 
             <AuthorizeView Roles="@Roles.EDITOR_ROLES">
-                <MudTooltip Text="@(_headVersion is null ? "Save the workflow first — a bundle exports the last saved version" : "Export the template and its shared components for another deployment")">
+                <MudTooltip Text="@(_headVersion is null ? BUNDLE_NEEDS_A_SAVE : BUNDLE_EXPORT_HINT)">
                     <MudButton Variant="Variant.Text"
                                Class="editor-soft-button"
                                Color="Color.Secondary"
                                StartIcon="@Icons.Material.Outlined.Inventory2"
-                               Disabled="@(_headVersion is null || _isExportingBundle)"
+                               Ripple="@(!IsBundleExportOff)"
+                               aria-disabled="@BundleExportOffAttribute"
+                               aria-describedby="@BundleExportReasonId"
                                OnClick="@(async() => await ExportBundleAsync())">
                         Export bundle
                     </MudButton>
@@ -524,14 +532,24 @@
         OnClick="async() => await DownloadAsJson()" />
 
 <AuthorizeView Roles="@Roles.EDITOR_ROLES">
-    <MudFab Class="floating-button-bundle-export"
-            Color="Color.Primary"
-            StartIcon="@Icons.Material.Filled.Inventory2"
-            Size="Size.Large"
-            aria-label="Export workflow bundle"
-            title="Export workflow bundle"
-            Disabled="@(_headVersion is null || _isExportingBundle)"
-            OnClick="async() => await ExportBundleAsync()" />
+    @* The tooltip opens beside its root, so the root, not the button, takes the fixed place. *@
+    <MudTooltip Text="@(_headVersion is null ? BUNDLE_NEEDS_A_SAVE : EXPORT_WORKFLOW_BUNDLE)"
+                Placement="Placement.Top"
+                RootClass="floating-button-bundle-export-place">
+        <MudFab Class="floating-button-bundle-export"
+                Color="Color.Primary"
+                StartIcon="@Icons.Material.Filled.Inventory2"
+                Size="Size.Large"
+                Ripple="@(!IsBundleExportOff)"
+                aria-label="@EXPORT_WORKFLOW_BUNDLE"
+                aria-disabled="@BundleExportOffAttribute"
+                aria-describedby="@BundleExportReasonId"
+                OnClick="async() => await ExportBundleAsync()" />
+    </MudTooltip>
+    @if (_headVersion is null)
+    {
+        <span id="@BUNDLE_EXPORT_REASON_ID" hidden>@BUNDLE_NEEDS_A_SAVE</span>
+    }
 </AuthorizeView>
 
 <MudFab Class="floating-button-db-save"
@@ -554,6 +572,10 @@
     private const string UNTITLED_WORKFLOW = "Untitled workflow";
     private const string DESCRIPTION_PLACEHOLDER = "Description (shown with each run of this workflow)";
     private const string DESCRIPTION_PLACEHOLDER_FOR_OPERATORS = "Description (shown for each run on the Executed Workflows page)";
+    private const string EXPORT_WORKFLOW_BUNDLE = "Export workflow bundle";
+    private const string BUNDLE_NEEDS_A_SAVE = "Save the workflow first — a bundle exports the last saved version";
+    private const string BUNDLE_EXPORT_HINT = "Export the template and its shared components for another deployment";
+    private const string BUNDLE_EXPORT_REASON_ID = "editor-bundle-export-reason";
 
     private static readonly DialogOptions _smallDialogOptions = new()
     {
@@ -1807,6 +1829,12 @@
             }
         }
     }
+
+    private bool IsBundleExportOff => _headVersion is null || _isExportingBundle;
+
+    private string? BundleExportOffAttribute => IsBundleExportOff ? "true" : null;
+
+    private string? BundleExportReasonId => _headVersion is null ? BUNDLE_EXPORT_REASON_ID : null;
 
     private async Task ExportBundleAsync()
     {

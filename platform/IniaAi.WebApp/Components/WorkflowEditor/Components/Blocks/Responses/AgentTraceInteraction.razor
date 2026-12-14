@@ -6,8 +6,10 @@
 
 @if (Files.Count > 0)
 {
-    <MudExpansionPanels Elevation="0" Outlined="true" Class="mt-4">
-        <MudExpansionPanel Text="@PanelTitle" KeepContentAlive="false">
+    <div class="mud-expansion-panels mt-4">
+        <DisclosurePanel AccessibleName="@ActionName.For(PanelTitle, Subject)">
+            <TitleContent>@PanelTitle</TitleContent>
+            <ChildContent>
             @foreach (AgentTracePanelRun run in _runs)
             {
                 @if (_runs.Count > 1)
@@ -175,8 +177,9 @@
                     }
                 </div>
             }
-        </MudExpansionPanel>
-    </MudExpansionPanels>
+            </ChildContent>
+        </DisclosurePanel>
+    </div>
 }
 
 @code {
@@ -197,6 +200,10 @@
 
     [Parameter, EditorRequired]
     public ICollection<AgentRunTraceFile> Files { get; set; } = [];
+
+    /// <summary>The name of the block the traces belong to, which the panel header carries.</summary>
+    [Parameter, EditorRequired]
+    public string Subject { get; set; } = string.Empty;
 
     /// <summary>
     /// The block's run ledger, when its consumer holds one: the only record of which round bought

@@ -86,7 +86,7 @@ public static class ReportProposalErrors
         BUSY, "other proposals of this request were being recorded at the same moment, so this one was not. Call again with the same arguments.");
 
     public static Error SetClosed => Tool(
-        SET_CLOSED, "the set this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.");
+        SET_CLOSED, "the draft this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.");
 
     public static Error Html(IReadOnlyList<ReportHtmlProblem> problems)
     {

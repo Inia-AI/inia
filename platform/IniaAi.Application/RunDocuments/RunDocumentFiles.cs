@@ -35,7 +35,9 @@ public sealed class RunDocumentFiles
     public const string OUTPUT = "output";
     public const string READ_FAILED_NOTE = "the reader failed on this page";
     public const string OVER_FILE_LIMIT = "the original is over the {0} per-file limit";
-    public const string BUDGET_USED = "the message's limit for files is used up";
+    public const string BUDGET_USED = "too large to send with one message";
+    public const string BUDGET_USED_TEXT_SENT = "too large to send whole with one message, so only its text can be read, not its pages";
+    public const string FILES_USED = "the message already carries as many documents as it can";
     public const string NOT_READABLE = "the original could not be read from storage";
 
     public const string REPORT_PREFIX = "report-";
@@ -131,7 +133,7 @@ public sealed class RunDocumentFiles
 
             if (!budget.TryCharge(bytes.LongLength))
             {
-                entry.TextLeftOut = RunDocumentLeftOut.BudgetUsed;
+                entry.TextLeftOut = Refusal(budget);
                 continue;
             }
 
@@ -156,7 +158,7 @@ public sealed class RunDocumentFiles
 
             if (!budget.Fits(entry.Document.SizeBytes))
             {
-                entry.LeftOut = RunDocumentLeftOut.BudgetUsed;
+                entry.LeftOut = Refusal(budget);
                 continue;
             }
 
@@ -175,7 +177,7 @@ public sealed class RunDocumentFiles
 
             if (!budget.TryCharge(bytes.LongLength))
             {
-                entry.LeftOut = RunDocumentLeftOut.BudgetUsed;
+                entry.LeftOut = Refusal(budget);
                 continue;
             }
 
@@ -307,7 +309,7 @@ public sealed class RunDocumentFiles
         string role = entry.Document.IsOutput ? OUTPUT : INPUT;
         if (entry.LeftOut is { } leftOut)
         {
-            yield return $"- {entry.Document.Name} ({role} original, {FileSizeText.Of(entry.Document.SizeBytes)}): {Describe(leftOut, rules)}.";
+            yield return $"- {entry.Document.Name} ({role} original, {FileSizeText.Of(entry.Document.SizeBytes)}): {Describe(leftOut, rules, entry.TextName is not null)}.";
         }
 
         if (entry.TextLeftOut is { } textLeftOut)
@@ -316,16 +318,32 @@ public sealed class RunDocumentFiles
         }
     }
 
-    /// <summary>Why a file was left out, in words the agent reads.</summary>
-    internal static string Describe(RunDocumentLeftOut reason, RunDocumentRules rules)
+    /// <summary>
+    /// Why a file was left out, in words the agent reads and can pass on to its reader;
+    /// <paramref name="textStaged"/> says the document's page text was staged in its place.
+    /// </summary>
+    internal static string Describe(RunDocumentLeftOut reason, RunDocumentRules rules, bool textStaged = false)
     {
         return reason switch
         {
             RunDocumentLeftOut.NoText => rules.NoTextReason ?? NOT_READABLE,
             RunDocumentLeftOut.OverFileLimit => string.Format(CultureInfo.InvariantCulture, OVER_FILE_LIMIT, FileSizeText.Of(rules.MaxFileBytes)),
-            RunDocumentLeftOut.BudgetUsed => BUDGET_USED,
+            RunDocumentLeftOut.BudgetUsed => textStaged ? BUDGET_USED_TEXT_SENT : BUDGET_USED,
+            RunDocumentLeftOut.FilesUsed => FILES_USED,
             _ => NOT_READABLE,
         };
+    }
+
+    /// <summary>Why <paramref name="budget"/> refused a file: no file left, or too few bytes.</summary>
+    internal static RunDocumentLeftOut Refusal(RunDocumentBudget budget)
+    {
+        return budget.FilesLeft > 0 ? RunDocumentLeftOut.BudgetUsed : RunDocumentLeftOut.FilesUsed;
+    }
+
+    /// <summary>Why <paramref name="budget"/> refused a file, in words the agent reads.</summary>
+    internal static string RefusalReason(RunDocumentBudget budget)
+    {
+        return Refusal(budget) == RunDocumentLeftOut.FilesUsed ? FILES_USED : BUDGET_USED;
     }
 
     private static string ClassOf(RunDocument document, RunDocumentRules rules)
@@ -351,7 +369,7 @@ public sealed class RunDocumentFiles
                 Text = entry.TextName,
                 PageMarker = entry.TextName is null ? null : entry.Marker,
                 TextBytes = entry.TextName is null ? null : entry.PageText?.LongLength,
-                LeftOut = entry.LeftOut is { } leftOut ? Describe(leftOut, rules) : null,
+                LeftOut = entry.LeftOut is { } leftOut ? Describe(leftOut, rules, entry.TextName is not null) : null,
                 TextLeftOut = entry.TextLeftOut is { } textLeftOut ? Describe(textLeftOut, rules) : null,
             }),
         };

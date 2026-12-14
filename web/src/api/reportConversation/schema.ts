@@ -28,7 +28,7 @@ export interface ReportTurnCitation {
 
 export type ReportProposalSetState = 'open' | 'accepted' | 'discarded' | 'stale' | 'restored'
 
-export type ReportProposalStaleReason = 'handEdit' | 'restore' | 'otherSet'
+export type ReportProposalStaleReason = 'handEdit' | 'restore' | 'otherSet' | 'paragraphChanged'
 
 export interface ReportProposalSource {
   figure: string
@@ -56,6 +56,8 @@ export interface ReportProposalSet {
   version: string
   summary: string
   headlineWarning?: string | null
+  figureNotice?: string | null
+  incomplete?: boolean
   items: ReportProposalItem[]
 }
 

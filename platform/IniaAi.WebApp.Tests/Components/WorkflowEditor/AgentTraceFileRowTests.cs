@@ -9,6 +9,7 @@ namespace IniaAi.WebApp.Tests.Components.WorkflowEditor;
 public class AgentTraceFileRowTests : BunitContext
 {
     private const string TRACE_PATH = "trace/trace.ndjson";
+    private const string BLOCK_NAME = "Agent step";
 
     public AgentTraceFileRowTests()
     {
@@ -21,9 +22,10 @@ public class AgentTraceFileRowTests : BunitContext
     {
         var file = new AgentRunTraceFile { Path = TRACE_PATH, SizeBytes = 2, Content = "{}"u8.ToArray(), RunExecutionId = "run-1" };
         IRenderedComponent<AgentTraceInteraction> trace = Render<AgentTraceInteraction>(parameters => parameters
-            .Add(p => p.Files, [file]));
+            .Add(p => p.Files, [file])
+            .Add(p => p.Subject, BLOCK_NAME));
 
-        trace.Find(".mud-expand-panel-header").Click();
+        trace.Find($"button[aria-label='Agent run trace: {BLOCK_NAME}']").Click();
 
         IElement toggle = trace.FindAll("button[aria-expanded]").Single(button => button.TextContent.Contains(TRACE_PATH, StringComparison.Ordinal));
         Assert.Equal("false", toggle.GetAttribute("aria-expanded"));

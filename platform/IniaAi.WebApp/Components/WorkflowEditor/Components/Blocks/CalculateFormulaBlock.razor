@@ -4,6 +4,7 @@
 @using IniaAi.Domain.Entities.Workflows.Blocks
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties
 @using IniaAi.Domain.UserData.Interfaces
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 <MudStack>
     <div class="editor-eyebrow mt-2 mb-2">Formula</div>
@@ -32,19 +33,19 @@
         }
     </MudGrid>
 
-    <MudExpansionPanels Elevation="0" Class="mt-4">
-        <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+    <div class="mud-expansion-panels mt-4">
+        <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(AVAILABLE_FUNCTIONS, Block)">
             <TitleContent>
-                <span class="editor-card-title">Available functions</span>
+                <span class="editor-card-title">@AVAILABLE_FUNCTIONS</span>
             </TitleContent>
 
             <ChildContent>
-                <MudExpansionPanels Elevation="0" MultiExpansion="true">
+                <div class="mud-expansion-panels">
                     @foreach (CalculateFormulaHelp.Section helpSection in CalculateFormulaHelp.Sections)
                     {
-                        <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+                        <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(helpSection.Title, Block)">
                             <TitleContent>
-                                <MudText Typo="Typo.subtitle1">@helpSection.Title</MudText>
+                                <MudText Typo="Typo.subtitle1" HtmlTag="span">@helpSection.Title</MudText>
                             </TitleContent>
 
                             <ChildContent>
@@ -70,15 +71,17 @@
                                     }
                                 </MudStack>
                             </ChildContent>
-                        </MudExpansionPanel>
+                        </DisclosurePanel>
                     }
-                </MudExpansionPanels>
+                </div>
             </ChildContent>
-        </MudExpansionPanel>
-    </MudExpansionPanels>
+        </DisclosurePanel>
+    </div>
 </MudStack>
 
 @code {
+    private const string AVAILABLE_FUNCTIONS = "Available functions";
+
     private CalculateFormulaProperties _props => Block.Properties as CalculateFormulaProperties
         ?? throw new InvalidOperationException("Block properties must be of type CalculateFormulaProperties");
 

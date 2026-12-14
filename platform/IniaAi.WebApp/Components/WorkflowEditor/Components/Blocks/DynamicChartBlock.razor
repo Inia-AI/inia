@@ -1,5 +1,6 @@
 @using Block = Domain.Entities.Workflows.Blocks.Block
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 <MudStack>
     <MudGrid Spacing="2" Class="editor-twin-grid">
@@ -91,10 +92,10 @@
         </MudItem>
     </MudGrid>
 
-    <MudExpansionPanels Elevation="0" Class="mt-4">
-        <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+    <div class="mud-expansion-panels mt-4">
+        <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(CHART_STYLING, Block)">
             <TitleContent>
-                <span class="editor-card-title">Chart styling</span>
+                <span class="editor-card-title">@CHART_STYLING</span>
             </TitleContent>
 
             <ChildContent>
@@ -197,11 +198,13 @@
                     </MudItem>
                 </MudGrid>
             </ChildContent>
-        </MudExpansionPanel>
-    </MudExpansionPanels>
+        </DisclosurePanel>
+    </div>
 </MudStack>
 
 @code {
+    private const string CHART_STYLING = "Chart styling";
+
     private DynamicChartProperties _props => Block.Properties as DynamicChartProperties
         ?? throw new InvalidOperationException("Block properties must be of type DynamicChartProperties");
 

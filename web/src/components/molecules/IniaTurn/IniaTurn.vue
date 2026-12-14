@@ -19,7 +19,6 @@ import {
   workingLineOf,
   type IniaPlace,
 } from '@/lib/iniaWorkspace'
-import { turnElementId } from '@/lib/proposalSets'
 import { vSafeHtml } from '@/lib/safeHtml'
 import { formatDurationMs, formatTime, parseServerDate } from '@/lib/utils'
 
@@ -122,7 +121,7 @@ const openPlace = (event: MouseEvent) => {
 </script>
 
 <template>
-  <li :id="turn.id ? turnElementId(turn.id) : undefined" class="inia-turn" tabindex="-1" data-testid="inia-turn">
+  <li class="inia-turn" data-testid="inia-turn">
     <div class="inia-turn__you">
       <p class="inia-turn__meta">
         <span class="inia-turn__who" data-testid="inia-turn-sender">{{ t('shared.inia.thread.you') }}</span>
@@ -214,11 +213,6 @@ const openPlace = (event: MouseEvent) => {
   display: grid;
   gap: 14px;
   min-width: 0;
-}
-
-.inia-turn--flash .inia-turn__message {
-  box-shadow: 0 0 0 2px var(--ring);
-  transition: box-shadow 0.2s ease;
 }
 
 .inia-turn__you {

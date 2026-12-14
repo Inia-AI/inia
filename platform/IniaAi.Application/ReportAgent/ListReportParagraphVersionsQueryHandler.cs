@@ -64,6 +64,7 @@ public sealed class ListReportParagraphVersionsQueryHandler : IRequestHandler<Li
                 Content = version.Content,
                 Request = version.WrittenBy?.Request,
                 RestoredVersion = version.WrittenBy?.RestoredVersion,
+                FigureNotice = version.WrittenBy?.FigureNotice,
                 Current = version.Number == versions.Count,
             })
             .ToList();

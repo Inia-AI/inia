@@ -21,7 +21,8 @@ namespace IniaAi.Application.ReportAgent;
 /// <summary>
 /// Inia's part of a report turn: the report's policy and billing, the run's files read only
 /// (<see cref="ReportTurnFiles"/>), the instructions, the place the message points at, and the
-/// answer made safe with its citations resolved when the turn completes. The instructions tell Inia
+/// answer made safe with its citations resolved when the turn completes. Each round ends at the
+/// figure check (<see cref="ReportFigureGate"/>), which may send Inia one more. The instructions tell Inia
 /// how to propose a change only when the turn is offered the tool (<see cref="ReportAgentTools.Offered"/>),
 /// and such a turn carries a token to the platform's MCP server.
 /// </summary>
@@ -46,6 +47,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     private readonly ReportAgentCitations _citations;
     private readonly IReportAgentSpend _spend;
     private readonly IReadOnlyList<string> _offered;
+    private readonly ReportFigureGate _gate;
 
     public ReportAgentConversationConsumer(
         IUserDataUnitOfWork userData,
@@ -53,7 +55,8 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         IOptions<AgentRuntimeSettings> runtime,
         ReportTurnFiles files,
         ReportAgentCitations citations,
-        IReportAgentSpend spend)
+        IReportAgentSpend spend,
+        ReportFigureGate gate)
     {
         _userData = userData;
         _settings = settings.Value;
@@ -61,6 +64,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         _files = files;
         _citations = citations;
         _spend = spend;
+        _gate = gate;
     }
 
     /// <summary>
@@ -108,7 +112,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         string executionId = conversation.SubjectId
             ?? throw new InvalidOperationException($"Report conversation '{conversation.Id}' names no run");
         RunDocumentBudget budget = RunDocumentBudget.ForMessage(ReportTurnFiles.MessageBytes(_settings), [], []);
-        ReportTurnStaged staged = await _files.StageAsync(conversation.OrganizationId, executionId, budget, cancellationToken)
+        ReportTurnStaged staged = await _files.StageAsync(conversation.OrganizationId, executionId, conversation.Id, budget, cancellationToken)
             ?? throw new InvalidOperationException($"The report of conversation '{conversation.Id}' no longer exists");
 
         string? placeJson = await _userData.Repository<ReportAgentTurn>()
@@ -135,6 +139,8 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
                     StepLabeller = new ReportAgentStepLabeller(executionId, staged.DocumentNames),
                 },
             },
+            ReviewRound = (round, token) => _gate.ReviewAsync(turn, conversation.OrganizationId, executionId, round, token),
+            MaxRounds = ReportFigureGate.MAX_ROUNDS,
             SettleAnswer = (answer, token) => SettleAsync(turn, conversation, executionId, answer, token),
         };
     }
@@ -154,8 +160,8 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     }
 
     /// <summary>
-    /// The answer the turn keeps: sanitised, with its citations resolved against the run's pages
-    /// and stored beside the turn.
+    /// The answer the turn keeps: without the figure check's KEEP lines, sanitised, with its
+    /// citations resolved against the run's pages and stored beside the turn.
     /// </summary>
     private async Task<string> SettleAsync(
         AgentConversationTurn turn,
@@ -164,7 +170,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         string answer,
         CancellationToken cancellationToken)
     {
-        string clean = ReportAgentSanitiser.Sanitise(answer);
+        string clean = ReportAgentSanitiser.Sanitise(ReportFigureGate.WithoutKeepLines(answer));
         List<ReportAgentCitationDto> citations = await _citations.ResolveAsync(conversation.OrganizationId, executionId, clean, cancellationToken);
 
         ReportAgentTurn? row = await _userData.Repository<ReportAgentTurn>()

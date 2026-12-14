@@ -744,6 +744,22 @@ body {
     outline-offset: 1px;
 }
 
+/* A button that is off but stays focusable and takes the pointer (aria-disabled), so a keyboard
+   or screen-reader user can reach it and hear why. MudBlazor styles only the disabled attribute. */
+.mud-button-root[aria-disabled="true"] {
+    color: var(--mud-palette-action-disabled) !important;
+    cursor: default;
+}
+
+.mud-fab[aria-disabled="true"] {
+    background-color: var(--mud-palette-action-disabled-background) !important;
+    box-shadow: none !important;
+}
+
+.mud-fab[aria-disabled="true"]:hover {
+    transform: none;
+}
+
 .editor-plain-button {
     appearance: none;
     background: none;

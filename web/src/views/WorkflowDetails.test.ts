@@ -169,7 +169,6 @@ import { createI18n } from 'vue-i18n'
 import { EN } from '@/assets/locales/en'
 import { ACTIVE_ORGANIZATION, EVERY_CAPABILITY, WITH_INIA } from '@/test/helpers/capabilities'
 import { INIA_ASK_EVENT, OPEN_INIA_KEY } from '@/lib/iniaWorkspace'
-import { INIA_REVIEW_KEY } from '@/lib/proposalSets'
 
 const setExecution = (patch: Record<string, unknown>) => {
   ;(executionRef.value as { value: Record<string, unknown> }).value = {
@@ -1246,29 +1245,6 @@ describe('WorkflowDetails changes Inia proposed', () => {
     wrapper.unmount()
   })
 
-  it('opens the conversation at the request from Why, focuses it and highlights it briefly', async () => {
-    vi.useFakeTimers()
-    setConversation(BOTH)
-    const Why = defineComponent({
-      setup: () => ({ review: inject(INIA_REVIEW_KEY)! }),
-      template: '<button type="button" data-testid="why" @click="review.showRequest(review.changeAt(\'p1\').entry.request.turnId)">Why</button>',
-    })
-    const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: Why } })
-    await flushPromises()
-
-    await wrapper.get('[data-testid="why"]').trigger('click')
-    await flushPromises()
-
-    const request = document.getElementById('inia-turn-turn-1')!
-    expect(route().query.inia).toBe('open')
-    expect(document.activeElement).toBe(request)
-    expect(request.classList).toContain('inia-turn--flash')
-    vi.runAllTimers()
-    expect(request.classList).not.toContain('inia-turn--flash')
-    vi.useRealTimers()
-    wrapper.unmount()
-  })
-
   it('drops the marks and shows the stale note once a hand edit of the paragraph is saved', async () => {
     setConversation(BOTH)
     const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: false } })
@@ -1283,6 +1259,51 @@ describe('WorkflowDetails changes Inia proposed', () => {
       'Changed since Inia proposed this. The paragraph was edited by hand.',
     )
     expect(wrapper.get('[data-testid="inia-button"]').text()).toContain('Inia · 1 to review')
+    wrapper.unmount()
+  })
+
+  it('pins the draft above the message box, not on the message, and Review goes back to its first change in the report', async () => {
+    setConversation(BOTH)
+    route().query = { inia: 'open' }
+    const wrapper = factory({ attachTo: document.body })
+    await flushPromises()
+    next().click()
+    await flushPromises()
+    next().click()
+    await flushPromises()
+    expect(shownSection(wrapper)).toBe('Liquidity')
+
+    const bars = document.querySelectorAll('[data-testid="inia-set"]')
+    expect(bars).toHaveLength(1)
+    expect(bars[0]!.closest('.inia-panel__foot')).not.toBeNull()
+    expect(bars[0]!.textContent).toContain('Changes to 2 paragraphs')
+    document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
+    await flushPromises()
+
+    expect(shownSection(wrapper)).toBe('Capital Adequacy')
+    expect(count()).toBe('Change 1 of 2 in the text')
+    wrapper.unmount()
+  })
+
+  it('takes Next to the first change mark in a paragraph of another section, in the middle of the view, and highlights it', async () => {
+    setConversation(BOTH)
+    route().query = { inia: 'open' }
+    const main = document.body.appendChild(document.createElement('main'))
+    const wrapper = factory({ attachTo: main, stubs: { WorkflowElement: false } })
+    await flushPromises()
+    next().click()
+    await flushPromises()
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+
+    next().click()
+    await vi.waitFor(() => expect(scrolled).toHaveBeenCalled())
+
+    const mark = document.querySelector<HTMLElement>('#subsection-p2 .change-marks del, #subsection-p2 .change-marks ins')!
+    expect(shownSection(wrapper)).toBe('Liquidity')
+    expect(scrolled.mock.contexts.at(-1)).toBe(mark)
+    expect(scrolled).toHaveBeenLastCalledWith({ behavior: 'smooth', block: 'center' })
+    expect(mark.classList).toContain('inia-change-flash')
+    scrolled.mockRestore()
     wrapper.unmount()
   })
 

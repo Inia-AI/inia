@@ -19,6 +19,7 @@ namespace IniaAi.WebApp.Tests.Components.WorkflowEditor.Blocks;
 public class AgentAddedAutomaticallyPanelTests : BunitContext
 {
     private const string ENVIRONMENT_TEXT = "Your environment: no network, tools listed here.";
+    private const string BLOCK_NAME = "Agent step";
 
     private readonly StubAgentRuntimeClient _runtime = new();
 
@@ -51,13 +52,14 @@ public class AgentAddedAutomaticallyPanelTests : BunitContext
     {
         return Render<AgentAddedAutomaticallyPanel>(parameters => parameters
             .Add(panel => panel.Props, PropsWithSkill())
-            .Add(panel => panel.HasOutputSchema, hasOutputSchema));
+            .Add(panel => panel.HasOutputSchema, hasOutputSchema)
+            .Add(panel => panel.Subject, BLOCK_NAME));
     }
 
     private static void Open(IRenderedComponent<AgentAddedAutomaticallyPanel> panel)
     {
-        IElement header = panel.Find(".mud-expand-panel-header");
-        Assert.Contains(AgentAddedAutomaticallyPanel.PANEL_TITLE, header.TextContent);
+        IElement header = panel.Find("button[aria-expanded]");
+        Assert.Equal($"{AgentAddedAutomaticallyPanel.PANEL_TITLE}: {BLOCK_NAME}", header.GetAttribute("aria-label"));
         header.Click();
     }
 
@@ -112,7 +114,8 @@ public class AgentAddedAutomaticallyPanelTests : BunitContext
             .Add(component => component.Props, PropsWithSkill())
             .Add(component => component.HasOutputSchema, true)
             .Add(component => component.FixedInstructions, FIXED)
-            .Add(component => component.FixedInstructionsLabel, "Verification instructions"));
+            .Add(component => component.FixedInstructionsLabel, "Verification instructions")
+            .Add(component => component.Subject, BLOCK_NAME));
         Open(panel);
 
         IElement field = panel.Find("[data-testid=agent-added-fixed-instructions]");

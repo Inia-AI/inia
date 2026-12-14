@@ -73,8 +73,8 @@ public sealed record ReportAgentTurnDto
     public IReadOnlyList<string> Steps { get; init; } = [];
 
     /// <summary>
-    /// The changes Inia proposed for this request, or the earlier request's set this message added
-    /// to; null when Inia proposed none or is still working.
+    /// The conversation's draft of Inia's changes that this message opened or joined; null when
+    /// there was none or Inia is still working.
     /// </summary>
     public ReportProposalSetDto? ProposalSet { get; init; }
 
@@ -138,7 +138,10 @@ public sealed record ReportAgentCitationDto
     public int? PageNumber { get; init; }
 }
 
-/// <summary>The changes Inia proposed for one request, which the analyst accepts or discards whole.</summary>
+/// <summary>
+/// The changes Inia proposed in a conversation, its draft while open, which the analyst accepts or
+/// discards whole.
+/// </summary>
 public sealed record ReportProposalSetDto
 {
     /// <summary>The set's id.</summary>
@@ -148,7 +151,8 @@ public sealed record ReportProposalSetDto
     public string State { get; init; } = string.Empty;
 
     /// <summary>
-    /// Why a stale set can no longer be accepted: <c>handEdit</c>, <c>restore</c> or <c>otherSet</c>;
+    /// Why a stale set can no longer be accepted: <c>handEdit</c>, <c>restore</c>, <c>otherSet</c> or
+    /// <c>paragraphChanged</c> (Accept found a paragraph moved from the text Inia first worked on);
     /// null unless the set is stale.
     /// </summary>
     public string? StaleReason { get; init; }
@@ -161,6 +165,18 @@ public sealed record ReportProposalSetDto
 
     /// <summary>A warning Accept must confirm; null when there is none.</summary>
     public string? HeadlineWarning { get; init; }
+
+    /// <summary>
+    /// One sentence for the analyst when a place of the report still states a figure the set
+    /// replaces, or, after an Undo, a figure the Undo replaced; null when none does.
+    /// </summary>
+    public string? FigureNotice { get; init; }
+
+    /// <summary>
+    /// True when a message that wrote one of the changes ended before Inia finished, so the set
+    /// cannot be accepted until a later message proposes those changes again.
+    /// </summary>
+    public bool Incomplete { get; init; }
 
     /// <summary>The changes, in report order.</summary>
     public IReadOnlyList<ReportProposalItemDto> Items { get; init; } = [];

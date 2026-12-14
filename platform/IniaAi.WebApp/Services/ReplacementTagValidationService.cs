@@ -35,6 +35,21 @@ public static partial class ReplacementTagValidationService
         public required HashSet<string> OutOfScopeLoopListTitles { get; init; }
     }
 
+    /// <summary>
+    /// Whether a template can reference <paramref name="tag"/> as a whole: the runtime's placeholder
+    /// grammar reads <c>{tag}</c> back as exactly this tag, and the tag is its own base, with no field
+    /// path or index after it.
+    /// </summary>
+    public static bool IsReferenceableTag(string tag)
+    {
+        List<string> readBack = [.. $"{{{tag}}}".GetPlaceholders()];
+
+        return tag == tag.Trim()
+            && readBack is [string only]
+            && only == tag
+            && tag.GetBaseReplacementTag() == tag;
+    }
+
     public static TagValidationContext BuildValidationContext(Workflow workflow, Block? currentBlock = null)
     {
         return new TagValidationContext

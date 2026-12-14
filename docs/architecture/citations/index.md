@@ -139,6 +139,8 @@ Fact.Value = "cats are cute"
 
 Both sides are typed (non-`Plain`) and share a `Kind`, and the values match within that kind's tolerance. Where the two subtypes are also the same, the values compare directly — this handles near-rounding re-synthesis like `$184 billion` matching a `CitedText` containing `$183,990 million` (both Currency USD, within the configured tolerance — see `QuantityMatcher.ToleranceByKind`). Where the subtypes differ, the pair converts only when the two subtypes share a conversion dimension — described under [Converting across units](#converting-across-units-of-one-dimension) below — and never matches otherwise. Two different kinds never match, which is what rejects cross-kind collisions such as `$300B` vs `300B Kelvin`.
 
+A percentage may be written `18.4%`, `18.4 percent` or `18.4 per cent`. `NumericalDataExtractor` extracts all three as figures, and `SupplementalLexicon` reads "per cent" as the percent unit, so in citation checks `18.4 per cent` is the same typed quantity as `18.4%`.
+
 ### Tier 3 -- `PlainWildcard`
 
 At least one side is a bare number with no unit. Values match within wildcard tolerance, ignoring kind. Used to recover matches when an AI rewriter dropped the unit symbol from a numerical claim.

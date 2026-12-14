@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import api from '@/api'
 import { extractApiErrorMessage } from '@/api/base/errors'
 import type { ReportParagraphVersion } from '@/api/workflowReports/schema'
+import IniaWarning from '@/components/atoms/IniaWarning/IniaWarning.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -157,6 +158,7 @@ const onCloseAutoFocus = (event: Event) => {
               </Button>
             </div>
             <div class="paragraph-history__text change-marks" v-safe-html="row.html" />
+            <IniaWarning v-if="row.version.figureNotice" data-testid="paragraph-version-figure-notice">{{ row.version.figureNotice }}</IniaWarning>
             <div
               v-if="confirming === row.version.number"
               :id="confirmIdOf(row.version.number)"

@@ -1190,6 +1190,32 @@ input[type='radio']:focus-visible {
   text-underline-offset: 3px;
 }
 
+.inia-change-flash {
+  border-radius: 3px;
+  animation: inia-change-flash 1.6s ease-out;
+}
+
+@keyframes inia-change-flash {
+  0%,
+  60% {
+    outline: 2px solid var(--accent-info);
+    outline-offset: 2px;
+  }
+
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inia-change-flash {
+    animation: none;
+    outline: 2px solid var(--accent-info);
+    outline-offset: 2px;
+  }
+}
+
 .focus-ring:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;

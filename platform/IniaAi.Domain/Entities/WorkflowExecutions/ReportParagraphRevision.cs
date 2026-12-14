@@ -85,6 +85,12 @@ public class ReportParagraphRevision : IOrganizationScoped
     public int? RestoredVersion { get; set; }
 
     /// <summary>
+    /// The sentence the analyst reads under a restored version when another place of the report still
+    /// states a figure the restore replaced; null for any other write, or when none does.
+    /// </summary>
+    public string? FigureNotice { get; set; }
+
+    /// <summary>
     /// The numerical citations this write dropped because their markers left the text, so a later
     /// Undo or restore that brings a marker back brings its citation back too.
     /// </summary>

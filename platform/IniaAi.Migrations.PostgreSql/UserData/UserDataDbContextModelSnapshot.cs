@@ -1794,6 +1794,10 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                         .HasMaxLength(450)
                         .HasColumnType("character varying(450)");
 
+                    b.Property<string>("TurnId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("SetId", "Kind", "TargetId")
@@ -1826,6 +1830,9 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                     b.Property<string>("DecidedByUserId")
                         .HasMaxLength(450)
                         .HasColumnType("character varying(450)");
+
+                    b.Property<string>("FigureNotice")
+                        .HasColumnType("text");
 
                     b.Property<string>("HeadlineWarning")
                         .HasColumnType("text");
@@ -5103,6 +5110,9 @@ namespace IniaAi.Migrations.PostgreSql.UserData
                         .HasDefaultValueSql("'[]'::jsonb");
 
                     b.Property<string>("Explanation")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FigureNotice")
                         .HasColumnType("text");
 
                     b.Property<string>("FigureSources")

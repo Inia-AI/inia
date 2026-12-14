@@ -205,9 +205,9 @@
 }
 
 <div class="mud-expansion-panels mt-4">
-    <DisclosurePanel @bind-Expanded="_textInputsExpanded" Class="editor-subpanel">
+    <DisclosurePanel @bind-Expanded="_textInputsExpanded" Class="editor-subpanel" AccessibleName="@ActionName.For(TEXT_INPUTS, Block)">
         <TitleContent>
-            <span class="editor-card-title">Text inputs</span>
+            <span class="editor-card-title">@TEXT_INPUTS</span>
         </TitleContent>
         <Actions>
             <MudButton Size="Size.Small"
@@ -277,10 +277,10 @@
     </DisclosurePanel>
 </div>
 
-<MudExpansionPanels Elevation="0" Class="mt-4">
-    <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+<div class="mud-expansion-panels mt-4">
+    <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(ADVANCED_SETTINGS, Block)">
         <TitleContent>
-            <span class="editor-card-title">Advanced settings</span>
+            <span class="editor-card-title">@ADVANCED_SETTINGS</span>
         </TitleContent>
         <ChildContent>
         @if (!Block.IsLoopBoundary)
@@ -342,8 +342,8 @@
             }
         }
         </ChildContent>
-    </MudExpansionPanel>
-</MudExpansionPanels>
+    </DisclosurePanel>
+</div>
 
 @if (Block.BlockResponse is not null)
 {
@@ -355,7 +355,8 @@
 @if (Block.AgentRunTraceFiles.Count > 0)
 {
     <AgentTraceInteraction Files="@Block.AgentRunTraceFiles"
-                           Passes="@((Block.Properties as IAgentRunProperties)?.RunLedger)" />
+                           Passes="@((Block.Properties as IAgentRunProperties)?.RunLedger)"
+                           Subject="@ActionName.SubjectOf(Block)" />
 }
 
 <CitationTraceInteraction Block="@Block" />
@@ -364,6 +365,9 @@
 </CascadingValue>
 
 @code {
+    private const string TEXT_INPUTS = "Text inputs";
+    private const string ADVANCED_SETTINGS = "Advanced settings";
+
     private readonly Dictionary<BlockTypes, BlockProperties> _propertiesCache = [];
 
     [Parameter, EditorRequired]

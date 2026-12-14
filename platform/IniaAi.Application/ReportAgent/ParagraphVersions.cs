@@ -41,6 +41,7 @@ public static class ParagraphVersions
                 NewContent = row.NewContent,
                 Request = row.Request,
                 RestoredVersion = row.RestoredVersion,
+                FigureNotice = row.FigureNotice,
                 DroppedCitations = row.DroppedCitations,
                 CreatedAt = row.CreatedAt,
             })

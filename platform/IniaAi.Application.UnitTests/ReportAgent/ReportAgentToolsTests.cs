@@ -67,6 +67,7 @@ public sealed partial class ReportAgentToolsTests
             ReportAgentConversationConsumer.SYSTEM_PROMPT_RESOURCE,
             ReportAgentConversationConsumer.PROPOSALS_RESOURCE,
             ReportAgentConversationConsumer.EXPLAIN_ONLY_RESOURCE,
+            ReportFigureGate.MESSAGE_RESOURCE,
         ];
 
         foreach (string resource in resources)

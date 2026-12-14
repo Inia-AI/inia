@@ -66,6 +66,7 @@ public static class DependencyInjection
         _ = services.AddScoped<ReportAgentToolCalls>();
         _ = services.AddScoped<EditorAgentFeedback>();
         _ = services.AddScoped<ReportParagraphWriter>();
+        _ = services.AddScoped<ReportFigureGate>();
         _ = services.AddScoped<WorkflowSavePipeline>();
         _ = services.AddSingleton<ICorePromptsSeed, DocumentAnalysisPromptsSeed>();
         _ = services.AddScoped<IStartupDataMigration, PageOverviewPromptsMigration>();

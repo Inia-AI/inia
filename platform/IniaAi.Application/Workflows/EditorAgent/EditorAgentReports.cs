@@ -84,7 +84,7 @@ public sealed class EditorAgentReports
         + "`gzip -dc` unpacks it. " + RUN_EXPLAINED;
     private const string TOO_LARGE_LINE =
         "The run's executed workflow is {0}, over the {1} limit, so it is not staged: only this header is.";
-    private const string OVER_BUDGET_LINE = "The run's executed workflow is {0}, but {1}, so it is not staged: only this header is.";
+    private const string OVER_BUDGET_LINE = "The run's executed workflow ({0}) is not staged: {1}. Only this header is.";
     private const string NO_RUN_LINE = "The run's executed workflow was not found, so only this header is staged.";
     private const int MAX_DOCUMENT_NAMES = 12;
 
@@ -526,7 +526,7 @@ public sealed class EditorAgentReports
                     : new AgentRunDocument(name, bytes, JSON_MEDIA_TYPE);
                 if (budget is not null && !budget.TryCharge(document.Content.Length))
                 {
-                    runLine = string.Format(CultureInfo.InvariantCulture, OVER_BUDGET_LINE, size, RunDocumentFiles.BUDGET_USED);
+                    runLine = string.Format(CultureInfo.InvariantCulture, OVER_BUDGET_LINE, size, RunDocumentFiles.RefusalReason(budget));
                 }
                 else
                 {

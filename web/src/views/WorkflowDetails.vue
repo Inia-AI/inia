@@ -72,8 +72,16 @@ import { useCanReviewSignatures, useCapabilities, useHasInia } from '@/composabl
 import { useIniaWorkspace } from '@/composables/useIniaWorkspace'
 import { useOpenReportConversation } from '@/composables/useReportConversation'
 import { useElementSize, useMediaQuery } from '@vueuse/core'
-import { describePlace, INIA_READY_ATTRIBUTE, OPEN_INIA_KEY, paragraphElementId, placeWhere } from '@/lib/iniaWorkspace'
-import { INIA_REVIEW_KEY, openChangesInReportOrder, paragraphChangesOf, proposalSetsOf, turnElementId } from '@/lib/proposalSets'
+import {
+  describePlace,
+  INIA_READY_ATTRIBUTE,
+  OPEN_INIA_KEY,
+  paragraphElementId,
+  placeWhere,
+  renderedElement,
+  showChange,
+} from '@/lib/iniaWorkspace'
+import { draftOf, INIA_REVIEW_KEY, openChangesInReportOrder, paragraphChangesOf, proposalSetsOf } from '@/lib/proposalSets'
 import { CAPABILITIES } from '@/constants/capabilities'
 import { useItemTitle } from '@/composables/useDocumentTitle'
 
@@ -501,16 +509,24 @@ const onDataOutputClick = async (index: number) => {
   await showFromTop()
 }
 
-const onSubsectionClick = async (sectionId: string, paragraphId: string) => {
+const nextFrame = async () => {
+  await nextTick()
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+}
+
+// Shows the paragraph's section and resolves to the paragraph once it has rendered.
+const showParagraph = async (sectionId: string, paragraphId: string) => {
   if (activeSection.value?.id !== sectionId) {
     selectedSectionId.value = sectionId
     selectedDataOutputIndex.value = null
-    await nextTick()
   }
   activeParagraphId.value = paragraphId
-  document
-    .getElementById(paragraphElementId(paragraphId))
-    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  return renderedElement(paragraphElementId(paragraphId), nextFrame)
+}
+
+const onSubsectionClick = async (sectionId: string, paragraphId: string) => {
+  const paragraph = await showParagraph(sectionId, paragraphId)
+  paragraph?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 const hasInia = useHasInia()
@@ -538,11 +554,12 @@ const goToIniaPlace = async (paragraphId: string) => {
   if (isPanelOverReport.value) {
     await closeInia({ returnFocus: false })
   }
-  await onSubsectionClick(section.id, paragraphId)
+  const paragraph = await showParagraph(section.id, paragraphId)
+  if (paragraph) {
+    showChange(paragraph)
+  }
 }
 
-const REQUEST_FLASH_MS = 1_600
-const REQUEST_FLASH_CLASS = 'inia-turn--flash'
 const { openId: openConversationId, conversation: openConversation } = useOpenReportConversation(id, canOpenInia)
 const proposalSets = computed(() => proposalSetsOf(openConversation.data.value?.turns ?? []))
 const currentContents = computed(
@@ -560,19 +577,15 @@ const stepChange = (by: number) => {
   void goToIniaPlace(openChanges.value[next]!)
 }
 
-const showRequest = async (turnId: string) => {
-  if (!isIniaOpen.value) {
-    await openInia()
-  }
-  await nextTick()
-  const request = document.getElementById(turnElementId(turnId))
-  if (!request) {
+const draft = computed(() => draftOf(proposalSets.value))
+
+const reviewDraft = () => {
+  const first = openChanges.value[0] ?? draft.value?.set.items[0]?.paragraphId
+  if (!first) {
     return
   }
-  request.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  request.focus({ preventScroll: true })
-  request.classList.add(REQUEST_FLASH_CLASS)
-  window.setTimeout(() => request.classList.remove(REQUEST_FLASH_CLASS), REQUEST_FLASH_MS)
+  changeIndex.value = openChanges.value.length > 0 ? 0 : null
+  void goToIniaPlace(first)
 }
 
 provide(INIA_REVIEW_KEY, {
@@ -581,8 +594,9 @@ provide(INIA_REVIEW_KEY, {
   changeAt: paragraphId => paragraphChanges.value.get(paragraphId) ?? null,
   entryOf: setId => proposalSets.value.get(setId) ?? null,
   currentContentOf,
-  showRequest: turnId => void showRequest(turnId),
   goToParagraph: paragraphId => void goToIniaPlace(paragraphId),
+  draft: () => draft.value,
+  reviewDraft,
 })
 
 const iniaPlaceLabel = computed(() => {

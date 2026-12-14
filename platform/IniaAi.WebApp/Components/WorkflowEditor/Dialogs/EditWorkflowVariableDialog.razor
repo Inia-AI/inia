@@ -11,11 +11,13 @@
         <MudStack Spacing="4">
             <MudGrid Spacing="3">
                 <MudItem xs="12" md="6">
-                    <MudTextField Label="Replacement Tag"
+                    <MudTextField @ref="_replacementTagField"
+                                  Label="Replacement Tag"
                                   Variant="Variant.Outlined"
                                   Class="editor-mono-field"
                                   HelperText="Tag that will be used to reference this variable in templates (e.g. 'workflowVariable_1')"
                                   @bind-Value="@_replacementTag"
+                                  Validation="@(new Func<string?, string?>(ReplacementTagProblem))"
                                   For="@(() => _replacementTag)"
                                   Required="true" />
                 </MudItem>
@@ -223,9 +225,12 @@
 </MudDialog>
 
 @code {
+    private const string UNREFERENCEABLE_TAG = "Templates cannot reference this tag. Remove braces, dots, square brackets, spaces at either end and any symbol other than _ - & / ( ) %.";
+
     private string _saveButtonText => WorkflowVariable is null
         ? "Create"
         : "Save";
+    private MudTextField<string> _replacementTagField = default!;
     private string _replacementTag = string.Empty;
     private string _displayName = string.Empty;
     private string _description = string.Empty;
@@ -289,7 +294,7 @@
         MudDialog?.Cancel();
     }
 
-    private void Confirm()
+    private async Task Confirm()
     {
         _errorMessage = string.Empty;
 
@@ -303,6 +308,12 @@
         if (string.IsNullOrWhiteSpace(_displayName))
         {
             _errorMessage = "Display name is required";
+            return;
+        }
+
+        if (ReplacementTagProblem(_replacementTag) is not null)
+        {
+            await _replacementTagField.ValidateAsync();
             return;
         }
 
@@ -404,6 +415,14 @@
                 : "Error creating variable";
             _errorMessage = $"{errorMessage}: {ex.Message}";
         }
+    }
+
+    private string? ReplacementTagProblem(string? tag)
+    {
+        bool keptAsSaved = WorkflowVariable is not null && tag == _originalReplacementTag;
+        return keptAsSaved || string.IsNullOrEmpty(tag) || ReplacementTagValidationService.IsReferenceableTag(tag)
+            ? null
+            : UNREFERENCEABLE_TAG;
     }
 
     private void CarryRenamesIntoRules(WorkflowVariable variable)

@@ -10,8 +10,8 @@ public sealed record SendReportAgentMessageRequest
     public ReportAgentPlaceRequest? Place { get; init; }
 
     /// <summary>
-    /// An open set of Inia's proposed changes that this request adds to (Update it too), so the
-    /// earlier request keeps one Accept; null for a request whose changes form their own set.
+    /// Optional: the conversation's open draft of Inia's changes. The message joins the open draft
+    /// whether or not it names it; a named set that is not the open draft is refused.
     /// </summary>
     public string? ProposalSetId { get; init; }
 }

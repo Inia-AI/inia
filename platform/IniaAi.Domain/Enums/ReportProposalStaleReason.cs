@@ -9,4 +9,5 @@ public enum ReportProposalStaleReason
     HandEdit = 0,
     Restore = 1,
     OtherSet = 2,
+    ParagraphChanged = 3,
 }

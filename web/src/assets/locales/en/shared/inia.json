@@ -48,7 +48,7 @@
     },
     "sending": "Sending",
     "waiting": "Waiting to start",
-    "starting": "Starting",
+    "starting": "Reading your message and the report",
     "tryAgain": "Try again",
     "tryAgainFor": "Try again: {message}",
     "answered": "Inia answered.",
@@ -88,13 +88,12 @@
     "next": "Next change",
     "removed": "removed:",
     "added": "added:",
-    "why": "Why",
-    "whyFor": "Why Inia changed {place}",
     "stale": "Changed since Inia proposed this.",
     "staleReason": {
       "handEdit": "The paragraph was edited by hand.",
       "restore": "An earlier version of the paragraph was put back.",
-      "otherSet": "Other changes from Inia to the paragraph were accepted."
+      "otherSet": "Other changes from Inia to the paragraph were accepted.",
+      "paragraphChanged": "The paragraph changed after Inia first proposed a change to it."
     },
     "staleCard": "The report changed since Inia proposed this, so these changes cannot be accepted. Ask Inia to redo them on the current text, or discard them.",
     "incomplete": "Inia stopped before it finished these changes, so they cannot be accepted. Discard them, or ask Inia again.",
@@ -128,6 +127,15 @@
     "acceptFor": "Accept changes for “{request}”",
     "discardFor": "Discard the changes for “{request}”",
     "undoFor": "Undo the changes for “{request}”",
-    "redoFor": "Ask Inia to redo “{request}”"
+    "redoFor": "Ask Inia to redo “{request}”",
+    "redoMessage": "Redo your changes to {places} on the current text. The report changed after you proposed them, so they were not accepted.",
+    "draftLabel": "Inia's changes waiting for you",
+    "draftSummary": "Changes to {count} paragraph | Changes to {count} paragraphs",
+    "review": "Review",
+    "reviewFor": "Review: go to the first change in the report",
+    "draftDetailsFor": "Details of Inia's changes",
+    "acceptAll": "Accept all",
+    "acceptAllFor": "Accept all of Inia's changes",
+    "discardDraftFor": "Discard all of Inia's changes"
   }
 }

@@ -5,6 +5,7 @@
     <div class="@HeaderClass" @onclick="ToggleAsync">
         <button type="button"
                 class="editor-plain-button disclosure-panel__header"
+                aria-label="@AccessibleName"
                 aria-expanded="@(_expanded ? "true" : "false")"
                 aria-controls="@_contentId"
                 @onclick="ToggleAsync"
@@ -41,6 +42,13 @@
 
     [Parameter, EditorRequired]
     public RenderFragment ChildContent { get; set; } = default!;
+
+    /// <summary>
+    /// The header's name when its title alone is not enough, such as a block's panel, which names its
+    /// block. It replaces the title's text, so it carries whatever the title shows, a chip included.
+    /// </summary>
+    [Parameter]
+    public string? AccessibleName { get; set; }
 
     /// <summary>Controls for the header row, such as an add or download button.</summary>
     [Parameter]

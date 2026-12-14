@@ -7,8 +7,10 @@
 
 @if (IsShown)
 {
-    <MudExpansionPanels Elevation="0" Outlined="true" Class="mt-4">
-        <MudExpansionPanel Text="@PANEL_TITLE" KeepContentAlive="false" ExpandedChanged="@OnExpandedChanged">
+    <div class="mud-expansion-panels mt-4">
+        <DisclosurePanel AccessibleName="@ActionName.For(PANEL_TITLE, Block)" ExpandedChanged="@OnExpandedChanged">
+            <TitleContent>@PANEL_TITLE</TitleContent>
+            <ChildContent>
             @if (Block.CitationTrace is null)
             {
                 <MudText Typo="Typo.body2">
@@ -143,8 +145,9 @@
                     </MudTabPanel>
                 </MudTabs>
             }
-        </MudExpansionPanel>
-    </MudExpansionPanels>
+            </ChildContent>
+        </DisclosurePanel>
+    </div>
 }
 
 <style>

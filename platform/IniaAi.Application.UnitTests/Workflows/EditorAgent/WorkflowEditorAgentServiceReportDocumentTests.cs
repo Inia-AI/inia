@@ -112,7 +112,7 @@ public sealed partial class WorkflowEditorAgentServiceTests
         string header = Encoding.UTF8.GetString(staged.Documents[0].Content.Span);
         Assert.Contains("Left out:", header, StringComparison.Ordinal);
         Assert.Contains("- huge-scan.pdf (input original, 60 MB): the original is over the 50 MB per-file limit.", header, StringComparison.Ordinal);
-        Assert.Contains($"- second.pdf (input original, 3 MB): {RunDocumentFiles.BUDGET_USED}.", header, StringComparison.Ordinal);
+        Assert.Contains($"- second.pdf (input original, 3 MB): {RunDocumentFiles.BUDGET_USED_TEXT_SENT}.", header, StringComparison.Ordinal);
         Assert.Contains("spread.xlsx (SpreadOutput): 0 pages, 1 MB; original not staged; no stored text", header, StringComparison.Ordinal);
         Assert.Contains($"- spread.xlsx (output original, 1 MB): {EditorAgentReportDocuments.NO_TEXT_TO_CHECK}.", header, StringComparison.Ordinal);
         Assert.DoesNotContain(staged.Documents, document => document.Name == "report-run-1.out.spread.xlsx");
@@ -134,6 +134,37 @@ public sealed partial class WorkflowEditorAgentServiceTests
             NewJson = Newtonsoft.Json.JsonConvert.SerializeObject("Read the lease note, for example: " + LEASE_PAGE),
         };
         Assert.Single(leaks.Find([quoted], []));
+    }
+
+    [Fact]
+    public async Task ADocumentWhoseTextDoesNotFitEither_IsLeftOutWithoutPromisingItsText()
+    {
+        var budget = new RunDocumentBudget(16, files: 20);
+
+        RunDocumentFiles files = await RunDocumentFiles.BuildAsync(
+            "run-1", [RunDocument("prospectus.pdf", isOutput: false, 1024, "A page of the prospectus")], budget, EditorAgentReportDocuments.Rules(1024),
+            (document, _) => Task.FromResult<byte[]?>(new byte[document.SizeBytes]),
+            TestContext.Current.CancellationToken);
+        string section = files.Section("Intro.");
+
+        Assert.Contains("- prospectus.pdf (input original, 1 KB): too large to send with one message.", section, StringComparison.Ordinal);
+        Assert.Contains("- prospectus.pdf (input page text, ", section, StringComparison.Ordinal);
+        Assert.DoesNotContain(RunDocumentFiles.BUDGET_USED_TEXT_SENT, section, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASmallDocumentPastTheMessagesFileCount_IsLeftOutForTheCount_NotForItsSize()
+    {
+        var budget = new RunDocumentBudget(64 * RunDocumentFiles.BYTES_PER_MEGABYTE, files: 1);
+
+        RunDocumentFiles files = await RunDocumentFiles.BuildAsync(
+            "run-1", [RunDocument("prospectus.pdf", isOutput: false, 1024, "A page of the prospectus")], budget, EditorAgentReportDocuments.Rules(1024),
+            (document, _) => Task.FromResult<byte[]?>(new byte[document.SizeBytes]),
+            TestContext.Current.CancellationToken);
+        string section = files.Section("Intro.");
+
+        Assert.Contains("- prospectus.pdf (input original, 1 KB): the message already carries as many documents as it can.", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("too large", section, StringComparison.Ordinal);
     }
 
     private static RunDocument RunDocument(string name, bool isOutput, long sizeBytes, params string[] pages)

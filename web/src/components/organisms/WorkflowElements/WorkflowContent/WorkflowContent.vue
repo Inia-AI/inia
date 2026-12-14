@@ -125,7 +125,6 @@ const inia = inject(OPEN_INIA_KEY, null)
 const offersInia = computed(() => !!inia?.canOpen.value)
 const review = inject(INIA_REVIEW_KEY, null)
 const change = computed(() => (propKey === 'content' && elementId ? (review?.changeAt(elementId) ?? null) : null))
-const changePlace = computed(() => [change.value?.item.section, change.value?.item.subheading].filter(Boolean).join(' · '))
 
 const { toast } = useToast()
 
@@ -454,18 +453,7 @@ const onTerminalSubmit = () => {
           :data-cited-sources-by-block="citedSourcesByBlock.length > 0 ? JSON.stringify(citedSourcesByBlock) : undefined"
           v-safe-html="shownHtml"
         />
-        <p v-if="change?.state === 'open'" class="inia-change__row">
-          <button
-            type="button"
-            class="inia-change__why focus-ring"
-            :aria-label="$t('shared.inia.changes.whyFor', { place: changePlace })"
-            data-testid="inia-change-why"
-            @click="review?.showRequest(change.entry.request.turnId)"
-          >
-            {{ $t('shared.inia.changes.why') }}
-          </button>
-        </p>
-        <IniaWarning v-else-if="change?.state === 'stale'" class="inia-change__stale" data-testid="inia-change-stale-note">
+        <IniaWarning v-if="change?.state === 'stale'" class="inia-change__stale" data-testid="inia-change-stale-note">
           <strong>{{ $t('shared.inia.changes.stale') }}</strong>
           {{ $t(staleReasonKey(change.entry.set)) }}
         </IniaWarning>
@@ -623,19 +611,6 @@ const onTerminalSubmit = () => {
   border-left: 3px solid var(--accent-info-border);
   border-radius: 0 var(--radius-small) var(--radius-small) 0;
   background: var(--bg-1);
-}
-
-.inia-change__row {
-  margin: 4px 0 0;
-}
-
-.inia-change__why {
-  border-radius: var(--radius-small);
-  color: var(--accent-info);
-  font-size: 14px;
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .inia-change__stale {

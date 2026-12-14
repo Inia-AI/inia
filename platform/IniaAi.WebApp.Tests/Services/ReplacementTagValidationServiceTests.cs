@@ -823,6 +823,36 @@ public class ReplacementTagValidationServiceTests
         return workflow;
     }
 
+    [Theory]
+    [InlineData("fund_name")]
+    [InlineData("fund name")]
+    [InlineData("gross-margin")]
+    [InlineData("Parent & Child")]
+    [InlineData("directory/path")]
+    [InlineData("value(option)")]
+    [InlineData("percentage%")]
+    public void IsReferenceableTag_AcceptsATagTheRuntimeReadsBackWhole(string tag)
+    {
+        Assert.True(ReplacementTagValidationService.IsReferenceableTag(tag));
+    }
+
+    [Theory]
+    [InlineData("qa peer {year} end")]
+    [InlineData("a {b}")]
+    [InlineData("a}{b")]
+    [InlineData("fund.name")]
+    [InlineData("funds[0]")]
+    [InlineData(" fund")]
+    [InlineData("fund ")]
+    [InlineData("fund:name")]
+    [InlineData("fund,name")]
+    [InlineData("fund|name")]
+    [InlineData("\"fund\"")]
+    public void IsReferenceableTag_RefusesATagNoTemplateCanReference(string tag)
+    {
+        Assert.False(ReplacementTagValidationService.IsReferenceableTag(tag));
+    }
+
     private static Workflow CreateWorkflowWithSystemTags()
     {
         var workflow = new Workflow("test-workflow");

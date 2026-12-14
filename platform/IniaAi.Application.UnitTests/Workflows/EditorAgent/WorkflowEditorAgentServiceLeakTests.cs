@@ -154,6 +154,19 @@ public sealed partial class WorkflowEditorAgentServiceTests
     }
 
     [Fact]
+    public void ARunPastTheMessagesFileCount_IsNotStaged_AndTheHeaderSaysWhy()
+    {
+        Workflow executed = Executed(Guid.NewGuid().ToString(), ORG_ID, EditorAgentWorkflows.TYPE);
+        var summary = new EditorAgentReportSummary("run-1", DateTime.UtcNow, ACME, "completed", "Report", []);
+        var budget = new RunDocumentBudget(bytes: 10_000_000, files: 0);
+
+        EditorAgentReportEvidence evidence = EditorAgentReports.Evidence(summary, failure: null, executed, long.MaxValue, budget);
+
+        AgentRunDocument header = Assert.Single(evidence.Documents);
+        Assert.Contains(") is not staged: the message already carries as many documents as it can. Only this header is.", Encoding.UTF8.GetString(header.Content.Span), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ARunThatDoesNotFitTheMessagesBudget_IsNotStaged_AndTheHeaderSaysSo()
     {
         Workflow executed = Executed(Guid.NewGuid().ToString(), ORG_ID, EditorAgentWorkflows.TYPE);
@@ -163,7 +176,7 @@ public sealed partial class WorkflowEditorAgentServiceTests
         EditorAgentReportEvidence evidence = EditorAgentReports.Evidence(summary, failure: null, executed, long.MaxValue, budget);
 
         AgentRunDocument header = Assert.Single(evidence.Documents);
-        Assert.Contains(RunDocumentFiles.BUDGET_USED, Encoding.UTF8.GetString(header.Content.Span), StringComparison.Ordinal);
+        Assert.Contains(") is not staged: too large to send with one message. Only this header is.", Encoding.UTF8.GetString(header.Content.Span), StringComparison.Ordinal);
         Assert.Equal(9, budget.FilesLeft);
         Assert.True(budget.BytesLeft > 0);
     }

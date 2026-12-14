@@ -9,16 +9,29 @@ import api from '@/api'
 import type { SetDecision } from '@/api/reportConversation'
 import type { ReportProposalSet, ReportProposalSource } from '@/api/reportConversation/schema'
 import { extractApiErrorMessage } from '@/api/base/errors'
-import { placeOfTurn, placeRequest, shortQuote, whereOfTurn } from '@/lib/iniaWorkspace'
+import { shortQuote, whereOfTurn } from '@/lib/iniaWorkspace'
 import { changesAFigure, figureChangeOf, placeKindOf } from '@/lib/proposalChanges'
 import { hasMoved, INIA_REVIEW_KEY, isReviewable, paragraphItems, staleReasonKey } from '@/lib/proposalSets'
 
-const { set, turnId } = defineProps<{ set: ReportProposalSet; turnId: string }>()
+const {
+  set,
+  turnId = null,
+  pinned = false,
+  onDecided,
+  onFailed,
+} = defineProps<{
+  set: ReportProposalSet
+  turnId?: string | null
+  pinned?: boolean
+  onDecided?: (text: string) => void
+  onFailed?: (text: string) => void
+}>()
 
 const { t } = useI18n()
 const review = inject(INIA_REVIEW_KEY, null)
 const entry = computed(() => review?.entryOf(set.id) ?? null)
-const shown = computed(() => !!review && entry.value?.cardTurnId === turnId)
+const isDraft = computed(() => review?.draft()?.set.id === set.id)
+const shown = computed(() => !!review && (pinned ? isDraft.value : entry.value?.cardTurnId === turnId && !isDraft.value))
 
 const decide = api.ReportConversation.useDecideSet(() => review?.executionId ?? '')
 const asking = api.ReportConversation.useSendMessage(() => review?.executionId ?? '')
@@ -40,6 +53,8 @@ const incomplete = computed(() => set.state === 'open' && !!entry.value?.incompl
 const stale = computed(() => set.state === 'stale')
 const deciding = computed(() => open.value || stale.value || incomplete.value)
 const request = computed(() => ({ request: shortQuote(entry.value?.request.message ?? '') }))
+const label = (cardKey: string, draftKey: string) => (pinned ? t(`shared.inia.changes.${draftKey}`) : t(`shared.inia.changes.${cardKey}`, request.value))
+const figureNotice = computed(() => ((open.value && !working.value) || set.state === 'accepted' || set.state === 'restored' ? set.figureNotice : null))
 
 const doneText = computed(() => {
   if (set.state === 'accepted') {
@@ -88,10 +103,20 @@ const run = async (decision: SetDecision) => {
     return
   }
   problem.value = ''
+  const decided = decision === 'accept' ? t('shared.inia.changes.accepted', { count: count.value }, count.value) : t('shared.inia.changes.discarded')
+  onFailed?.('')
   try {
     await decide.mutateAsync({ decision, set })
   } catch (error) {
-    problem.value = failure(error)
+    if (pinned && onFailed) {
+      onFailed(failure(error))
+    } else {
+      problem.value = failure(error)
+    }
+    return
+  }
+  if (pinned) {
+    onDecided?.(decided)
     return
   }
   announcement.value = doneText.value
@@ -101,15 +126,15 @@ const run = async (decision: SetDecision) => {
 
 const redo = async () => {
   const conversationId = review?.conversationId()
-  const asked = entry.value?.request
-  if (pending.value || !conversationId || !asked) {
+  if (pending.value || !conversationId) {
     return
   }
   problem.value = ''
+  const places = [...new Set(items.value.map(item => whereOfTurn(item) ?? item.paragraphId))].join('; ')
   try {
     await asking.mutateAsync({
       conversationId,
-      request: { message: asked.message, place: asked.place ? placeRequest(placeOfTurn(asked.place)) : null },
+      request: { message: t('shared.inia.changes.redoMessage', { places }), place: null },
     })
     redone.value = true
   } catch (error) {
@@ -119,19 +144,31 @@ const redo = async () => {
 </script>
 
 <template>
-  <div v-if="shown" class="inia-set" data-testid="inia-set">
+  <div v-if="shown" class="inia-set" :class="{ 'inia-set--pinned': pinned }" :role="pinned ? 'region' : undefined" :aria-label="pinned ? t('shared.inia.changes.draftLabel') : undefined" data-testid="inia-set">
     <p class="sr-only" role="status" data-testid="inia-set-status">{{ announcement }}</p>
     <template v-if="deciding">
       <IniaWarning v-if="stale" data-testid="inia-set-stale">{{ t('shared.inia.changes.staleCard') }}</IniaWarning>
       <IniaWarning v-else-if="incomplete" data-testid="inia-set-incomplete">{{ t('shared.inia.changes.incomplete') }}</IniaWarning>
+      <IniaWarning v-if="figureNotice" data-testid="inia-set-figure-notice">{{ figureNotice }}</IniaWarning>
       <div class="inia-set__summary">
-        <span v-if="open">{{ t('shared.inia.changes.summary', { count }, count) }}</span>
+        <span v-if="pinned" class="inia-set__draft">{{ t('shared.inia.changes.draftSummary', { count }, count) }}</span>
+        <span v-else-if="open">{{ t('shared.inia.changes.summary', { count }, count) }}</span>
+        <button
+          v-if="pinned"
+          type="button"
+          class="inia-set__link focus-ring"
+          :aria-label="t('shared.inia.changes.reviewFor')"
+          data-testid="inia-set-review"
+          @click="review?.reviewDraft()"
+        >
+          {{ t('shared.inia.changes.review') }}
+        </button>
         <button
           type="button"
           class="inia-set__link focus-ring"
           :aria-expanded="detailsOpen"
           :aria-controls="detailsId"
-          :aria-label="t('shared.inia.changes.detailsFor', request)"
+          :aria-label="label('detailsFor', 'draftDetailsFor')"
           data-testid="inia-set-details-toggle"
           @click="detailsOpen = !detailsOpen"
         >
@@ -166,12 +203,12 @@ const redo = async () => {
         v-if="open && !working"
         type="button"
         size="sm"
-        :aria-label="t('shared.inia.changes.acceptFor', request)"
+        :aria-label="label('acceptFor', 'acceptAllFor')"
         :aria-disabled="pending || undefined"
         data-testid="inia-set-accept"
         @click="run('accept')"
       >
-        {{ t('shared.inia.changes.accept') }}
+        {{ pinned ? t('shared.inia.changes.acceptAll') : t('shared.inia.changes.accept') }}
       </Button>
       <Button
         v-if="stale && !redone"
@@ -188,7 +225,7 @@ const redo = async () => {
         type="button"
         size="sm"
         variant="ghost"
-        :aria-label="t('shared.inia.changes.discardFor', request)"
+        :aria-label="label('discardFor', 'discardDraftFor')"
         :aria-disabled="pending || undefined"
         data-testid="inia-set-discard"
         @click="run('discard')"
@@ -211,6 +248,7 @@ const redo = async () => {
         {{ t('shared.inia.changes.undo') }}
       </button>
     </p>
+    <IniaWarning v-if="!deciding && figureNotice" data-testid="inia-set-figure-notice">{{ figureNotice }}</IniaWarning>
   </div>
 </template>
 
@@ -221,6 +259,20 @@ const redo = async () => {
   min-width: 0;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.inia-set--pinned {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-button);
+  background: var(--bg-2);
+}
+
+.inia-set__draft {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .inia-set__summary {

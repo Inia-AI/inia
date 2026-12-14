@@ -29,6 +29,12 @@ public sealed record ReportParagraphVersionDto
     /// <summary>For a restore, the number of the version it made current; otherwise null.</summary>
     public int? RestoredVersion { get; init; }
 
+    /// <summary>
+    /// For a restore, one sentence for the analyst when another place of the report still stated a
+    /// figure the restore replaced; otherwise null.
+    /// </summary>
+    public string? FigureNotice { get; init; }
+
     /// <summary>True for the paragraph's current text, the newest version.</summary>
     public bool Current { get; init; }
 }

@@ -2,6 +2,7 @@
 @using IniaAi.Core.Workflows.Strategies
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties
 @using IniaAi.Domain.Entities.Workflows.Enums
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 <MudStack Spacing="3">
     <MudGrid Spacing="2">
@@ -206,19 +207,19 @@
         </MudGrid>
     }
 
-    <MudExpansionPanels Elevation="0" Class="mt-2">
-        <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+    <div class="mud-expansion-panels mt-2">
+        <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(AVAILABLE_OPERATIONS, Block)">
             <TitleContent>
-                <span class="editor-card-title">Available operations</span>
+                <span class="editor-card-title">@AVAILABLE_OPERATIONS</span>
             </TitleContent>
 
             <ChildContent>
-                <MudExpansionPanels Elevation="0" MultiExpansion="true">
+                <div class="mud-expansion-panels">
                     @foreach (StringManipulationHelp.Section opSection in StringManipulationHelp.Sections)
                     {
-                        <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+                        <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(opSection.Title, Block)">
                             <TitleContent>
-                                <MudText Typo="Typo.subtitle1">@opSection.Title</MudText>
+                                <MudText Typo="Typo.subtitle1" HtmlTag="span">@opSection.Title</MudText>
                             </TitleContent>
                             <ChildContent>
                                 <MudText Typo="Typo.body2" Class="mb-3">@opSection.Description</MudText>
@@ -247,15 +248,17 @@
                                     }
                                 </MudStack>
                             </ChildContent>
-                        </MudExpansionPanel>
+                        </DisclosurePanel>
                     }
-                </MudExpansionPanels>
+                </div>
             </ChildContent>
-        </MudExpansionPanel>
-    </MudExpansionPanels>
+        </DisclosurePanel>
+    </div>
 </MudStack>
 
 @code {
+    private const string AVAILABLE_OPERATIONS = "Available operations";
+
     private StringManipulationProperties _props => Block.Properties as StringManipulationProperties
         ?? throw new InvalidOperationException("Block properties must be of type StringManipulationProperties");
 

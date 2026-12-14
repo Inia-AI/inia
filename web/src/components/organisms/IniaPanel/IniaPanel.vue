@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue'
+import { computed, inject, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTextareaAutosize } from '@vueuse/core'
 import { ArrowUp, LoaderCircle, MapPin, MessagesSquare, Square, SquarePen, X } from '@lucide/vue'
 import AgentPresenceDot from '@/components/atoms/AgentPresenceDot/AgentPresenceDot.vue'
 import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
 import IniaConversations from '@/components/molecules/IniaConversations/IniaConversations.vue'
+import IniaProposalSet from '@/components/molecules/IniaProposalSet/IniaProposalSet.vue'
 import IniaTurn from '@/components/molecules/IniaTurn/IniaTurn.vue'
 import { Button } from '@/components/ui/button'
 import { isTurnInFlight, type ReportTurn } from '@/api/reportConversation/schema'
 import { useReportConversation } from '@/composables/useReportConversation'
+import { INIA_REVIEW_KEY } from '@/lib/proposalSets'
 import {
   describePlace,
   placeOfTurn,
@@ -102,6 +104,17 @@ const liveStatus = computed(() => {
 })
 
 const focusBox = () => box.value?.focus({ preventScroll: true })
+
+const review = inject(INIA_REVIEW_KEY, null)
+const changes = computed(() => review?.draft() ?? null)
+const onChangesDecided = (text: string) => {
+  problem.value = ''
+  endedStatus.value = text
+  focusBox()
+}
+const onChangesFailed = (text: string) => {
+  problem.value = text
+}
 
 const FOLLOW_DISTANCE_PX = 48
 const REPLY_MARGIN_PX = 12
@@ -393,6 +406,7 @@ defineExpose({ focusBox })
       </div>
     </div>
     <div v-if="!showingConversations" class="inia-panel__foot">
+      <IniaProposalSet v-if="changes" :set="changes.set" pinned :on-decided="onChangesDecided" :on-failed="onChangesFailed" />
       <p role="alert" class="inia-panel__problem" :class="problem ? 'banner banner-error' : 'sr-only'" data-testid="inia-problem">{{ problem }}</p>
       <p v-if="busy" :id="busyId" class="inia-panel__busy" data-testid="inia-busy">
         <AgentPresenceDot class="inia-panel__busy-dot" :fresh="1" />

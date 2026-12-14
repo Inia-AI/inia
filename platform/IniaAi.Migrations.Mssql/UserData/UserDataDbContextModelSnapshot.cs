@@ -1795,6 +1795,10 @@ namespace IniaAi.Migrations.Mssql.UserData
                         .HasMaxLength(450)
                         .HasColumnType("nvarchar(450)");
 
+                    b.Property<string>("TurnId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("SetId", "Kind", "TargetId")
@@ -1827,6 +1831,9 @@ namespace IniaAi.Migrations.Mssql.UserData
                     b.Property<string>("DecidedByUserId")
                         .HasMaxLength(450)
                         .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("FigureNotice")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("HeadlineWarning")
                         .HasColumnType("nvarchar(max)");
@@ -5110,6 +5117,9 @@ namespace IniaAi.Migrations.Mssql.UserData
                         .HasDefaultValueSql("N'[]'");
 
                     b.Property<string>("Explanation")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FigureNotice")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("FigureSources")

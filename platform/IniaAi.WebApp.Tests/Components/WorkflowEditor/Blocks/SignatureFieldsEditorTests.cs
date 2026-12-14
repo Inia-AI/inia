@@ -12,9 +12,8 @@ using Block = IniaAi.Domain.Entities.Workflows.Blocks.Block;
 namespace IniaAi.WebApp.Tests.Components.WorkflowEditor.Blocks;
 
 /// <summary>
-/// The app's expansion panel script makes a panel header a button named by the text inside it. A
-/// grouping role around that text hides it from the name, and the header is announced as an
-/// unnamed button.
+/// The Signature fields header of a block names the block it belongs to and points at the region
+/// it opens, so a screen-reader user moving between blocks can tell their panels apart.
 /// </summary>
 public class SignatureFieldsEditorTests : SignedInRenderTest
 {
@@ -27,7 +26,7 @@ public class SignatureFieldsEditorTests : SignedInRenderTest
     }
 
     [Fact]
-    public async Task TheHeader_IsNamedByItsTitle_WithNoGroupAroundIt()
+    public async Task TheHeader_NamesItsBlock_AndPointsAtTheRegionItOpens()
     {
         _ = await SignInAsync("editor@inia.ai", Roles.USER, Roles.WORKFLOW_EDITOR);
         Workflow workflow = new("root");
@@ -42,9 +41,10 @@ public class SignatureFieldsEditorTests : SignedInRenderTest
             .Add(p => p.Block, block)
             .Add(p => p.BlockChanged, () => { }));
 
-        IElement header = editor.Find(".mud-expand-panel-header");
-        Assert.Empty(header.QuerySelectorAll("[role=group]"));
+        IElement header = editor.Find("button[aria-expanded]");
+        Assert.Equal($"{TITLE}, 1: Letter", header.GetAttribute("aria-label"));
         Assert.NotNull(header.QuerySelector(".signature-fields-header"));
         Assert.StartsWith(TITLE, header.TextContent.Trim(), StringComparison.Ordinal);
+        Assert.NotNull(editor.Find($"#{header.GetAttribute("aria-controls")}"));
     }
 }

@@ -305,11 +305,14 @@ public enum RunDocumentLeftOut
     /// <summary>The original is over the caller's per-file limit.</summary>
     OverFileLimit = 1,
 
-    /// <summary>The message's budget is used up.</summary>
+    /// <summary>The message's bytes are used up.</summary>
     BudgetUsed = 2,
 
     /// <summary>The original could not be read from storage.</summary>
     NotReadable = 3,
+
+    /// <summary>The message already carries as many files as it can.</summary>
+    FilesUsed = 4,
 }
 
 /// <summary>How a caller stages a run's documents.</summary>

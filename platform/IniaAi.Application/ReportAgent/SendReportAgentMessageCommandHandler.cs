@@ -24,8 +24,8 @@ namespace IniaAi.Application.ReportAgent;
 /// who may read the report may send, to a conversation of their own only. Refused while Inia is
 /// off, while the run has not completed, and while another message of any of the sender's
 /// conversations about the report waits or runs. A message over the deployment's running cap is
-/// recorded and waits for a slot. A message may add to an earlier request's open set of proposals
-/// in the same conversation, so that request keeps one Accept.
+/// recorded and waits for a slot. While the conversation has an open set of proposals, its draft,
+/// the message's proposals join it, so a conversation keeps one draft and one Accept.
 /// </summary>
 public sealed class SendReportAgentMessageCommandHandler : IRequestHandler<SendReportAgentMessageCommand, ErrorOr<ReportAgentTurnDto>>
 {
@@ -89,14 +89,17 @@ public sealed class SendReportAgentMessageCommandHandler : IRequestHandler<SendR
             return AgentConversationErrors.NotFound;
         }
 
-        string? setId = request.Request.ProposalSetId;
-        if (setId is not null && !await _userData.Repository<ReportProposalSet>().GetAll().AnyAsync(
-            row => row.Id == setId
-                && row.OrganizationId == request.OrganizationId
+        string? setId = await _userData.Repository<ReportProposalSet>()
+            .GetAll()
+            .AsNoTracking()
+            .Where(row => row.OrganizationId == request.OrganizationId
                 && row.WorkflowExecutionId == request.ExecutionId
                 && row.ConversationId == conversation.Id
-                && row.State == ReportProposalSetState.Open,
-            cancellationToken))
+                && row.State == ReportProposalSetState.Open)
+            .OrderByDescending(static row => row.CreatedAt)
+            .Select(static row => row.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (request.Request.ProposalSetId is string named && !string.Equals(named, setId, StringComparison.Ordinal))
         {
             return ReportAgentErrors.SetNotOpen;
         }

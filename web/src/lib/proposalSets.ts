@@ -34,13 +34,12 @@ export interface IniaReview {
   changeAt: (paragraphId: string) => ParagraphChange | null
   entryOf: (setId: string) => ProposalSetEntry | null
   currentContentOf: (paragraphId: string) => string | null
-  showRequest: (turnId: string) => void
   goToParagraph: (paragraphId: string) => void
+  draft: () => ProposalSetEntry | null
+  reviewDraft: () => void
 }
 
 export const INIA_REVIEW_KEY = Symbol('iniaReview') as InjectionKey<IniaReview>
-
-const endedUnfinished = (turn: ReportTurn) => !isTurnInFlight(turn.status) && turn.status !== 'completed'
 
 export function proposalSetsOf(turns: readonly ReportTurn[]): Map<string, ProposalSetEntry> {
   const entries = new Map<string, ProposalSetEntry>()
@@ -54,7 +53,7 @@ export function proposalSetsOf(turns: readonly ReportTurn[]): Map<string, Propos
       set,
       request: known?.request ?? { turnId: turn.id, message: turn.message, place: turn.place ?? null },
       cardTurnId: turn.id,
-      incomplete: (known?.incomplete ?? false) || endedUnfinished(turn),
+      incomplete: !!set.incomplete,
       working: turns.slice(index).some(feeding => isTurnInFlight(feeding.status)),
     })
   })
@@ -62,6 +61,10 @@ export function proposalSetsOf(turns: readonly ReportTurn[]): Map<string, Propos
 }
 
 export const isReviewable = (entry: ProposalSetEntry) => entry.set.state === 'open' && !entry.incomplete
+
+export function draftOf(entries: ReadonlyMap<string, ProposalSetEntry>): ProposalSetEntry | null {
+  return [...entries.values()].filter(entry => entry.set.state === 'open').at(-1) ?? null
+}
 
 export const paragraphItems = (set: ReportProposalSet) => set.items.filter(item => item.kind === 'paragraph')
 
@@ -94,5 +97,3 @@ export function openChangesInReportOrder(sections: readonly ReportSection[], cha
     (section.paragraphs ?? []).filter(paragraph => changes.get(paragraph.id)?.state === 'open').map(paragraph => paragraph.id),
   )
 }
-
-export const turnElementId = (turnId: string) => `inia-turn-${turnId}`

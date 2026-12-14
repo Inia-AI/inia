@@ -104,6 +104,36 @@ export function placeWhere(sections: readonly ReportSection[], paragraphId: stri
 
 export const paragraphElementId = (paragraphId: string) => `${PARAGRAPH_ID_PREFIX}${paragraphId}`
 
+export const CHANGE_FLASH_CLASS = 'inia-change-flash'
+export const CHANGE_FLASH_MS = 1600
+const RENDER_FRAMES = 30
+const CHANGE_MARK = '.change-marks ins, .change-marks del'
+
+/** The element once it has rendered, waiting one frame at a time up to a bound; null if it never does. */
+export async function renderedElement(id: string, nextFrame: () => Promise<void>, frames = RENDER_FRAMES): Promise<HTMLElement | null> {
+  for (let frame = 0; ; frame++) {
+    const element = document.getElementById(id)
+    if (element || frame >= frames) {
+      return element
+    }
+    await nextFrame()
+  }
+}
+
+/** The paragraph's first added or removed mark, or the paragraph itself when it shows none. */
+export const firstChangeMark = (paragraph: HTMLElement) => paragraph.querySelector<HTMLElement>(CHANGE_MARK) ?? paragraph
+
+/** Scrolls the paragraph's first change into the middle of the view and highlights it briefly. */
+export function showChange(paragraph: HTMLElement): HTMLElement {
+  const target = firstChangeMark(paragraph)
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  target.classList.remove(CHANGE_FLASH_CLASS)
+  void target.offsetWidth
+  target.classList.add(CHANGE_FLASH_CLASS)
+  window.setTimeout(() => target.classList.remove(CHANGE_FLASH_CLASS), CHANGE_FLASH_MS)
+  return target
+}
+
 export function paragraphIdOf(node: Node | null | undefined): string | null {
   const element = node instanceof Element ? node : node?.parentElement
   const paragraph = element?.closest<HTMLElement>(`[id^="${PARAGRAPH_ID_PREFIX}"]`)

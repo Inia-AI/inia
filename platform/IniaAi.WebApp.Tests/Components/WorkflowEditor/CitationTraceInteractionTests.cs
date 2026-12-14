@@ -109,8 +109,8 @@ public class CitationTraceInteractionTests : BunitContext
 
     private static void Open(IRenderedComponent<CitationTraceInteraction> panel)
     {
-        IElement header = panel.Find(".mud-expand-panel-header");
-        Assert.Contains(PANEL_TITLE, header.TextContent);
+        IElement header = panel.Find("button[aria-expanded]");
+        Assert.Equal($"{PANEL_TITLE}: {panel.Instance.Block.Name}", header.GetAttribute("aria-label"));
         header.Click();
     }
 }

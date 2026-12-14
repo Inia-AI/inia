@@ -261,7 +261,7 @@ public static partial class NumericalDataExtractor
     [GeneratedRegex(@"-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s+pp\b")]
     private static partial Regex PercentagePointsShortRegex();
 
-    [GeneratedRegex(@"-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s+percent\b")]
+    [GeneratedRegex(@"-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s+per\s?cent\b")]
     private static partial Regex PercentSpelledRegex();
 
     [GeneratedRegex(@"-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)%")]

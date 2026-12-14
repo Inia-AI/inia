@@ -28,6 +28,7 @@ using IniaAi.Domain.Enums;
 using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using IniaAi.Testing.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -40,6 +41,7 @@ namespace IniaAi.Application.UnitTests.ReportAgent;
 public sealed class ReportTurnFilesTests : IDisposable
 {
     private const string ORG_ID = "org-report";
+    private const string NO_CONVERSATION = "no-conversation";
     private const string OTHER_ORG_ID = "org-other";
     private const string INPUT_CLASS = "AnnualReport";
     private const string OUTPUT_CLASS = "SpreadOutput";
@@ -68,6 +70,13 @@ public sealed class ReportTurnFilesTests : IDisposable
     private const string PARALLEL_RESPONSE =
         "{\"run\":{\"run_id\":\"trun_1\",\"metadata\":{\"requested_by\":\"" + RUN_METADATA + "\"}},"
         + "\"output\":{\"type\":\"text\",\"content\":\"Acme guides 2026 revenue up.\"}}";
+
+    private const int HEAVY_EMPTY_SECTIONS = 25;
+    private const int HEAVY_SECTIONS = 5;
+    private const int HEAVY_PARAGRAPHS = 6;
+    private const int HEAVY_CITATIONS = 8;
+    private const int HEAVY_SOURCES = 12;
+    private const int HEAVY_QUOTE_LENGTH = 200;
 
     private readonly Microsoft.Extensions.DependencyInjection.ServiceProvider _provider;
     private readonly TestFileStorageService _storage = new();
@@ -108,7 +117,7 @@ public sealed class ReportTurnFilesTests : IDisposable
         string prefix = $"report-{run.ExecutionId}";
         Assert.Equal(
             [
-                ReportTurnFiles.REPORT_FILE, ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, RunDocumentFiles.ManifestName(run.ExecutionId),
+                ReportTurnFiles.REPORT_FILE, ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DRAFT_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, RunDocumentFiles.ManifestName(run.ExecutionId),
                 $"{prefix}.in.acme-2025.pdf.pages.txt", $"{prefix}.out.Acme spread.xlsx", $"{prefix}.in.acme-2025.pdf", $"{prefix}.in.board-pack.pdf",
             ],
             files.Select(static file => file.Name));
@@ -125,9 +134,7 @@ public sealed class ReportTurnFilesTests : IDisposable
         Assert.Equal("Paragraph", paragraph.GetProperty("kind").GetString());
         Assert.Equal(CONTENT, paragraph.GetProperty("text").GetString());
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(CONTENT))), paragraph.GetProperty("sha256").GetString());
-        Assert.False(paragraph.TryGetProperty("title", out _));
-        JsonElement cited = Assert.Single(Assert.Single(paragraph.GetProperty("citations").EnumerateArray()).GetProperty("sources").EnumerateArray());
-        Assert.Equal(2, cited.GetProperty("page").GetInt32());
+        Assert.Equal(["id", "subheading", "kind", "text", "sha256"], paragraph.EnumerateObject().Select(static property => property.Name));
         JsonElement chart = paragraphs[1];
         Assert.Equal(run.ChartParagraphId, chart.GetProperty("id").GetString());
         Assert.Equal("DynamicChart", chart.GetProperty("kind").GetString());
@@ -171,7 +178,7 @@ public sealed class ReportTurnFilesTests : IDisposable
         using JsonDocument manifest = JsonDocument.Parse(Text(files, RunDocumentFiles.ManifestName(run.ExecutionId)));
         JsonElement input = manifest.RootElement.GetProperty("documents").EnumerateArray().Single(document => document.GetProperty("name").GetString() == "acme-2025.pdf");
         Assert.Equal(INPUT_BYTES, input.GetProperty("bytes").GetInt64());
-        Assert.Equal(RunDocumentFiles.BUDGET_USED, input.GetProperty("leftOut").GetString());
+        Assert.Equal("too large to send whole with one message, so only its text can be read, not its pages", input.GetProperty("leftOut").GetString());
     }
 
     [Fact]
@@ -219,9 +226,6 @@ public sealed class ReportTurnFilesTests : IDisposable
             Assert.DoesNotContain(hiddenId, text, StringComparison.Ordinal);
         }
 
-        using JsonDocument report = JsonDocument.Parse(Text(files, ReportTurnFiles.REPORT_FILE));
-        JsonElement paragraphCitation = report.RootElement.GetProperty("sections")[0].GetProperty("paragraphs")[0].GetProperty("citations")[0];
-        Assert.Equal(2, Assert.Single(paragraphCitation.GetProperty("sources").EnumerateArray()).GetProperty("page").GetInt32());
         using JsonDocument dataFile = JsonDocument.Parse(Text(files, ReportTurnFiles.DATA_FILE));
         Assert.Empty(Assert.Single(dataFile.RootElement[0].GetProperty("citations").EnumerateArray()).GetProperty("sources").EnumerateArray());
 
@@ -340,6 +344,127 @@ public sealed class ReportTurnFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task DraftMd_ShowsTheConversationsOpenDraft_AndItsChangesNotInTheReport_AndNothingOfAnotherConversation()
+    {
+        Run run = await SeedRunAsync();
+        const string DRAFT_TEXT = "Revenue rose to $412m in 2025, up 9%.";
+        const string DISCARDED_TEXT = "Revenue rose sharply.";
+        const string ACCEPTED_TEXT = "Revenue rose to $412m in 2025, up 8%.";
+        const string OTHER_TEXT = "Revenue fell in another conversation.";
+        string conversationId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            var conversation = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            var other = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            context.AgentConversations.AddRange(conversation, other);
+            int number = 0;
+            foreach ((AgentConversation owner, ReportProposalSetState state, string text) in new[]
+            {
+                (conversation, ReportProposalSetState.Discarded, DISCARDED_TEXT),
+                (conversation, ReportProposalSetState.Accepted, ACCEPTED_TEXT),
+                (conversation, ReportProposalSetState.Open, DRAFT_TEXT),
+                (other, ReportProposalSetState.Discarded, OTHER_TEXT),
+            })
+            {
+                var turn = new AgentConversationTurn { ConversationId = owner.Id, UserId = "asker", Number = ++number, UserMessage = "Add growth", ModelId = "model", Status = AgentConversationTurnStatus.Completed };
+                _ = context.AgentConversationTurns.Add(turn);
+                var set = new ReportProposalSet { OrganizationId = ORG_ID, WorkflowExecutionId = run.ExecutionId, ConversationId = owner.Id, TurnId = turn.Id, State = state };
+                set.Items.Add(new ReportProposalItem
+                {
+                    SetId = set.Id,
+                    TargetId = run.ParagraphId,
+                    BaseSha256 = new string('0', 64),
+                    OldContent = CONTENT,
+                    NewContent = text,
+                    Explanation = "Added the growth rate.",
+                    ArgumentsSha256 = new string('0', 64),
+                });
+                _ = context.ReportProposalSets.Add(set);
+            }
+
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            conversationId = conversation.Id;
+        }
+
+        RunDocumentBudget budget = new(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100);
+        string draft = Text(await StageAsync(run.ExecutionId, budget, conversationId), ReportTurnFiles.DRAFT_FILE);
+        string empty = Text(await StageAsync(run.ExecutionId, budget), ReportTurnFiles.DRAFT_FILE);
+
+        int notInReport = draft.IndexOf("# Your changes that are not in the report", StringComparison.Ordinal);
+        Assert.StartsWith("# Your draft in this conversation", draft, StringComparison.Ordinal);
+        Assert.InRange(draft.IndexOf("> " + DRAFT_TEXT, StringComparison.Ordinal), 0, notInReport);
+        Assert.Contains($"### {SECTION_TITLE} / {SUBHEADING} (paragraph {run.ParagraphId})", draft, StringComparison.Ordinal);
+        Assert.Contains("> " + CONTENT, draft, StringComparison.Ordinal);
+        Assert.Contains("## Discarded by the analyst: 1 paragraph", draft, StringComparison.Ordinal);
+        Assert.True(draft.IndexOf("> " + DISCARDED_TEXT, StringComparison.Ordinal) > notInReport);
+        Assert.Contains("Never answer as if one of them stands.", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain(ACCEPTED_TEXT, draft, StringComparison.Ordinal);
+        Assert.DoesNotContain(OTHER_TEXT, draft, StringComparison.Ordinal);
+        Assert.Contains("No draft is open. Your next proposal starts one.", empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DraftMd_ShowsOnlyTheNewestOpenSetAsTheDraft_AndOnlyTheTenMostRecentSetsNotInTheReport()
+    {
+        Run run = await SeedRunAsync();
+        const string NEWEST = "Newest open draft.";
+        const string OLDER = "Older open draft.";
+        string conversationId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            var conversation = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            context.AgentConversations.Add(conversation);
+            DateTime start = DateTime.UtcNow.AddHours(-1);
+            List<(ReportProposalSetState State, string Text)> sets = [.. Enumerable.Range(1, 12).Select(static index => (ReportProposalSetState.Discarded, $"Discarded try {index:D2}."))];
+            sets.Add((ReportProposalSetState.Open, OLDER));
+            sets.Add((ReportProposalSetState.Open, NEWEST));
+            for (int index = 0; index < sets.Count; index++)
+            {
+                var turn = new AgentConversationTurn { ConversationId = conversation.Id, UserId = "asker", Number = index + 1, UserMessage = "Add growth", ModelId = "model", Status = AgentConversationTurnStatus.Completed };
+                _ = context.AgentConversationTurns.Add(turn);
+                var set = new ReportProposalSet
+                {
+                    OrganizationId = ORG_ID,
+                    WorkflowExecutionId = run.ExecutionId,
+                    ConversationId = conversation.Id,
+                    TurnId = turn.Id,
+                    State = sets[index].State,
+                    CreatedAt = start.AddMinutes(index),
+                };
+                set.Items.Add(new ReportProposalItem
+                {
+                    SetId = set.Id,
+                    TargetId = run.ParagraphId,
+                    BaseSha256 = new string('0', 64),
+                    OldContent = CONTENT,
+                    NewContent = sets[index].Text,
+                    Explanation = "Added the growth rate.",
+                    ArgumentsSha256 = new string('0', 64),
+                });
+                _ = context.ReportProposalSets.Add(set);
+            }
+
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            conversationId = conversation.Id;
+        }
+
+        string draft = Text(
+            await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100), conversationId),
+            ReportTurnFiles.DRAFT_FILE);
+
+        int notInReport = draft.IndexOf("# Your changes that are not in the report", StringComparison.Ordinal);
+        Assert.InRange(draft.IndexOf("> " + NEWEST, StringComparison.Ordinal), 0, notInReport);
+        Assert.True(draft.IndexOf("## Proposed earlier, outside your draft, and still waiting for the analyst: 1 paragraph", StringComparison.Ordinal) > notInReport);
+        Assert.True(draft.IndexOf("> " + OLDER, StringComparison.Ordinal) > notInReport);
+        Assert.Contains("3 older sets of changes are left out.", draft, StringComparison.Ordinal);
+        Assert.DoesNotContain("Discarded try 03.", draft, StringComparison.Ordinal);
+        Assert.Contains("Discarded try 04.", draft, StringComparison.Ordinal);
+        Assert.Contains("Discarded try 12.", draft, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ChangesMd_SaysSoWhenNoSetWasAccepted()
     {
         Run run = await SeedRunAsync();
@@ -357,16 +482,74 @@ public sealed class ReportTurnFilesTests : IDisposable
 
         using IServiceScope scope = _provider.CreateScope();
         ReportTurnStaged? files = await scope.ServiceProvider.GetRequiredService<ReportTurnFiles>()
-            .StageAsync(OTHER_ORG_ID, run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100), TestContext.Current.CancellationToken);
+            .StageAsync(OTHER_ORG_ID, run.ExecutionId, NO_CONVERSATION, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100), TestContext.Current.CancellationToken);
 
         Assert.Null(files);
     }
 
-    private async Task<IReadOnlyList<AgentRunDocument>> StageAsync(string executionId, RunDocumentBudget budget)
+    [Fact]
+    public async Task ASectionWithNoParagraphs_IsLeftOutOfTheReportMap()
+    {
+        Run run = await SeedRunAsync();
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            WorkflowReport report = context.WorkflowReports.Include(static row => row.Sections).Single(row => row.WorkflowExecutionId == run.ExecutionId);
+            report.Add(new ReportSection { Title = "Empty section" });
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        IReadOnlyList<AgentRunDocument> files = await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100));
+
+        using JsonDocument map = JsonDocument.Parse(Text(files, ReportTurnFiles.REPORT_FILE));
+        Assert.Equal([SECTION_TITLE], map.RootElement.GetProperty("sections").EnumerateArray().Select(static section => section.GetProperty("title").GetString()));
+    }
+
+    [Fact]
+    public async Task AParagraphWithNoSubheading_IsLabelledWithItsSectionsTitle_NeverItsBlocksName()
+    {
+        Run run = await SeedRunAsync();
+
+        IReadOnlyList<AgentRunDocument> files = await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100));
+
+        string text = Text(files, ReportTurnFiles.REPORT_FILE);
+        using JsonDocument map = JsonDocument.Parse(text);
+        JsonElement chart = map.RootElement.GetProperty("sections")[0].GetProperty("paragraphs")[1];
+        Assert.Equal(run.ChartParagraphId, chart.GetProperty("id").GetString());
+        Assert.Equal(SECTION_TITLE, chart.GetProperty("subheading").GetString());
+        Assert.DoesNotContain(WRITER_NAME, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AHeavilyCitedReport_KeepsItsMapSmall_WithItsFactMarkers_AndNoCitationsOrSources()
+    {
+        const int REPORT_CEILING_BYTES = 24 * 1024;
+        Run run = await SeedRunAsync();
+        await SeedHeavyCitationsAsync(run);
+
+        IReadOnlyList<AgentRunDocument> files = await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100));
+
+        AgentRunDocument map = Assert.Single(files, static file => file.Name == ReportTurnFiles.REPORT_FILE);
+        Assert.True(map.Content.Length < REPORT_CEILING_BYTES, $"report.json is {map.Content.Length} bytes");
+        string text = Encoding.UTF8.GetString(map.Content.Span);
+        Assert.DoesNotContain("Quote ", text, StringComparison.Ordinal);
+        using JsonDocument report = JsonDocument.Parse(map.Content);
+        JsonElement[] sections = [.. report.RootElement.GetProperty("sections").EnumerateArray()];
+        Assert.Equal(1 + HEAVY_SECTIONS, sections.Length);
+        JsonElement[] paragraphs = [.. sections.SelectMany(static section => section.GetProperty("paragraphs").EnumerateArray())];
+        Assert.All(paragraphs, static paragraph =>
+        {
+            Assert.False(paragraph.TryGetProperty("citations", out _));
+            Assert.False(paragraph.TryGetProperty("sources", out _));
+        });
+        Assert.Contains("<fact id=\"c7\">8m</fact>", sections[1].GetProperty("paragraphs")[0].GetProperty("text").GetString(), StringComparison.Ordinal);
+    }
+
+    private async Task<IReadOnlyList<AgentRunDocument>> StageAsync(string executionId, RunDocumentBudget budget, string conversationId = NO_CONVERSATION)
     {
         using IServiceScope scope = _provider.CreateScope();
         ReportTurnStaged? staged = await scope.ServiceProvider.GetRequiredService<ReportTurnFiles>()
-            .StageAsync(ORG_ID, executionId, budget, TestContext.Current.CancellationToken);
+            .StageAsync(ORG_ID, executionId, conversationId, budget, TestContext.Current.CancellationToken);
         return Assert.IsType<ReportTurnStaged>(staged).Files;
     }
 
@@ -482,6 +665,59 @@ public sealed class ReportTurnFilesTests : IDisposable
         _ = context.WorkflowReports.Add(report);
         _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         return new Run(execution.Id, section.Id, paragraph.Id, chart.Id, writer.Id, search.Id);
+    }
+
+    /// <summary>
+    /// Adds empty sections, then sections whose every paragraph cites its figures through one
+    /// block that cited the same pages of the input: the shape that made a report's map too large to read.
+    /// </summary>
+    private async Task SeedHeavyCitationsAsync(Run run)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        WorkflowReport report = context.WorkflowReports
+            .Include(static row => row.Sections)
+            .Single(row => row.WorkflowExecutionId == run.ExecutionId);
+        string documentId = context.Documents.Single(row => row.Name == "acme-2025" && row.OrganizationId == ORG_ID).Id;
+        List<DocumentSource> pages = [.. Enumerable.Range(1, HEAVY_SOURCES).Select(number => new DocumentSource
+        {
+            DocumentId = documentId,
+            PageNumber = number,
+            FilePageNumber = number,
+            DocumentName = "acme-2025",
+            CitedText = $"Quote {number}: " + new string('q', HEAVY_QUOTE_LENGTH),
+        })];
+
+        for (int empty = 0; empty < HEAVY_EMPTY_SECTIONS; empty++)
+        {
+            report.Add(new ReportSection { Title = $"Empty section {empty + 1}" });
+        }
+
+        for (int sectionNumber = 1; sectionNumber <= HEAVY_SECTIONS; sectionNumber++)
+        {
+            var section = new ReportSection { Title = $"Heavy section {sectionNumber}" };
+            report.Add(section);
+            for (int paragraphNumber = 1; paragraphNumber <= HEAVY_PARAGRAPHS; paragraphNumber++)
+            {
+                string text = string.Concat(Enumerable.Range(0, HEAVY_CITATIONS).Select(static index => $"Figure <fact id=\"c{index}\">{index + 1}m</fact> rose. "));
+                section.Add(new ReportParagraph
+                {
+                    BlockId = run.WriterBlockId,
+                    Title = WRITER_NAME,
+                    Subtitle = paragraphNumber == 1 ? $"Heavy {sectionNumber}" : null,
+                    Content = text,
+                    Citations = [.. Enumerable.Range(0, HEAVY_CITATIONS).Select(index => new Citation
+                    {
+                        Id = $"c{index}",
+                        IsNumerical = true,
+                        Sources = [new BlockSource { BlockId = run.WriterBlockId, BlockTitle = WRITER_NAME, CitedText = $"{index + 1}m" }],
+                    })],
+                    CitedSourcesByBlock = [new BlockCitedSources { BlockId = run.WriterBlockId, Sources = [.. pages] }],
+                });
+            }
+        }
+
+        _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     private Document AddDocument(UserDataDbContext context, string jobId, string organizationId, string name, string documentClass, MediaType mediaType, long sizeBytes, bool hidden = false)

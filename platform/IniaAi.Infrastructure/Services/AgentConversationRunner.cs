@@ -140,80 +140,105 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         RoundOutcome? settledRound = null;
         bool resumed = false;
 
-        for (int round = 1; ; round++)
+        // A stop after a round completed keeps that round's answer, wherever the stop is handled:
+        // on this host it cancels the token, from another host it ends the next round's run
+        // Cancelled, and between rounds it is read before the next round starts.
+        bool stopped = false;
+        try
         {
-            RunBudget budget = Remaining(request, bought, startedAt);
-            startedAt ??= DateTime.UtcNow;
-            RoundOutcome outcome = await RunRoundAsync(
-                request,
-                turn,
-                conversation,
-                new RoundPlan(prompt, continuation, continuation is null ? null : freshPrompt, bought.Count, request.ResumeSession, extraDocuments),
-                platform,
-                budget,
-                attempts,
-                cancellationToken);
-
-            bought.AddRange(outcome.Attempts);
-            if (outcome.TraceFiles is not null)
+            for (int round = 1; ; round++)
             {
-                traceFiles.AddRange(outcome.TraceFiles);
-                collected = true;
-            }
+                RunBudget budget = Remaining(request, bought, startedAt);
+                startedAt ??= DateTime.UtcNow;
+                RoundOutcome outcome = await RunRoundAsync(
+                    request,
+                    turn,
+                    conversation,
+                    new RoundPlan(prompt, continuation, continuation is null ? null : freshPrompt, bought.Count, request.ResumeSession, extraDocuments),
+                    platform,
+                    budget,
+                    attempts,
+                    cancellationToken);
 
-            if (round == 1)
-            {
-                resumed = continuedFirstRound && outcome.Attempts.Count > 0 && !outcome.Attempts.Any(static a => a.RanContinuationFallback);
-            }
-
-            if (outcome.Status != AgentConversationTurnStatus.Completed)
-            {
-                if (outcome.Status.IsUnanswered() && settledRound is { Status: AgentConversationTurnStatus.Completed })
+                bought.AddRange(outcome.Attempts);
+                if (outcome.TraceFiles is not null)
                 {
-                    _logger.LogWarning(
-                        "Conversation {ConversationId} turn {Turn} round {Round} failed ({Error}); the turn keeps the previous round's answer",
-                        conversation.Id, turn.Number, round, outcome.Error);
-                }
-                else
-                {
-                    settledRound = outcome;
+                    traceFiles.AddRange(outcome.TraceFiles);
+                    collected = true;
                 }
 
-                break;
-            }
+                if (round == 1)
+                {
+                    resumed = continuedFirstRound && outcome.Attempts.Count > 0 && !outcome.Attempts.Any(static a => a.RanContinuationFallback);
+                }
 
-            settledRound = outcome;
-            if (request.ReviewRound is null)
-            {
-                break;
-            }
+                if (outcome.Status != AgentConversationTurnStatus.Completed)
+                {
+                    if ((outcome.Status.IsUnanswered() || outcome.Status == AgentConversationTurnStatus.Cancelled)
+                        && settledRound is { Status: AgentConversationTurnStatus.Completed })
+                    {
+                        _logger.LogWarning(
+                            "Conversation {ConversationId} turn {Turn} round {Round} ended {Status} ({Error}); the turn keeps the previous round's answer",
+                            conversation.Id, turn.Number, round, outcome.Status, outcome.Error);
+                    }
+                    else
+                    {
+                        settledRound = outcome;
+                    }
 
-            RunBudget left = Remaining(request, bought, startedAt);
-            bool lastRound = round >= request.MaxRounds || left.Exhausted;
-            AgentConversationRoundReview review = await request.ReviewRound(
-                new AgentConversationRound(round, lastRound, outcome.Answer!, OutFilesOf(outcome.TraceFiles)),
-                cancellationToken);
-            if (review.ContinueWith is null || lastRound)
-            {
-                break;
-            }
+                    break;
+                }
 
-            freshPrompt = WithTranscript(earlier, request.Prompt + ROUND_SEPARATOR + review.ContinueWith);
-            extraDocuments = review.Documents;
-            continuation = request.ResumeSession
-                ? await PlanRoundContinuationAsync(conversation, turn, bought[^1].ExecutionId, cancellationToken)
-                : null;
-            prompt = continuation is null ? freshPrompt : review.ContinueWith;
+                settledRound = outcome;
+                if (request.ReviewRound is null)
+                {
+                    break;
+                }
+
+                RunBudget left = Remaining(request, bought, startedAt);
+                bool lastRound = round >= request.MaxRounds || left.Exhausted;
+                AgentConversationRoundReview review = await request.ReviewRound(
+                    new AgentConversationRound(round, lastRound, outcome.Answer!, OutFilesOf(outcome.TraceFiles)),
+                    cancellationToken);
+                if (review.ContinueWith is null || lastRound)
+                {
+                    break;
+                }
+
+                if (await StopRequestedAsync(turn.Id, cancellationToken))
+                {
+                    _logger.LogInformation(
+                        "Conversation {ConversationId} turn {Turn} was stopped after round {Round}; no further round starts",
+                        conversation.Id, turn.Number, round);
+                    break;
+                }
+
+                freshPrompt = WithTranscript(earlier, request.Prompt + ROUND_SEPARATOR + review.ContinueWith);
+                extraDocuments = review.Documents;
+                continuation = request.ResumeSession
+                    ? await PlanRoundContinuationAsync(conversation, turn, bought[^1].ExecutionId, cancellationToken)
+                    : null;
+                prompt = continuation is null ? freshPrompt : review.ContinueWith;
+                _logger.LogInformation(
+                    "Conversation {ConversationId} turn {Turn} goes on to round {Round} at the consumer's request ({Mode})",
+                    conversation.Id, turn.Number, round + 1, continuation is null ? "fresh" : "continued");
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && settledRound is { Status: AgentConversationTurnStatus.Completed })
+        {
+            stopped = true;
+            bought.Clear();
+            bought.AddRange(attempts);
             _logger.LogInformation(
-                "Conversation {ConversationId} turn {Turn} goes on to round {Round} at the consumer's request ({Mode})",
-                conversation.Id, turn.Number, round + 1, continuation is null ? "fresh" : "continued");
+                "Conversation {ConversationId} turn {Turn} was stopped during a later round; the turn keeps the previous round's answer",
+                conversation.Id, turn.Number);
         }
 
         decimal cost = bought.TotalCostUsd();
         (AgentConversationTurnStatus status, string? answer, string? error) = (settledRound!.Status, settledRound.Answer, settledRound.Error);
         if (status == AgentConversationTurnStatus.Completed && answer is not null && request.SettleAnswer is not null)
         {
-            answer = await request.SettleAnswer(answer, cancellationToken);
+            answer = await request.SettleAnswer(answer, stopped ? CancellationToken.None : cancellationToken);
         }
 
         IReadOnlyList<AgentRunTraceFile>? allTraceFiles = collected ? traceFiles : null;
@@ -567,6 +592,20 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         }
 
         return continuation;
+    }
+
+    /// <summary>
+    /// True when the analyst stopped the turn. A stop handled on another host cancels only the run
+    /// it knows of, which may be a round that already ended, so the next round reads the stop here.
+    /// </summary>
+    private async Task<bool> StopRequestedAsync(string turnId, CancellationToken cancellationToken)
+    {
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+
+        return await context.Set<AgentConversationTurn>()
+            .AsNoTracking()
+            .AnyAsync(row => row.Id == turnId && row.StopRequestedAt != null, cancellationToken);
     }
 
     private async Task<List<AgentRunRecarriedFile>> OutFilesOfAsync(

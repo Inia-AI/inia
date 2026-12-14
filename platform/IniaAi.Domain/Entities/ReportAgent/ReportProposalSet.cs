@@ -55,6 +55,12 @@ public class ReportProposalSet : IOrganizationScoped
     public string? HeadlineWarning { get; set; }
 
     /// <summary>
+    /// The sentence the analyst reads when a place of the report still states a figure the set
+    /// replaces, or, after its Undo, a figure the Undo replaced; null when none does.
+    /// </summary>
+    public string? FigureNotice { get; set; }
+
+    /// <summary>
     /// A concurrency token renewed on every write of the set (an item added or replaced, Accept,
     /// Discard, going stale), so a proposal that arrives while the set is decided fails. Accept
     /// names the version the analyst saw.

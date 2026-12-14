@@ -2,6 +2,7 @@
 @using IniaAi.Core.Dto.Exa.Search.Enums
 @using IniaAi.Common.Extensions
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 <MudGrid Spacing="2" Class="editor-twin-grid">
     <MudItem xs="12" md="6">
@@ -134,10 +135,10 @@
                        IsOutputClasses="true"
                        Required="false" />
 
-<MudExpansionPanels Elevation="0" Class="mt-4">
-    <MudExpansionPanel KeepContentAlive="false" Class="editor-subpanel">
+<div class="mud-expansion-panels mt-4">
+    <DisclosurePanel Class="editor-subpanel" AccessibleName="@ActionName.For(CRAWLING_AND_FILTERS, Block)">
         <TitleContent>
-            <span class="editor-card-title">Crawling &amp; filters</span>
+            <span class="editor-card-title">@CRAWLING_AND_FILTERS</span>
         </TitleContent>
 
         <ChildContent>
@@ -262,10 +263,12 @@
                 </MudItem>
             </MudGrid>
         </ChildContent>
-    </MudExpansionPanel>
-</MudExpansionPanels>
+    </DisclosurePanel>
+</div>
 
 @code {
+    private const string CRAWLING_AND_FILTERS = "Crawling & filters";
+
     private IntelligentSearchProperties _props => Block.Properties as IntelligentSearchProperties
         ?? throw new InvalidOperationException("Block properties must be of type IntelligentSearchProperties");
 

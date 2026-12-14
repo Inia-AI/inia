@@ -260,6 +260,7 @@ export interface ReportParagraphVersion {
   content: string
   request: string | null
   restoredVersion: number | null
+  figureNotice?: string | null
   current: boolean
 }
 

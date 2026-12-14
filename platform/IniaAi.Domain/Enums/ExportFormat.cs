@@ -1,7 +1,8 @@
 namespace IniaAi.Domain.Enums;
 
 /// <summary>
-/// Specifies the supported export formats for workflow execution documents.
+/// The formats a workflow execution's report can be asked for. A build exports only the formats it
+/// registers a report writer for, and refuses the others.
 /// </summary>
 public enum ExportFormat
 {
@@ -11,7 +12,7 @@ public enum ExportFormat
     Word,
 
     /// <summary>
-    /// Portable Document Format (.pdf).
+    /// Portable Document Format (.pdf). No build registers a report writer for it, so an export in it is refused.
     /// </summary>
     Pdf,
 

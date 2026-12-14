@@ -143,4 +143,14 @@ describe('ParagraphHistoryDialog', () => {
 
     expect(dialog.emitted('closed')).toHaveLength(1)
   })
+
+  it('shows the sentence a restore keeps under its version, and none under the others', async () => {
+    const notice = 'Liquidity · Funding still states $415m, which this restore replaced: check it, and edit it by hand if it should change too.'
+    history.versions = [version(3, { kind: 'restore', restoredVersion: 1, figureNotice: notice, current: true }), version(2), version(1, { kind: 'original', by: null })]
+    const dialog = await mountDialog()
+
+    const notices = dialog.findAll('[data-testid="paragraph-version-figure-notice"]')
+    expect(notices.map(found => found.text())).toEqual([notice])
+    expect(dialog.get('[data-testid="paragraph-version-3"]').find('[data-testid="paragraph-version-figure-notice"]').exists()).toBe(true)
+  })
 })

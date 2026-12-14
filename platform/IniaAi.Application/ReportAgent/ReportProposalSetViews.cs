@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.ReportAgent;
 using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Enums;
@@ -12,7 +13,8 @@ namespace IniaAi.Application.ReportAgent;
 /// <summary>
 /// The proposal sets of a report conversation's turns as the API returns them: each item with its
 /// section and subheading, the text before and after, Inia's explanation and the figures' sources,
-/// and the set's state with the reason it went stale.
+/// the set's state with the reason it went stale, and whether a message that wrote one of its
+/// changes ended unfinished.
 /// </summary>
 public sealed class ReportProposalSetViews
 {
@@ -50,7 +52,20 @@ public sealed class ReportProposalSetViews
 
         Dictionary<string, ProposalPlace> places = await PlacesAsync(
             _userData, sets[0].OrganizationId, sets[0].WorkflowExecutionId, sets.SelectMany(static set => set.Items), cancellationToken);
-        Dictionary<string, ReportProposalSetDto> byId = sets.ToDictionary(static set => set.Id, set => View(set, places), StringComparer.Ordinal);
+        List<string> writing = [.. sets.SelectMany(WritingTurnIds).Distinct(StringComparer.Ordinal)];
+        HashSet<string> unfinished = [.. await _userData.Repository<AgentConversationTurn>()
+            .GetAll()
+            .AsNoTracking()
+            .Where(turn => writing.Contains(turn.Id)
+                && turn.Status != AgentConversationTurnStatus.Completed
+                && turn.Status != AgentConversationTurnStatus.Queued
+                && turn.Status != AgentConversationTurnStatus.Running)
+            .Select(static turn => turn.Id)
+            .ToListAsync(cancellationToken)];
+        Dictionary<string, ReportProposalSetDto> byId = sets.ToDictionary(
+            static set => set.Id,
+            set => View(set, places, WritingTurnIds(set).Overlaps(unfinished)),
+            StringComparer.Ordinal);
 
         var result = new Dictionary<string, ReportProposalSetDto>(StringComparer.Ordinal);
         foreach (ReportProposalSet set in sets)
@@ -60,7 +75,7 @@ public sealed class ReportProposalSetViews
 
         foreach ((string turnId, string setId) in joinedSets)
         {
-            if (byId.TryGetValue(setId, out ReportProposalSetDto? joined))
+            if (!result.ContainsKey(turnId) && byId.TryGetValue(setId, out ReportProposalSetDto? joined))
             {
                 result[turnId] = joined;
             }
@@ -89,6 +104,12 @@ public sealed class ReportProposalSetViews
             .ToDictionaryAsync(static row => row.Id, static row => row.Place, StringComparer.Ordinal, cancellationToken);
     }
 
+    /// <summary>The messages that wrote the set's changes: each item's last proposer, or the set's opener for an item older than that record.</summary>
+    public static HashSet<string> WritingTurnIds(ReportProposalSet set)
+    {
+        return [.. set.Items.Select(item => item.TurnId ?? set.TurnId)];
+    }
+
     /// <summary>"1 paragraph" or "N paragraphs".</summary>
     public static string Summary(int paragraphs)
     {
@@ -113,7 +134,7 @@ public sealed class ReportProposalSetViews
             })];
     }
 
-    private static ReportProposalSetDto View(ReportProposalSet set, Dictionary<string, ProposalPlace> places)
+    private static ReportProposalSetDto View(ReportProposalSet set, Dictionary<string, ProposalPlace> places, bool incomplete)
     {
         return new ReportProposalSetDto
         {
@@ -125,6 +146,8 @@ public sealed class ReportProposalSetViews
             Version = set.Version,
             Summary = Summary(set.Items.Count(static item => item.Kind == ReportProposalItemKind.Paragraph)),
             HeadlineWarning = set.HeadlineWarning,
+            FigureNotice = set.FigureNotice,
+            Incomplete = incomplete,
             Items = [.. set.Items
                 .Select(item => (Item: item, Place: places.GetValueOrDefault(item.TargetId) ?? ProposalPlace.Gone))
                 .OrderBy(static pair => pair.Place.SectionOrder)

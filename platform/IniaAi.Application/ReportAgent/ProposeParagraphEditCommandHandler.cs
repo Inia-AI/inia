@@ -20,16 +20,16 @@ namespace IniaAi.Application.ReportAgent;
 /// Checks a <c>propose_paragraph_edit</c> call and records it in the request's set: a paragraph of
 /// kind Paragraph of this run, a current base, proposal-mode HTML (<see cref="ReportHtml.Problems"/>),
 /// only the paragraph's own citation markers, sources the text holds, a real change and an
-/// explanation that fits. The set is the turn's own, or the open set of an earlier request the
-/// message joins. A later call for the same paragraph replaces the item; the same call twice
-/// writes nothing. Calls of one turn that write at the same moment can collide on the set's or
+/// explanation that fits. The set is the conversation's open draft the message joined, or the
+/// turn's own, opened on its first proposal. A later call for the same paragraph replaces the
+/// item's text and keeps its first base and before text; the same call twice writes nothing. Calls of one turn that write at the same moment can collide on the set's or
 /// the item's unique index: each tries again, and one still colliding after
 /// <see cref="ATTEMPTS"/> tries gets <see cref="ReportProposalErrors.Busy"/>.
 /// </summary>
 public sealed partial class ProposeParagraphEditCommandHandler
     : IRequestHandler<ProposeParagraphEditCommand, ErrorOr<ProposeParagraphEditResult>>
 {
-    private const string RECORDED = "OK: recorded. This request's set now changes {0}. A later call for this paragraph replaces this proposal.";
+    private const string RECORDED = "OK: recorded. The draft now changes {0}. A later call for this paragraph replaces this proposal.";
     private const int ATTEMPTS = 3;
 
     private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
@@ -189,13 +189,24 @@ public sealed partial class ProposeParagraphEditCommandHandler
         ReportProposalItem item = earlier ?? NewItem(set, request.ParagraphId);
         if (!repeated)
         {
-            item.BaseSha256 = request.BaseSha256;
-            item.OldContent = paragraph.Content;
+            if (earlier is null)
+            {
+                item.BaseSha256 = request.BaseSha256;
+                item.OldContent = paragraph.Content;
+            }
+
             item.NewContent = request.NewText;
             item.Explanation = request.Explanation.Trim();
             item.SourcesJson = request.Sources is { Count: > 0 } sources ? JsonSerializer.Serialize(sources, _json) : null;
             item.ArgumentsSha256 = arguments;
+            item.TurnId = turn.Id;
             set.Version = ReportProposalSet.NewVersion();
+            set.UpdatedAt = DateTime.UtcNow;
+            _ = await _userData.CompleteAsync(cancellationToken);
+        }
+        else if (!string.Equals(item.TurnId, turn.Id, StringComparison.Ordinal))
+        {
+            item.TurnId = turn.Id;
             set.UpdatedAt = DateTime.UtcNow;
             _ = await _userData.CompleteAsync(cancellationToken);
         }
@@ -282,8 +293,9 @@ public sealed partial class ProposeParagraphEditCommandHandler
     }
 
     /// <summary>
-    /// The open set the turn's proposals join: the set of an earlier request when the message joins
-    /// one, otherwise the turn's own, opened on its first proposal.
+    /// The open set the turn's proposals join: the draft the message joined while it stays open,
+    /// otherwise the turn's own, opened on its first proposal. A draft the analyst accepted, discarded
+    /// or that went stale while the message ran is left as it is, and the message starts a new one.
     /// </summary>
     private async Task<ErrorOr<ReportProposalSet>> SetAsync(ProposeParagraphEditCommand request, AgentConversationTurn turn, CancellationToken cancellationToken)
     {
@@ -297,9 +309,10 @@ public sealed partial class ProposeParagraphEditCommandHandler
             .GetAll()
             .Include(static row => row.Items)
             .Where(row => row.OrganizationId == request.OrganizationId && row.WorkflowExecutionId == request.ExecutionId);
-        ReportProposalSet? set = await (joined is null ? sets.Where(row => row.TurnId == turn.Id) : sets.Where(row => row.Id == joined))
-            .SingleOrDefaultAsync(cancellationToken);
-        if (set is null && joined is null)
+        List<ReportProposalSet> found = await sets.Where(row => row.Id == joined || row.TurnId == turn.Id).ToListAsync(cancellationToken);
+        ReportProposalSet? set = found.Find(row => row.Id == joined && row.State == ReportProposalSetState.Open)
+            ?? found.Find(row => row.TurnId == turn.Id);
+        if (set is null)
         {
             set = new ReportProposalSet
             {

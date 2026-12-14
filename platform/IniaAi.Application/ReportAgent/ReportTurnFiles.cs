@@ -27,7 +27,8 @@ namespace IniaAi.Application.ReportAgent;
 /// <summary>
 /// The files a report turn stages, read only, and nothing of the workflow: <c>report.json</c>, a map
 /// of the report's sections and paragraphs; <c>changes.md</c>, the sets of Inia's changes accepted
-/// on the report; <c>data.json</c>, the run's data outputs under neutral
+/// on the report; <c>draft.md</c>, the conversation's open draft and its changes that are not in
+/// the report; <c>data.json</c>, the run's data outputs under neutral
 /// names; <c>search.json</c>, the stored search responses; and the run's documents through
 /// <see cref="RunDocumentStager"/>, each class by its display name. No file holds a block's id,
 /// name or tag, a class key, a prompt or a stored key.
@@ -38,6 +39,7 @@ public sealed class ReportTurnFiles
     public const string DATA_FILE = "data.json";
     public const string SEARCH_FILE = "search.json";
     public const string CHANGES_FILE = "changes.md";
+    public const string DRAFT_FILE = "draft.md";
 
     private const string JSON_MEDIA_TYPE = "application/json";
     private const string MARKDOWN_MEDIA_TYPE = "text/markdown";
@@ -46,6 +48,18 @@ public sealed class ReportTurnFiles
     private const string CHANGES_INTRO = "Each set below was proposed by Inia and accepted by an analyst, oldest first. The text in report.json already holds every change. A change an analyst later restored is not listed.";
     private const string SET_HEADING = "## {0:yyyy-MM-dd HH:mm} UTC, asked by {1}, accepted by {2}: {3}";
     private const string ITEM_HEADING = "### {0} / {1} (paragraph {2})";
+    private const string DRAFT_TITLE = "# Your draft in this conversation";
+    private const string NO_DRAFT = "No draft is open. Your next proposal starts one.";
+    private const string DRAFT_INTRO = "The analyst has not accepted these changes yet, and report.json does not hold them. The analyst accepts or discards the draft whole. A new proposal for one of these paragraphs replaces its change: start from its After text, and send the paragraph's sha256 from report.json as the base.";
+    private const string NOT_IN_REPORT_TITLE = "# Your changes that are not in the report";
+    private const string NOTHING_LEFT_OUT = "None.";
+    private const string NOT_IN_REPORT_INTRO = "You proposed these changes earlier in this conversation, and none of them is in the report. Never answer as if one of them stands. Propose one again only when the analyst asks for it.";
+    private const string DISCARDED_HEADING = "## Discarded by the analyst: {0}";
+    private const string STALE_HEADING = "## Not accepted, because the report changed after you proposed them: {0}";
+    private const string RESTORED_HEADING = "## Accepted, then undone by the analyst: {0}";
+    private const string WAITING_HEADING = "## Proposed earlier, outside your draft, and still waiting for the analyst: {0}";
+    private const string OLDER_LEFT_OUT = "{0} older sets of changes are left out.";
+    private const int MAX_LEFT_SETS = 10;
     private const string UNNAMED = "(no title)";
     private const string AN_ANALYST = "an analyst";
     private const string EMAIL_SIGN = "@";
@@ -92,13 +106,14 @@ public sealed class ReportTurnFiles
 
     /// <summary>
     /// The report's files within <paramref name="budget"/>; null when the organization has no report
-    /// for the run. <c>report.json</c> and <c>changes.md</c> are always staged, and count toward the
-    /// budget; <c>report.json</c> lists a data or search file left out.
+    /// for the run. <c>report.json</c>, <c>changes.md</c> and the conversation's <c>draft.md</c> are
+    /// always staged, and count toward the budget; <c>report.json</c> lists a data or search file left out.
     /// Only the documents the report's reader sees are staged, and no file names a citation of another.
     /// </summary>
     public async Task<ReportTurnStaged?> StageAsync(
         string organizationId,
         string executionId,
+        string conversationId,
         RunDocumentBudget budget,
         CancellationToken cancellationToken)
     {
@@ -115,6 +130,8 @@ public sealed class ReportTurnFiles
         var leftOut = new List<LeftOutFile>();
         AgentRunDocument changes = new(CHANGES_FILE, Encoding.UTF8.GetBytes(await ChangesAsync(organizationId, executionId, cancellationToken)), MARKDOWN_MEDIA_TYPE);
         budget.Charge(changes.Content.Length);
+        AgentRunDocument draft = new(DRAFT_FILE, Encoding.UTF8.GetBytes(await DraftAsync(organizationId, executionId, conversationId, cancellationToken)), MARKDOWN_MEDIA_TYPE);
+        budget.Charge(draft.Content.Length);
         if (report.DataOutputs.Count > 0)
         {
             StageIfItFits(Json(DATA_FILE, Data(report.DataOutputs, visible)), budget, staged, leftOut);
@@ -136,9 +153,9 @@ public sealed class ReportTurnFiles
             }
         }
 
-        AgentRunDocument map = Json(REPORT_FILE, Map(executionId, report, leftOut, visible));
+        AgentRunDocument map = Json(REPORT_FILE, Map(executionId, report, leftOut));
         budget.Charge(map.Content.Length);
-        staged.InsertRange(0, [map, changes]);
+        staged.InsertRange(0, [map, changes, draft]);
 
         RunDocumentFiles files = await _documents.StageAsync(executionId, documents, budget, _rules, cancellationToken);
         return new ReportTurnStaged([.. staged, .. files.Documents], files.DocumentNames);
@@ -182,22 +199,93 @@ public sealed class ReportTurnFiles
                 NameOf(names, set.Turn?.UserId),
                 NameOf(names, set.DecidedByUserId),
                 ReportProposalSetViews.Summary(count)).Append(BLANK_LINE);
-            foreach (ReportProposalItem item in set.Items.OrderBy(static item => item.TargetId, StringComparer.Ordinal))
-            {
-                ProposalPlace? place = places.GetValueOrDefault(item.TargetId);
-                _ = text.AppendFormat(
-                    CultureInfo.InvariantCulture,
-                    ITEM_HEADING,
-                    string.IsNullOrWhiteSpace(place?.Section) ? UNNAMED : place.Section,
-                    string.IsNullOrWhiteSpace(place?.Subheading) ? UNNAMED : place.Subheading,
-                    item.TargetId).Append(BLANK_LINE);
-                _ = text.Append(EXPLANATION_LABEL).Append(item.Explanation).Append(BLANK_LINE);
-                AppendQuoted(text, BEFORE_LABEL, item.OldContent);
-                AppendQuoted(text, AFTER_LABEL, item.NewContent);
-            }
+            AppendItems(text, set.Items, places);
         }
 
         return text.ToString();
+    }
+
+    /// <summary>
+    /// <c>draft.md</c>: the conversation's open draft, each paragraph with where it is, Inia's
+    /// explanation, and the text before and after; then the conversation's most recent sets that are
+    /// not in the report, oldest first: discarded, gone stale, accepted and undone, or an older open set
+    /// the draft does not hold.
+    /// </summary>
+    private async Task<string> DraftAsync(string organizationId, string executionId, string conversationId, CancellationToken cancellationToken)
+    {
+        List<ReportProposalSet> sets = await _userData.Repository<ReportProposalSet>()
+            .GetAll()
+            .AsNoTracking()
+            .Include(static set => set.Items)
+            .Where(set => set.OrganizationId == organizationId
+                && set.WorkflowExecutionId == executionId
+                && set.ConversationId == conversationId
+                && set.State != ReportProposalSetState.Accepted)
+            .OrderBy(static set => set.CreatedAt)
+            .ToListAsync(cancellationToken);
+        Dictionary<string, ProposalPlace> places = sets.Count == 0
+            ? []
+            : await ReportProposalSetViews.PlacesAsync(_userData, organizationId, executionId, sets.SelectMany(static set => set.Items), cancellationToken);
+
+        var text = new StringBuilder(DRAFT_TITLE).Append(BLANK_LINE);
+        ReportProposalSet? draft = sets.LastOrDefault(static set => set.State == ReportProposalSetState.Open);
+        if (draft is null)
+        {
+            _ = text.Append(NO_DRAFT).Append(BLANK_LINE);
+        }
+        else
+        {
+            _ = text.Append(DRAFT_INTRO).Append(BLANK_LINE);
+            AppendItems(text, draft.Items, places);
+        }
+
+        _ = text.Append(NOT_IN_REPORT_TITLE).Append(BLANK_LINE);
+        List<ReportProposalSet> left = [.. sets.Where(set => set != draft)];
+        if (left.Count == 0)
+        {
+            return text.Append(NOTHING_LEFT_OUT).Append('\n').ToString();
+        }
+
+        _ = text.Append(NOT_IN_REPORT_INTRO).Append(BLANK_LINE);
+        if (left.Count > MAX_LEFT_SETS)
+        {
+            _ = text.AppendFormat(CultureInfo.InvariantCulture, OLDER_LEFT_OUT, left.Count - MAX_LEFT_SETS).Append(BLANK_LINE);
+            left = left[^MAX_LEFT_SETS..];
+        }
+
+        foreach (ReportProposalSet set in left)
+        {
+            string heading = set.State switch
+            {
+                ReportProposalSetState.Discarded => DISCARDED_HEADING,
+                ReportProposalSetState.Restored => RESTORED_HEADING,
+                ReportProposalSetState.Open => WAITING_HEADING,
+                _ => STALE_HEADING,
+            };
+            int count = set.Items.Count(static item => item.Kind == ReportProposalItemKind.Paragraph);
+            _ = text.AppendFormat(CultureInfo.InvariantCulture, heading, ReportProposalSetViews.Summary(count)).Append(BLANK_LINE);
+            AppendItems(text, set.Items, places);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>Each item in paragraph id order: where it is, Inia's explanation, and the text before and after.</summary>
+    private static void AppendItems(StringBuilder text, IEnumerable<ReportProposalItem> items, Dictionary<string, ProposalPlace> places)
+    {
+        foreach (ReportProposalItem item in items.OrderBy(static item => item.TargetId, StringComparer.Ordinal))
+        {
+            ProposalPlace? place = places.GetValueOrDefault(item.TargetId);
+            _ = text.AppendFormat(
+                CultureInfo.InvariantCulture,
+                ITEM_HEADING,
+                string.IsNullOrWhiteSpace(place?.Section) ? UNNAMED : place.Section,
+                string.IsNullOrWhiteSpace(place?.Subheading) ? UNNAMED : place.Subheading,
+                item.TargetId).Append(BLANK_LINE);
+            _ = text.Append(EXPLANATION_LABEL).Append(item.Explanation).Append(BLANK_LINE);
+            AppendQuoted(text, BEFORE_LABEL, item.OldContent);
+            AppendQuoted(text, AFTER_LABEL, item.NewContent);
+        }
     }
 
     /// <summary>The user's name, or "an analyst" when the user is gone or the only name known is an email address.</summary>
@@ -223,33 +311,35 @@ public sealed class ReportTurnFiles
     {
         if (!budget.TryCharge(file.Content.Length))
         {
-            leftOut.Add(new LeftOutFile(file.Name, file.Content.Length, RunDocumentFiles.BUDGET_USED));
+            leftOut.Add(new LeftOutFile(file.Name, file.Content.Length, RunDocumentFiles.RefusalReason(budget)));
             return;
         }
 
         staged.Add(file);
     }
 
-    /// <summary>The report's sections and paragraphs, each paragraph with the SHA-256 of its stored content.</summary>
-    private static object Map(string executionId, WorkflowReport report, List<LeftOutFile> leftOut, IReadOnlySet<string> visible)
+    /// <summary>
+    /// The report's sections that hold paragraphs, and their paragraphs, each with the SHA-256 of its
+    /// stored content. A paragraph without a subheading takes its section's title: its own title is
+    /// its block's name. The text keeps its fact markers; the sources behind them are not written.
+    /// </summary>
+    private static object Map(string executionId, WorkflowReport report, List<LeftOutFile> leftOut)
     {
         return new
         {
             ExecutionId = executionId,
-            Sections = report.Sections.OrderBy(static section => section.Order).Select(section => new
+            Sections = report.Sections.Where(static section => section.Paragraphs.Count > 0).OrderBy(static section => section.Order).Select(static section => new
             {
                 section.Id,
                 section.Title,
                 Paragraphs = section.Paragraphs.OrderBy(static paragraph => paragraph.Order).Select(paragraph => new
                 {
                     paragraph.Id,
-                    Subheading = paragraph.Subtitle,
+                    Subheading = paragraph.Subtitle ?? section.Title,
                     paragraph.Kind,
                     Text = paragraph.Content,
                     Sha256 = ReportParagraphWriter.BaseOf(paragraph.Content),
                     Chart = paragraph.ChartPayload?.ChartData.Select(static point => new { point.X, point.Y, point.Series }),
-                    paragraph.Sources,
-                    Citations = Citations(paragraph.Citations, paragraph.CitedSourcesByBlock, visible),
                 }),
             }),
             LeftOut = leftOut.Count == 0 ? null : leftOut,
@@ -341,11 +431,6 @@ public sealed class ReportTurnFiles
 
         document.Dispose();
         return null;
-    }
-
-    private static IEnumerable<object> Citations(IEnumerable<Citation> citations, IReadOnlyList<BlockCitedSources> citedByBlock, IReadOnlySet<string> visible)
-    {
-        return citations.Select(citation => new { citation.Id, Sources = Sources(citation.Sources, citedByBlock, visible) });
     }
 
     /// <summary>The pages and links behind <paramref name="sources"/>: a block's own place in the chain is left out, its pages and links kept.</summary>

@@ -9,7 +9,8 @@ namespace IniaAi.Core.Workflows.Annotations.Quantities;
 ///    <c>"dollars"</c> isn't there. Financial English uses the bare form to
 ///    mean USD; we add it explicitly. Same gymnastics for "cents".
 ///
-/// 2. <b>Finance-specific units missing from CLDR</b>. <c>"basis points"</c>,
+/// 2. <b>Finance-specific units missing from CLDR</b>. <c>"per cent"</c> (the British
+///    spelling of percent), <c>"basis points"</c>,
 ///    <c>"bp"</c>, <c>"bps"</c>, <c>"percentage points"</c>, <c>"pp"</c> —
 ///    standard finance vocabulary, not in CLDR. We register them as
 ///    <see cref="UnitKind.Concentration"/> with their own subtypes so the
@@ -35,6 +36,8 @@ internal static class SupplementalLexicon
         new UnitEntry("basis point", UnitKind.Concentration, "concentr-basis-point", UnitPosition.Suffix, RequiresWordBoundary: true),
         new UnitEntry("bps", UnitKind.Concentration, "concentr-basis-point", UnitPosition.Suffix, RequiresWordBoundary: true),
         new UnitEntry("bp", UnitKind.Concentration, "concentr-basis-point", UnitPosition.Suffix, RequiresWordBoundary: true),
+
+        new UnitEntry("per cent", UnitKind.Concentration, "concentr-percent", UnitPosition.Suffix, RequiresWordBoundary: true),
 
         new UnitEntry("percentage points", UnitKind.Concentration, "concentr-percentage-point", UnitPosition.Suffix, RequiresWordBoundary: true),
         new UnitEntry("percentage point", UnitKind.Concentration, "concentr-percentage-point", UnitPosition.Suffix, RequiresWordBoundary: true),

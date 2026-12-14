@@ -57,5 +57,12 @@ public class ReportProposalItem
     [StringLength(SHA256_HEX_LENGTH)]
     public string ArgumentsSha256 { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The turn that last proposed the change: a message that joins an open set is checked for its
+    /// own changes only. Null on an item proposed before the platform recorded it.
+    /// </summary>
+    [StringLength(MAX_ID_LENGTH)]
+    public string? TurnId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

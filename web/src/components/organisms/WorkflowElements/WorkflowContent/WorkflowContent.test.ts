@@ -546,7 +546,7 @@ describe('WorkflowContent changes Inia proposed', () => {
     },
   })
 
-  const mountWith = (change: ParagraphChange, showRequest = vi.fn(), content = CURRENT) =>
+  const mountWith = (change: ParagraphChange, content = CURRENT) =>
     mount(WorkflowContent, {
       props: {
         elementId: 'p1',
@@ -566,8 +566,9 @@ describe('WorkflowContent changes Inia proposed', () => {
             changeAt: id => (id === 'p1' ? change : null),
             entryOf: () => null,
             currentContentOf: () => null,
-            showRequest,
             goToParagraph: vi.fn(),
+            draft: () => null,
+            reviewDraft: vi.fn(),
           } satisfies IniaReview,
         },
       },
@@ -592,17 +593,13 @@ describe('WorkflowContent changes Inia proposed', () => {
     wrapper.unmount()
   })
 
-  it('scrolls the conversation to the request from Why', async () => {
-    const showRequest = vi.fn()
-    const wrapper = mountWith(changeOf('open'), showRequest)
+  it('shows the change marks with no link or line under the paragraph', async () => {
+    const wrapper = mountWith(changeOf('open'))
     await flushPromises()
 
-    const why = wrapper.get('[data-testid="inia-change-why"]')
-    expect(why.text()).toBe('Why')
-    expect(why.attributes('aria-label')).toBe('Why Inia changed Capital Adequacy · Net capital')
-    await why.trigger('click')
-
-    expect(showRequest).toHaveBeenCalledExactlyOnceWith('turn-7')
+    const change = wrapper.get('[data-testid="inia-change-open"]')
+    expect(change.findAll('button')).toHaveLength(0)
+    expect(change.element.children).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -618,13 +615,12 @@ describe('WorkflowContent changes Inia proposed', () => {
   })
 
   it('shows a stale change as the current text, with no marks, and says why under the paragraph', async () => {
-    const wrapper = mountWith(changeOf('stale', 'handEdit'), vi.fn(), '<p>Net capital was $400m.</p>')
+    const wrapper = mountWith(changeOf('stale', 'handEdit'), '<p>Net capital was $400m.</p>')
     await flushPromises()
 
     expect(wrapper.find('del, ins').exists()).toBe(false)
     expect(wrapper.get('.workflow-content-text').text()).toBe('Net capital was $400m.')
     expect(wrapper.get('[data-testid="inia-change-stale-note"]').text()).toBe('Changed since Inia proposed this. The paragraph was edited by hand.')
-    expect(wrapper.find('[data-testid="inia-change-why"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

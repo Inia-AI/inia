@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportProposalItem, ReportProposalSet, ReportTurn } from '@/api/reportConversation/schema'
-import { openChangesInReportOrder, paragraphChangesOf, proposalSetsOf } from './proposalSets'
+import { draftOf, openChangesInReportOrder, paragraphChangesOf, proposalSetsOf } from './proposalSets'
 
 const item = (paragraphId: string): ReportProposalItem => ({
   id: `item-${paragraphId}`,
@@ -39,11 +39,26 @@ describe('proposal sets of a conversation', () => {
     })
   })
 
-  it('marks a set incomplete when a message that fed it stopped before it finished', () => {
-    const entries = proposalSetsOf([turn('t1', set('set-1', 'open', [item('p1')]), 'stoppedAtCap')])
+  it('marks a set incomplete as the platform says, not because a message that fed it stopped', () => {
+    const entries = proposalSetsOf([
+      turn('t1', { ...set('set-1', 'open', [item('p1')]), incomplete: true }),
+      turn('t2', set('set-2', 'open', [item('p2')]), 'stoppedAtCap'),
+    ])
 
     expect(entries.get('set-1')!.incomplete).toBe(true)
-    expect(paragraphChangesOf(entries.values(), () => null).size).toBe(0)
+    expect(entries.get('set-2')!.incomplete).toBe(false)
+    expect([...paragraphChangesOf(entries.values(), () => null).keys()]).toEqual(['p2'])
+  })
+
+  it('takes the newest open set as the draft, and none when every set is decided', () => {
+    const entries = proposalSetsOf([
+      turn('t1', set('set-1', 'open', [item('p1')])),
+      turn('t2', set('set-2', 'discarded', [item('p2')])),
+      turn('t3', set('set-3', 'open', [item('p3')])),
+    ])
+
+    expect(draftOf(entries)!.set.id).toBe('set-3')
+    expect(draftOf(proposalSetsOf([turn('t1', set('set-1', 'accepted', [item('p1')]))]))).toBeNull()
   })
 
   it('says Inia is still working on a set while its own message still runs', () => {

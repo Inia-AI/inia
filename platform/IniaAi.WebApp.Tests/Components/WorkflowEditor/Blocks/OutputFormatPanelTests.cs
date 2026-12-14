@@ -10,13 +10,14 @@ using Block = IniaAi.Domain.Entities.Workflows.Blocks.Block;
 namespace IniaAi.WebApp.Tests.Components.WorkflowEditor.Blocks;
 
 /// <summary>
-/// The app's expansion panel script makes a panel header a button named by the text inside it. A
-/// grouping role around that text hides it from the name, and the header is announced as an
-/// unnamed button.
+/// A workflow holds several AI Query blocks, each with an Output format validation panel, so the
+/// panel's header names the block it belongs to, as the block's Remove button does, and points at
+/// the region it opens.
 /// </summary>
 public class OutputFormatPanelTests : BunitContext
 {
     private const string TITLE = "Output format validation";
+    private const string BLOCK_NAME = "QA summary of the figures";
 
     public OutputFormatPanelTests()
     {
@@ -26,35 +27,54 @@ public class OutputFormatPanelTests : BunitContext
     }
 
     [Fact]
-    public void TheHeader_IsNamedByItsTitle_WithNoGroupAroundIt()
+    public void TheHeader_NamesItsBlock_AndPointsAtTheRegionItOpens()
     {
-        IElement header = RenderPanel(OutputFormatType.None).Find(".mud-expand-panel-header");
+        IRenderedComponent<OutputFormatPanel> panel = RenderPanel(OutputFormatType.None, BLOCK_NAME);
+        IElement header = panel.Find("button[aria-expanded]");
 
-        Assert.Empty(header.QuerySelectorAll("[role=group]"));
-        Assert.Equal(TITLE, Words(header));
+        Assert.Equal($"{TITLE}: {BLOCK_NAME}", header.GetAttribute("aria-label"));
+        Assert.Equal("false", header.GetAttribute("aria-expanded"));
+        Assert.NotNull(panel.Find($"#{header.GetAttribute("aria-controls")}"));
+        Assert.StartsWith(TITLE, header.TextContent.Trim(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void AChosenFormat_LeavesTheTitleAtTheStartOfTheName()
+    public void AChosenFormat_ShownInTheHeader_IsInItsNameToo()
     {
-        IElement header = RenderPanel(OutputFormatType.Json).Find(".mud-expand-panel-header");
+        IRenderedComponent<OutputFormatPanel> panel = RenderPanel(OutputFormatType.Json, BLOCK_NAME);
+        IElement header = panel.Find("button[aria-expanded]");
 
-        Assert.Empty(header.QuerySelectorAll("[role=group]"));
-        Assert.StartsWith(TITLE, Words(header), StringComparison.Ordinal);
+        Assert.Contains("Json", header.TextContent, StringComparison.Ordinal);
+        Assert.Equal($"{TITLE}, Json: {BLOCK_NAME}", header.GetAttribute("aria-label"));
     }
 
-    private IRenderedComponent<OutputFormatPanel> RenderPanel(OutputFormatType format)
+    [Fact]
+    public void AnOpenedPanel_SaysSo_AndShowsItsFormatChoiceInTheRegionItPointsAt()
     {
-        Block block = new(BlockTypes.AiQuery, new Section("Reads documents", new Workflow("test")));
+        IRenderedComponent<OutputFormatPanel> panel = RenderPanel(OutputFormatType.None, BLOCK_NAME);
+
+        panel.Find("button[aria-expanded]").Click();
+
+        IElement header = panel.Find("button[aria-expanded]");
+        Assert.Equal("true", header.GetAttribute("aria-expanded"));
+        Assert.Contains("Format", panel.Find($"#{header.GetAttribute("aria-controls")}").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnnamedBlock_IsNamedByItsPlace()
+    {
+        IElement header = RenderPanel(OutputFormatType.None, string.Empty).Find("button[aria-expanded]");
+
+        Assert.Equal($"{TITLE}: block 0", header.GetAttribute("aria-label"));
+    }
+
+    private IRenderedComponent<OutputFormatPanel> RenderPanel(OutputFormatType format, string blockName)
+    {
+        Block block = new(BlockTypes.AiQuery, new Section("Reads documents", new Workflow("test"))) { Name = blockName };
         ((AiQueryProperties)block.Properties).OutputFormatType = format;
 
         return Render<OutputFormatPanel>(parameters => parameters
             .Add(p => p.Block, block)
             .Add(p => p.BlockChanged, () => { }));
-    }
-
-    private static string Words(IElement element)
-    {
-        return string.Join(' ', element.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 }

@@ -17,7 +17,7 @@ public class WorkflowConfiguration
     public GridLayoutSettings? GridLayout { get; set; }
 
     /// <summary>
-    /// Report layout configuration for Word/PDF export.
+    /// Report layout configuration for the Word (.docx) export.
     /// Defines page orientation and future print-specific settings.
     /// </summary>
     [JsonProperty(nameof(ReportLayout), NullValueHandling = NullValueHandling.Ignore)]

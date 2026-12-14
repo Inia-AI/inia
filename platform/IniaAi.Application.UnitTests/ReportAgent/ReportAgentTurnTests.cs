@@ -79,6 +79,18 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     private const string QUOTE = "$421.6m";
     private const string MESSAGE_WORD = "zebracanary";
     private const string ANSWER_WORD = "quokkacanary";
+    private const string RATIO = "Capital ratio";
+    private const string BUFFER = "Capital buffer";
+    private const string RATIO_TEXT = "<p>The capital ratio was 18.4% at year end.</p>";
+    private const string RATIO_FIXED = "<p>The capital ratio was 18.0% at year end.</p>";
+    private const string BUFFER_TEXT = "<p>A ratio of 18.4% leaves a wide buffer above the minimum.</p>";
+    private const string BUFFER_FIXED = "<p>A ratio of 18.0% leaves a wide buffer above the minimum.</p>";
+    private const string STALE_FIGURE = "18.4";
+    private const string RETURN = "Return on equity";
+    private const string RETURN_TEXT = "<p>Return on equity was 18.4% for the year.</p>";
+    private const string OUTLOOK = "Outlook";
+    private const string OUTLOOK_TEXT = "<p>Liquidity was strong.</p>";
+    private const string OUTLOOK_FIXED = "<p>Liquidity was stable.</p>";
     private const string ANSWER =
         "The quokkacanary figure is on page 2. \"Net capital 412,618\" (FOCUS Part II.pdf, page 2) "
         + "![chart](https://evil.example/c.png?d=412) [see the filing](https://evil.example/f) <b>bold</b> "
@@ -229,7 +241,8 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         }
 
         Assert.Contains(start.Documents, static file => file.Name == ReportTurnFiles.CHANGES_FILE);
-        foreach (string file in new[] { ReportTurnFiles.REPORT_FILE, ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, ".documents.json", ".pages.txt" })
+        Assert.Contains(start.Documents, static file => file.Name == ReportTurnFiles.DRAFT_FILE);
+        foreach (string file in new[] { ReportTurnFiles.REPORT_FILE, ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DRAFT_FILE, ReportTurnFiles.DATA_FILE, ReportTurnFiles.SEARCH_FILE, ".documents.json", ".pages.txt" })
         {
             Assert.Contains(file, instructions, StringComparison.Ordinal);
         }
@@ -336,6 +349,113 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         Assert.DoesNotContain(entries, static entry => entry.Text.Contains(ANSWER_WORD, StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(entries, static entry => entry.Text.Contains("412,618", StringComparison.Ordinal));
         Assert.Contains(entries, entry => entry.Message.StartsWith(AgentConversationLogEvents.TURN_SPEND + ": purpose " + ReportAgentConversation.PURPOSE, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARoundThatLeavesAStaleFigure_IsSentBackOnce_AndTheExtraRoundFixesIt()
+    {
+        Run run = await SeedRunAsync();
+        string ratio = await AddParagraphAsync(run.ExecutionId, RATIO, RATIO_TEXT);
+        string buffer = await AddParagraphAsync(run.ExecutionId, BUFFER, BUFFER_TEXT);
+        ProposeInRounds(run.ExecutionId, (ratio, RATIO_FIXED), (buffer, BUFFER_FIXED));
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        Assert.Equal(2, _client.StartRequests.Count);
+        Assert.DoesNotContain("[F1]", _client.StartRequests[0].Prompt, StringComparison.Ordinal);
+        Assert.Contains($"[F1] Paragraph {buffer} ({SECTION_TITLE} · {BUFFER}) still states 18.4%.", _client.StartRequests[1].Prompt, StringComparison.Ordinal);
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Equal(ReportAgentTurnViews.COMPLETED, turn.Status);
+        Assert.Equal([ratio, buffer], turn.ProposalSet!.Items.Select(static item => item.ParagraphId));
+        Assert.Null(turn.ProposalSet.FigureNotice);
+        Assert.DoesNotContain(_logs.Entries, static entry => entry.Text.Contains(STALE_FIGURE, StringComparison.Ordinal) || entry.Text.Contains(BUFFER, StringComparison.Ordinal));
+        Assert.Contains(_logs.Entries, entry => entry.Text.Contains($"Report turn {sent.Id} round 1: 1 paragraph(s) and 0 table(s)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AStaleFigureTheExtraRoundLeaves_GivesTheSetOneSentence_AndNoSecondExtraRoundStarts()
+    {
+        Run run = await SeedRunAsync();
+        string ratio = await AddParagraphAsync(run.ExecutionId, RATIO, RATIO_TEXT);
+        _ = await AddParagraphAsync(run.ExecutionId, BUFFER, BUFFER_TEXT);
+        ProposeInRounds(run.ExecutionId, (ratio, RATIO_FIXED));
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        Assert.Equal(2, _client.StartRequests.Count);
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Equal(ReportAgentTurnViews.COMPLETED, turn.Status);
+        Assert.Equal(
+            $"{SECTION_TITLE} · {BUFFER} still states 18.4%, which these changes replace: check it, then edit it by hand or ask Inia to update it.",
+            turn.ProposalSet!.FigureNotice);
+        Assert.DoesNotContain(_logs.Entries, static entry => entry.Text.Contains(STALE_FIGURE, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APlaceIniaKeeps_InTheExtraRound_DropsOutOfTheSentence_AndItsKeepLineIsNotShown()
+    {
+        Run run = await SeedRunAsync();
+        string ratio = await AddParagraphAsync(run.ExecutionId, RATIO, RATIO_TEXT);
+        _ = await AddParagraphAsync(run.ExecutionId, BUFFER, BUFFER_TEXT);
+        _ = await AddParagraphAsync(run.ExecutionId, RETURN, RETURN_TEXT);
+        ProposeInRounds(run.ExecutionId, (ratio, RATIO_FIXED));
+        AnswerInRoundTwo(ANSWER + "\nKEEP F2\n");
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        Assert.Equal(2, _client.StartRequests.Count);
+        Assert.Contains($"[F2] Paragraph", _client.StartRequests[1].Prompt, StringComparison.Ordinal);
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Equal(
+            $"{SECTION_TITLE} · {BUFFER} still states 18.4%, which these changes replace: check it, then edit it by hand or ask Inia to update it.",
+            turn.ProposalSet!.FigureNotice);
+        Assert.DoesNotContain("KEEP", turn.Answer, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EveryPlaceIniaKeeps_LeavesNoSentence()
+    {
+        Run run = await SeedRunAsync();
+        string ratio = await AddParagraphAsync(run.ExecutionId, RATIO, RATIO_TEXT);
+        _ = await AddParagraphAsync(run.ExecutionId, RETURN, RETURN_TEXT);
+        ProposeInRounds(run.ExecutionId, (ratio, RATIO_FIXED));
+        AnswerInRoundTwo("KEEP F1\n" + ANSWER);
+
+        ReportAgentTurnDto sent = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(sent.Id);
+
+        ReportAgentTurnDto turn = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns);
+        Assert.Null(turn.ProposalSet!.FigureNotice);
+        Assert.DoesNotContain("KEEP", turn.Answer, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AMessage_JoinsItsConversationsOpenDraft_AndIsCheckedOnlyForItsOwnChanges_SoAnEarlierLeftoverStartsNoRound()
+    {
+        Run run = await SeedRunAsync();
+        string ratio = await AddParagraphAsync(run.ExecutionId, RATIO, RATIO_TEXT);
+        _ = await AddParagraphAsync(run.ExecutionId, BUFFER, BUFFER_TEXT);
+        string outlook = await AddParagraphAsync(run.ExecutionId, OUTLOOK, OUTLOOK_TEXT);
+        ProposeInRounds(run.ExecutionId, (ratio, RATIO_FIXED));
+        ReportAgentTurnDto first = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(first.Id);
+        string set = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns).ProposalSet!.Id;
+        ProposeInRounds(run.ExecutionId, (outlook, OUTLOOK_FIXED));
+        _client.StartRequests.Clear();
+
+        ReportAgentTurnDto joined = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(joined.Id);
+
+        _ = Assert.Single(_client.StartRequests);
+        IReadOnlyList<ReportAgentTurnDto> turns = (await ConversationAsync(run.ExecutionId)).Turns;
+        ReportProposalSetDto after = turns[0].ProposalSet!;
+        Assert.Equal(set, after.Id);
+        Assert.Equal(set, turns[1].ProposalSet!.Id);
+        Assert.Equal(2, after.Items.Count);
+        Assert.Contains($"{SECTION_TITLE} · {BUFFER} still states 18.4%", after.FigureNotice, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1006,6 +1126,64 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
         };
         _client.OnCompleteRun = static id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Succeeded };
         _client.OnListRunFiles = static _ => ErrorOrFactory.From<IReadOnlyList<AgentRunFileEntry>>(Array.Empty<AgentRunFileEntry>());
+    }
+
+    /// <summary>
+    /// The scripted runtime proposes, in the run of each round, that round's edit through the same
+    /// command as Inia's tool call, then answers. A round past the list proposes nothing.
+    /// </summary>
+    private void ProposeInRounds(string executionId, params (string ParagraphId, string NewText)[] edits)
+    {
+        _client.OnStartRun = request =>
+        {
+            int round = _client.StartRequests.Count;
+            if (round <= edits.Length)
+            {
+                ProposeAsync(executionId, edits[round - 1].ParagraphId, edits[round - 1].NewText).GetAwaiter().GetResult();
+            }
+
+            return Running(request.ExecutionId);
+        };
+    }
+
+    /// <summary>The second round's run answers <paramref name="answer"/>; every other run answers as usual.</summary>
+    private void AnswerInRoundTwo(string answer)
+    {
+        Func<string, ErrorOr<AgentRunMonitor>> usual = _client.OnGetRun!;
+        _client.OnGetRun = id => _client.StartRequests.Count >= 2 && id == _client.StartRequests[1].ExecutionId
+            ? new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Succeeded, EstimatedCostUsd = COST_PER_RUN, Result = new AgentRunResult(answer, "session") }
+            : usual(id);
+    }
+
+    private async Task ProposeAsync(string executionId, string paragraphId, string newText)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        string turnId = await context.AgentConversationTurns.AsNoTracking()
+            .Where(static row => row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running)
+            .Select(static row => row.Id)
+            .SingleAsync(TestContext.Current.CancellationToken);
+        string? content = await context.ReportParagraphs.AsNoTracking()
+            .Where(row => row.Id == paragraphId)
+            .Select(static row => row.Content)
+            .SingleAsync(TestContext.Current.CancellationToken);
+        ErrorOr<ProposeParagraphEditResult> proposed = await scope.ServiceProvider.GetRequiredService<ISender>().Send(
+            new ProposeParagraphEditCommand(ORG_ID, executionId, turnId, paragraphId, ReportParagraphWriter.BaseOf(content), newText, "The analyst gave the new ratio.", null),
+            TestContext.Current.CancellationToken);
+        Assert.False(proposed.IsError);
+    }
+
+    private async Task<string> AddParagraphAsync(string executionId, string subheading, string content)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        ReportSection section = await context.ReportSections
+            .SingleAsync(row => row.WorkflowReport.WorkflowExecutionId == executionId, TestContext.Current.CancellationToken);
+        int order = await context.ReportParagraphs.CountAsync(row => row.SectionId == section.Id, TestContext.Current.CancellationToken);
+        var paragraph = new ReportParagraph { SectionId = section.Id, Order = order, Subtitle = subheading, Content = content };
+        _ = context.ReportParagraphs.Add(paragraph);
+        _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return paragraph.Id;
     }
 
     private static AgentRunMonitor Running(string id)

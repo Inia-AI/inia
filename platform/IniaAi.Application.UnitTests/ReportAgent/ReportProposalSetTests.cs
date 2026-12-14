@@ -146,7 +146,7 @@ public sealed class ReportProposalSetTests : IDisposable
 
         Assert.Equal(first.Value.SetId, margin.Value.SetId);
         Assert.Equal(first.Value.ItemId, second.Value.ItemId);
-        Assert.Equal("OK: recorded. This request's set now changes 2 paragraphs. A later call for this paragraph replaces this proposal.", second.Value.Message);
+        Assert.Equal("OK: recorded. The draft now changes 2 paragraphs. A later call for this paragraph replaces this proposal.", second.Value.Message);
         ReportProposalSet set = await _context.ReportProposalSets.Include(static row => row.Items).SingleAsync(_ct);
         Assert.Equal(ReportProposalSetState.Open, set.State);
         Assert.Equal(NEW_REVENUE, set.Items.Single(item => item.TargetId == seeded.RevenueId).NewContent);
@@ -180,6 +180,81 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal(setId, joined.Value.SetId);
         _ = Assert.Single(await _context.ReportProposalSets.ToListAsync(_ct));
         Assert.Equal(2, await _context.ReportProposalItems.CountAsync(_ct));
+    }
+
+    [Fact]
+    public async Task AMessageWhoseDraftClosesWhileItRuns_StartsANewDraft_AndLeavesTheClosedOneAsItIs()
+    {
+        Seeded seeded = await SeedAsync();
+        string setId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE)).Value.SetId;
+        await SettleAsync(seeded.TurnId);
+        string joining = await AddTurnAsync(2, joinsSetId: setId);
+        _ = await new DiscardReportProposalSetCommandHandler(_userData).Handle(
+            new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, setId), _ct);
+
+        ErrorOr<ProposeParagraphEditResult> first = await ProposeAsync(joining, seeded.MarginId, NEW_MARGIN);
+        ErrorOr<ProposeParagraphEditResult> second = await ProposeAsync(joining, seeded.RevenueId, NEW_REVENUE);
+        Dictionary<string, ReportProposalSetDto> views = await new ReportProposalSetViews(_userData).ByTurnAsync(
+            _conversationId, [seeded.TurnId, joining], new Dictionary<string, string> { [joining] = setId }, _ct);
+
+        Assert.NotEqual(setId, first.Value.SetId);
+        Assert.Equal(first.Value.SetId, second.Value.SetId);
+        ReportProposalSet started = await SetAsync(joining);
+        Assert.Equal(ReportProposalSetState.Open, started.State);
+        Assert.Equal(2, started.Items.Count);
+        ReportProposalSet closed = await SetAsync(seeded.TurnId);
+        Assert.Equal(ReportProposalSetState.Discarded, closed.State);
+        _ = Assert.Single(closed.Items);
+        Assert.Equal(started.Id, views[joining].Id);
+        Assert.Equal(setId, views[seeded.TurnId].Id);
+    }
+
+    [Fact]
+    public async Task Accept_CreditsEachParagraphToTheMessageThatLastProposedIt()
+    {
+        Seeded seeded = await SeedAsync();
+        string setId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE)).Value.SetId;
+        await SettleAsync(seeded.TurnId);
+        string joining = await AddTurnAsync(2, joinsSetId: setId);
+        _ = await ProposeAsync(joining, seeded.MarginId, NEW_MARGIN, sources: [new ProposedFigureSource("12.4%", ReportAgentTools.FROM_ANALYST)]);
+        await SettleAsync(joining);
+
+        ErrorOr<Success> result = await AcceptAsync(await SetAsync());
+
+        Assert.False(result.IsError);
+        List<ReportParagraphRevision> revisions = await _context.ReportParagraphRevisions.AsNoTracking().ToListAsync(_ct);
+        ReportParagraphRevision revenue = revisions.Single(revision => revision.ReportParagraphId == seeded.RevenueId);
+        ReportParagraphRevision margin = revisions.Single(revision => revision.ReportParagraphId == seeded.MarginId);
+        Assert.Equal(seeded.TurnId, revenue.TurnId);
+        Assert.Equal("Add the growth rate.", revenue.Request);
+        Assert.Equal(joining, margin.TurnId);
+        Assert.Equal("Update it too.", margin.Request);
+        Assert.Contains(joining, margin.FigureSources, StringComparison.Ordinal);
+        Assert.DoesNotContain(seeded.TurnId, margin.FigureSources, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AskingAgainForTheSameChange_ClearsTheBlockAnUnfinishedMessageLeft()
+    {
+        Seeded seeded = await SeedAsync();
+        string setId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE)).Value.SetId;
+        await SettleAsync(seeded.TurnId);
+        string stopped = await AddTurnAsync(2, joinsSetId: setId);
+        _ = await ProposeAsync(stopped, seeded.MarginId, NEW_MARGIN);
+        _ = await _context.AgentConversationTurns.Where(row => row.Id == stopped)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, AgentConversationTurnStatus.Cancelled), _ct);
+        string again = await AddTurnAsync(3, joinsSetId: setId);
+
+        ErrorOr<ProposeParagraphEditResult> repeated = await ProposeAsync(again, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(again);
+        Dictionary<string, ReportProposalSetDto> views = await new ReportProposalSetViews(_userData).ByTurnAsync(
+            _conversationId, [seeded.TurnId], new Dictionary<string, string>(), _ct);
+        ErrorOr<Success> accepted = await AcceptAsync(await SetAsync());
+
+        Assert.True(repeated.Value.Repeated);
+        Assert.False(views[seeded.TurnId].Incomplete);
+        Assert.False(accepted.IsError);
+        Assert.Equal(NEW_MARGIN, await ContentAsync(seeded.MarginId));
     }
 
     [Fact]
@@ -232,7 +307,7 @@ public sealed class ReportProposalSetTests : IDisposable
     }
 
     [Fact]
-    public async Task WhenOneItemsBaseMoved_AcceptWritesNone_AndAnswersChanged()
+    public async Task WhenOneItemsBaseMoved_AcceptWritesNone_AnswersChanged_AndMarksTheDraftStale()
     {
         Seeded seeded = await SeedAsync();
         _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
@@ -247,7 +322,10 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal($"The paragraph \"{SECTION_TITLE} · Margin\" changed since this was proposed, so nothing was accepted. Ask Inia to propose the change again.", result.FirstError.Description);
         Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
         Assert.Empty(await _context.ReportParagraphRevisions.ToListAsync(_ct));
-        Assert.Equal(ReportProposalSetState.Open, (await SetAsync()).State);
+        ReportProposalSet stale = await SetAsync();
+        Assert.Equal(ReportProposalSetState.Stale, stale.State);
+        Assert.Equal(ReportProposalStaleReason.ParagraphChanged, stale.StaleReason);
+        Assert.NotEqual(set.Version, stale.Version);
     }
 
     [Fact]
@@ -377,7 +455,7 @@ public sealed class ReportProposalSetTests : IDisposable
         ErrorOr<ProposeParagraphEditResult> result = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
 
         Assert.Equal(
-            "SET_CLOSED: the set this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.",
+            "SET_CLOSED: the draft this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.",
             result.FirstError.Description);
     }
 
@@ -395,6 +473,52 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal("Inia stopped before it finished these changes, so they cannot be accepted. Discard them, or ask Inia again.", result.FirstError.Description);
         Assert.Equal(ReportProposalSetState.Open, (await SetAsync()).State);
         Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task ALaterMessagesProposalForADraftParagraph_ReplacesItsText_AndKeepsItsFirstBase_SoAMovedParagraphStillBlocksAccept()
+    {
+        Seeded seeded = await SeedAsync();
+        string itemId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, "<p>First try.</p>")).Value.ItemId;
+        await SettleAsync(seeded.TurnId);
+        string firstBase = Base(seeded.RevenueId);
+        _ = await _context.ReportParagraphs.Where(row => row.Id == seeded.RevenueId).ExecuteUpdateAsync(update => update.SetProperty(row => row.Content, "Changed elsewhere."), _ct);
+        string joining = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+
+        ErrorOr<ProposeParagraphEditResult> later = await ProposeAsync(joining, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(joining);
+
+        Assert.Equal(itemId, later.Value.ItemId);
+        ReportProposalItem item = Assert.Single((await SetAsync()).Items);
+        Assert.Equal(firstBase, item.BaseSha256);
+        Assert.Equal(REVENUE, item.OldContent);
+        Assert.Equal(joining, item.TurnId);
+        Assert.Equal(ErrorType.Conflict, (await AcceptAsync(await SetAsync())).FirstError.Type);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AJoiningMessageThatDidNotComplete_BlocksTheDraft_OnlyWhenItWroteOneOfItsChanges(bool wroteAChange)
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        string joining = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+        if (wroteAChange)
+        {
+            _ = await ProposeAsync(joining, seeded.MarginId, NEW_MARGIN);
+        }
+
+        _ = await _context.AgentConversationTurns.Where(row => row.Id == joining)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, AgentConversationTurnStatus.Cancelled), _ct);
+        Dictionary<string, ReportProposalSetDto> views = await new ReportProposalSetViews(_userData).ByTurnAsync(
+            _conversationId, [seeded.TurnId], new Dictionary<string, string>(), _ct);
+        ErrorOr<Success> accepted = await AcceptAsync(await SetAsync());
+
+        Assert.Equal(wroteAChange, views[seeded.TurnId].Incomplete);
+        Assert.Equal(wroteAChange, accepted.IsError);
+        Assert.Equal(wroteAChange ? REVENUE : NEW_REVENUE, await ContentAsync(seeded.RevenueId));
     }
 
     [Fact]
@@ -591,6 +715,45 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal(3, versions[0].Number);
         Assert.Equal("restore", versions[0].Kind);
         Assert.Equal(1, versions[0].RestoredVersion);
+    }
+
+    [Fact]
+    public async Task ARestoreThatReplacesAFigureAnotherParagraphStillStates_KeepsOneSentenceForItsVersion_AndOneThatLeavesNone_KeepsNone()
+    {
+        Seeded seeded = await SeedAsync();
+        await HandEditAsync(seeded.RevenueId, "Revenue rose to $415m in 2025.");
+        await HandEditAsync(seeded.MarginId, "Margin held at 12% on revenue of $415m.");
+
+        ErrorOr<Success> revenueBack = await RestoreVersionAsync(seeded.RevenueId, 1, Base(seeded.RevenueId));
+        ErrorOr<Success> marginBack = await RestoreVersionAsync(seeded.MarginId, 1, Base(seeded.MarginId));
+
+        Assert.False(revenueBack.IsError);
+        Assert.False(marginBack.IsError);
+        List<ReportParagraphVersionDto> revenue = await VersionsAsync(seeded.RevenueId);
+        Assert.Equal(
+            "Financial performance · Margin still states $415m, which this restore replaced: check it, and edit it by hand if it should change too.",
+            revenue[0].FigureNotice);
+        Assert.Null(revenue[1].FigureNotice);
+        Assert.Null((await VersionsAsync(seeded.MarginId))[0].FigureNotice);
+    }
+
+    [Fact]
+    public async Task AnUndoThatReplacesAFigureAnotherParagraphStillStates_KeepsOneSentenceOnTheSet()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        _ = await AcceptAsync(set);
+        await HandEditAsync(seeded.RevenueId, "Revenue rose to <fact id=\"c0\">$412m</fact> in 2025, at a margin of 12.4%.");
+
+        ErrorOr<Success> undone = await RestoreAsync(set.Id);
+
+        Assert.False(undone.IsError);
+        const string NOTICE = "Financial performance · Revenue still states 12.4%, which this undo replaced: check it, and edit it by hand if it should change too.";
+        Assert.Equal(NOTICE, (await SetAsync(seeded.TurnId)).FigureNotice);
+        Dictionary<string, ReportProposalSetDto> views = await new ReportProposalSetViews(_userData).ByTurnAsync(_conversationId, [seeded.TurnId], new Dictionary<string, string>(), _ct);
+        Assert.Equal(NOTICE, views[seeded.TurnId].FigureNotice);
     }
 
     [Fact]

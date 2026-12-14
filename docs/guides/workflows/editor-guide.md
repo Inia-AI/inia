@@ -144,7 +144,8 @@ Variables provide dynamic user input at workflow execution time.
 
 1. Navigate to root workflow
 2. Click the **"Variables"** tab (next to "Sections")
-3. Click **"+"** to create new variable
+3. Click **Add Custom Variable**, fill in the **Add Workflow Variable** dialog, and press **Create**
+4. A message confirms the new variable, such as `Variable 'Fund Name' created`. Saving an existing variable's dialog says `updated` instead
 
 ### Variable Configuration
 
@@ -152,7 +153,7 @@ Variables provide dynamic user input at workflow execution time.
 
 | Property | Description |
 |----------|-------------|
-| **Replacement Tag** | Unique identifier (e.g., `fund_name`) |
+| **Replacement Tag** | Unique identifier (e.g., `fund_name`). The dialog refuses a new tag that templates cannot reference, one with braces, dots, square brackets, a space at either end or a symbol other than `_ - & / ( ) %`, and says so under the field ([Variable Replacement Tags](../../architecture/workflow-engine/variable-system.md#variable-replacement-tags)) |
 | **Display Name** | User-facing label (e.g., `Fund Name`) |
 | **Variable Type** | String, Number, DateTime, List, Dropdown, MultiSelect |
 
@@ -304,6 +305,10 @@ exporting platform wrote. Older files without the stamp remain valid.
 **Export workflow bundle** (a third floating button, for editors) exports the
 type with its version trail and the Library components it uses, for moving it
 to another deployment ([transfer bundles](../../architecture/workflow-engine/shared-components.md)).
+A bundle exports the last saved version, so until the workflow is saved once this
+button and the toolbar's **Export bundle** are off. Each still takes the focus and
+the pointer, does nothing when pressed, and says why on hover and on focus: "Save
+the workflow first — a bundle exports the last saved version".
 
 **Use Cases:**
 - Backup workflows

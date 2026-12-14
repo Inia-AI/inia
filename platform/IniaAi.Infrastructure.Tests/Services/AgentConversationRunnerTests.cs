@@ -763,6 +763,93 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.Equal([false, false, true], reviewed.Select(static round => round.IsLastRound));
     }
 
+    /// <summary>
+    /// A stop recorded while the round was being reviewed, as when the turn runs on another host
+    /// and the stop could cancel only the round's finished run, starts no further round.
+    /// </summary>
+    [Fact]
+    public async Task RunTurnAsync_StopRequestedBeforeTheNextRound_StartsNoFurtherRound()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+
+        AgentConversationTurnOutcome outcome = await RunAsync(turn, resume: true, async (round, token) =>
+        {
+            using IServiceScope scope = _provider.CreateScope();
+            _ = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+                .Where(row => row.Id == turn.Id)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.StopRequestedAt, DateTime.UtcNow), token);
+            return AgentConversationRoundReview.Continue(GATE_MESSAGE);
+        });
+
+        _ = Assert.Single(_client.StartRequests);
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+    }
+
+    /// <summary>
+    /// A stop that reaches the next round's run from another host ends that run Cancelled; the turn
+    /// keeps the answer of the round that completed, as a stop between rounds does.
+    /// </summary>
+    [Fact]
+    public async Task RunTurnAsync_LaterRoundCancelledFromAnotherHost_KeepsThePreviousRoundsAnswer()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        string secondRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        Func<string, ErrorOr<AgentRunMonitor>> succeed = _client.OnGetRun!;
+        _client.OnGetRun = id => id == secondRun
+            ? new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled, EstimatedCostUsd = COST_PER_RUN }
+            : succeed(id);
+
+        AgentConversationTurnOutcome outcome = await RunAsync(turn, resume: true, (round, _) =>
+            Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE)));
+
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal($"answer of {PURPOSE}-{conversation.Id}-t1", outcome.AnswerMarkdown);
+        Assert.Equal(2 * COST_PER_RUN, outcome.CostUsd);
+        Assert.Equal(AgentConversationTurnStatus.Completed, (await ReadTurnAsync(turn.Id)).Status);
+    }
+
+    /// <summary>
+    /// A stop on the host that runs the turn cancels its token during the next round; the turn keeps
+    /// the answer of the round that completed and bills both runs, as a stop from another host does.
+    /// </summary>
+    [Fact]
+    public async Task RunTurnAsync_LaterRoundStoppedOnThisHost_KeepsThePreviousRoundsAnswer()
+    {
+        using var stop = new CancellationTokenSource();
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        string secondRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        Func<string, ErrorOr<AgentRunMonitor>> succeed = _client.OnGetRun!;
+        _client.OnGetRun = id =>
+        {
+            if (id != secondRun)
+            {
+                return succeed(id);
+            }
+
+            if (stop.IsCancellationRequested)
+            {
+                return new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled, EstimatedCostUsd = COST_PER_RUN };
+            }
+
+            stop.Cancel();
+            return Running(id);
+        };
+        _client.OnCancelRun = id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled, EstimatedCostUsd = COST_PER_RUN };
+
+        AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with { ResumeSession = true, MaxRounds = 3, ReviewRound = (round, _) => Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE)) },
+            stop.Token);
+
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal($"answer of {PURPOSE}-{conversation.Id}-t1", outcome.AnswerMarkdown);
+        AgentConversationTurn settled = await ReadTurnAsync(turn.Id);
+        Assert.Equal(AgentConversationTurnStatus.Completed, settled.Status);
+        Assert.Equal(2 * COST_PER_RUN, settled.CostUsd);
+    }
+
     [Fact]
     public async Task RunTurnAsync_LessThanTheMinimumBudgetLeft_MakesItTheLastRound()
     {

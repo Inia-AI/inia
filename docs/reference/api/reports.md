@@ -521,6 +521,7 @@ add no version. Revisions are only ever appended, so a version keeps its number.
 | `content` | The paragraph's text in this version |
 | `request` | For `accept`, the analyst's request to Inia that led to the set |
 | `restoredVersion` | For `restore`, the number of the version it made current |
+| `figureNotice` | For `restore`, one sentence naming the places that still state a figure the restore replaced; `null` when none does or for any other kind |
 | `current` | `true` for the newest version, the paragraph's current text |
 
 Version 1 is `original`, the run's text, only when the paragraph was written after its
@@ -817,7 +818,7 @@ arrives on the conversation route. Sending to an older conversation continues it
 |---|---|
 | `message` | Required, at most 8,000 characters |
 | `place` | Optional: the place the message points at. Either `paragraphId`, a paragraph of this report, or `documentId` with `page`, a page of one of this run's documents, numbered as the file numbers it (the page a citation names); and `quote`, the words or figure selected there, at most 2,000 characters |
-| `proposalSetId` | Optional: an open set of Inia's proposed changes (from an earlier message) that this message's changes join, so that request keeps one Accept. The web app's **Update it too** sends it |
+| `proposalSetId` | Optional: the conversation's open draft of Inia's changes. A message joins the open draft whether or not it names it; a named set that is not the open draft is refused. The web app does not send it |
 
 Refusals, as problem details with the code:
 
@@ -825,7 +826,7 @@ Refusals, as problem details with the code:
 |---|---|---|
 | 400 | validation | The message is empty or too long, or the place names both or neither of a paragraph and a document, a document without a page, or no selected text |
 | 400 | `ReportAgent.ParagraphNotFound`, `ReportAgent.DocumentNotFound`, `ReportAgent.PageNotFound` | The place is not this report's paragraph, not this run's document (or one hidden from the report's outputs), or not a page of the document |
-| 400 | `ReportAgent.ProposalSetNotOpen` | `proposalSetId` names no open set of this conversation: it was accepted, discarded or went stale, or it belongs to another conversation |
+| 400 | `ReportAgent.ProposalSetNotOpen` | `proposalSetId` is not the conversation's open draft: it was accepted, discarded or went stale, or it belongs to another conversation |
 | 403 | `ReportAgent.Off` | Inia is not switched on (`ReportAgent:Enabled` and `AgentRuntime:Enabled`) |
 | 404 | `ReportAgent.ReportNotFound` | No report of this run in the caller's organization |
 | 404 | `AgentConversation.NotFound` | The conversation is not one of the caller's about this report |
@@ -857,7 +858,7 @@ Each message (`ReportAgentTurnDto`):
 | `step` | What Inia is doing now, or did last, in plain words, such as "Reading FOCUS Part II.pdf, page 14"; the last of `steps` |
 | `steps[]` | What Inia did, oldest first, in the same plain words: the steps so far while the message runs, all of them once it ends, empty before Inia starts. A step names a document and page, or says "Reading the report" or "Searching the documents"; "Took another look" marks a tool call that failed and was tried again, and "Composed the final answer" the answer's writing. A step never holds a path, a command or what Inia read. While a message runs the steps are refreshed every `PlatformSettings:ReportAgent:LiveStepsIntervalMilliseconds`, one second by default |
 | `createdAt`, `completedAt` | When it was sent and when it ended |
-| `proposalSet` | The set of changes Inia proposed for this request, or the earlier set this message joined; null while the message waits or runs, and when Inia proposed nothing |
+| `proposalSet` | The conversation's draft of Inia's changes that this message opened or joined (the one it opened when its joined draft closed while it ran); null while the message waits or runs, and when no draft was open and Inia proposed nothing |
 
 A set (`ReportProposalSetDto`):
 
@@ -865,10 +866,12 @@ A set (`ReportProposalSetDto`):
 |---|---|
 | `id` | The set, for Accept, Discard and Undo |
 | `state` | `open`, `accepted`, `discarded`, `stale` or `restored` |
-| `staleReason` | Why a stale set can no longer be accepted: `handEdit` (a hand edit or removal of one of its paragraphs), `restore`, or `otherSet` (another set that changed one of its paragraphs was accepted); null unless stale |
+| `staleReason` | Why a stale set can no longer be accepted: `handEdit` (a hand edit or removal of one of its paragraphs), `restore`, `otherSet` (another set that changed one of its paragraphs was accepted), or `paragraphChanged` (an Accept found one of its paragraphs moved from the text the draft first changed); null unless stale |
 | `version` | Send it with Accept |
 | `summary` | What the set changes in a few words, such as `1 paragraph` |
 | `headlineWarning` | A warning Accept must confirm; null when there is none |
+| `incomplete` | True when a message that wrote one of the changes failed or was stopped, so Accept refuses the set until a later message proposes those changes again |
+| `figureNotice` | One sentence naming the places in the report that still state a figure the set replaces, after Inia's extra round, leaving out a place Inia kept; it stays after Accept. After Undo, the places that still state a figure the Undo replaced. Null when no place does ([Figures a change replaces](../../features/report-agent.md#figures-a-change-replaces)) |
 | `items[]` | Each change in report order: `id`, `kind` (`paragraph`), `paragraphId`, `section`, `subheading`, `oldText` (the text when Inia proposed it), `newText`, `explanation`, and `sources[]`, one per figure the change adds: `figure`, `fromYou` (the analyst gave it in the conversation), or `document` and `page` |
 
 The gate's findings on a set join this model with the check gate.
@@ -885,11 +888,14 @@ Only the analyst who sent the request that made the set may accept it; anyone el
 organization gets 404, as for a set that does not exist. Writes every change of the set, or none,
 and answers **204**. In one transaction it locks the set's
 paragraphs and then the set, and checks that the set is still open at `version`, holds only
-paragraph changes, that every message that adds to it completed, that a headline warning is
+paragraph changes, that no message that adds to it still waits or runs, that every message that
+wrote one of its changes completed, that a headline warning is
 confirmed, and that every paragraph still has the text the change was proposed against and the new
 text still passes the proposal check. It then writes each paragraph through the paragraph writer.
-Each write records a revision with the analyst's request, Inia's explanation, a hash of the set as
-shown, and each figure's source. Another open set that changes one of the same paragraphs goes
+Each write records a revision with the request of the message that last proposed that paragraph,
+Inia's explanation, a hash of the set as shown, and each figure's source (an analyst's figure with
+that message). When a paragraph no longer has the text the draft first changed, the set goes stale
+with `staleReason` `paragraphChanged` as Accept refuses it. Another open set that changes one of the same paragraphs goes
 stale. The report, its Word download and its Markdown download hold the new text at once. Accepting
 the same version again writes nothing and answers 204. `confirmed` is needed only when the set has a
 `headlineWarning`. Every write of a set (a change added, Accept, Discard, Undo, going stale) gives it a new
@@ -900,9 +906,9 @@ the same version again writes nothing and answers 204. `confirmed` is needed onl
 | 400 | validation | No `version` |
 | 400 | `ReportProposalSet.NeedsConfirmation` | The set has a headline warning and `confirmed` is false |
 | 404 | `ReportProposalSet.NotFound` | No such set on this report in the caller's organization, or another analyst sent the request that made it |
-| 409 | `ReportProposalSet.Changed` | "The report changed since this was proposed": a paragraph changed (the message names it by section and subheading) or was removed, or the set went stale; nothing is written |
-| 409 | `ReportProposalSet.Revised` | The set is open but Inia added to it after the analyst opened it (**Update it too**): open the conversation again, review, then accept |
-| 409 | `ReportProposalSet.Incomplete` | A message that adds to the set failed or was stopped: the set stays open, to be discarded or asked again |
+| 409 | `ReportProposalSet.Changed` | "The report changed since this was proposed": a paragraph changed (the message names it by section and subheading, and the set goes stale) or was removed, or the set went stale; nothing is written |
+| 409 | `ReportProposalSet.Revised` | The set is open but Inia added to it after the analyst opened it (a later message joined the draft): open the conversation again, review, then accept |
+| 409 | `ReportProposalSet.Incomplete` | A message that wrote one of the set's changes failed or was stopped: the set stays open, to be discarded or asked again. A later message that proposes the same change again takes it over and clears the block |
 | 409 | `ReportProposalSet.InProgress` | A message that adds to the set still waits or runs |
 | 409 | `ReportProposalSet.HasWorkbook` | The set holds a workbook change, which Accept cannot write yet |
 | 409 | `ReportProposalSet.Discarded` | The set was discarded |
@@ -927,7 +933,8 @@ writer, with a revision of origin undo. No revision is deleted. Another open set
 of the same paragraphs goes stale with `staleReason` `restore`. The set moves to `restored`, and the
 report and its Word and Markdown downloads hold the old text at once. Only the analyst who sent the
 request that made the set may undo it; anyone else gets 404. Undoing a restored set again writes
-nothing and answers 204. A numerical citation whose marker the accepted text removed comes back with
+nothing and answers 204. When another place still states a figure the Undo replaced, the set's
+`figureNotice` names it. A numerical citation whose marker the accepted text removed comes back with
 the old text.
 
 | Status | Code | When |

@@ -1,6 +1,7 @@
 @using IniaAi.Application.Common.Workflows
 @using Block = Domain.Entities.Workflows.Blocks.Block
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 <div class="editor-eyebrow mt-2 mb-2">Input settings</div>
 
@@ -18,7 +19,8 @@
                            ResolvedPrompt="@_props.ExecutionState?.Prompt" />
 
         <AgentAddedAutomaticallyPanel Props="@_props"
-                                      HasOutputSchema="@(!string.IsNullOrWhiteSpace(_props.OutputSchema))" />
+                                      HasOutputSchema="@(!string.IsNullOrWhiteSpace(_props.OutputSchema))"
+                                      Subject="@ActionName.SubjectOf(Block)" />
     </MudItem>
 
     <MudItem xs="12" md="3">

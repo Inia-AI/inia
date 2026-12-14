@@ -8,6 +8,7 @@
 @using IniaAi.Domain.Entities.UserManagement
 @using IniaAi.Domain.UserData.Interfaces
 @using IniaAi.WebApp.Components.Dialogs
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 @using IniaAi.WebApp.Components.WorkflowEditor.Dialogs
 @using Microsoft.AspNetCore.Authorization
 
@@ -93,13 +94,13 @@
                                         <MudStack Row="true">
                                             <MudIconButton Icon="@Icons.Material.Outlined.Edit"
                                                            Size="Size.Small"
-                                                           aria-label="Edit variable"
+                                                           aria-label="@ActionName.For(EDIT_VARIABLE, context.DisplayName)"
                                                            OnClick="() => OpenEditVariableDialog(context)" />
                                             <MudIconButton Icon="@Icons.Material.Outlined.Delete"
                                                            Size="Size.Small"
                                                            Color="Color.Error"
                                                            Class="editor-soft-button"
-                                                           aria-label="Remove variable"
+                                                           aria-label="@ActionName.For(REMOVE_VARIABLE, context.DisplayName)"
                                                            OnClick="() => DeleteVariable(context)" />
                                         </MudStack>
                                     </MudTd>
@@ -147,13 +148,13 @@
                                         <MudStack Row="true">
                                             <MudIconButton Icon="@Icons.Material.Outlined.Edit"
                                                            Size="Size.Small"
-                                                           aria-label="Edit variable"
+                                                           aria-label="@ActionName.For(EDIT_VARIABLE, context.DisplayName)"
                                                            OnClick="() => OpenEditVariableDialog(context)" />
                                             <MudIconButton Icon="@Icons.Material.Outlined.Delete"
                                                            Size="Size.Small"
                                                            Color="Color.Error"
                                                            Class="editor-soft-button"
-                                                           aria-label="Remove variable"
+                                                           aria-label="@ActionName.For(REMOVE_VARIABLE, context.DisplayName)"
                                                            OnClick="() => DeleteVariable(context)" />
                                         </MudStack>
                                     </MudTd>
@@ -168,6 +169,9 @@
 </MudCard>
 
 @code {
+    private const string EDIT_VARIABLE = "Edit variable";
+    private const string REMOVE_VARIABLE = "Remove variable";
+
     [Parameter, EditorRequired]
     public Workflow Workflow { get; set; } = default!;
 
@@ -200,7 +204,7 @@
 
             if (variable is null && result.Data is WorkflowVariable newVariable)
             {
-                AppState.Notify($"Variable '{newVariable.DisplayName}' updated", Severity.Success);
+                AppState.Notify($"Variable '{newVariable.DisplayName}' created", Severity.Success);
                 return;
             }
 

@@ -17,6 +17,11 @@ public static class ActionName
         return $"{action}: {subject}";
     }
 
+    public static string For(string action, Block block)
+    {
+        return For(action, SubjectOf(block));
+    }
+
     public static string SubjectOf(Section section)
     {
         if (section.IsSeparator)
