@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/toast/use-toast'
 import { useBundleDownload } from '@/composables/useBundleDownload'
 import { downloadBlob } from '@/lib/downloadFile'
+import { fullFileName } from '@/lib/fileName'
 import { formatDateTime, formatDate, ownEmail } from '@/lib/utils'
 import { formatBytes } from '@/lib/formatBytes'
 import { formatMediaType, mediaTypeIconName, previewKindOf } from '@/lib/formatMediaType'
@@ -97,7 +98,7 @@ const onDownload = async () => {
       fileId: doc.id,
       disposition: 'download',
     })
-    downloadBlob(new Blob([response.data]), `${doc.name}${doc.extension ?? ''}`)
+    downloadBlob(new Blob([response.data]), fullFileName(doc))
   } catch {
     toast({
       class: 'text-sm',
@@ -193,7 +194,7 @@ const sourcesList = computed(() => documentData.value?.sources ?? [])
             <IniaIcon name="eye" classes="w-4 h-4 mr-2" />
             {{ $t('page.documents.detail.preview.open') }}
           </Button>
-          <Button variant="outline" class="btn-utility" @click="onDownload">
+          <Button variant="outline" class="btn-utility" data-testid="download-file" @click="onDownload">
             <IniaIcon name="download" classes="w-4 h-4 mr-2" />
             {{ $t('page.documents.detail.preview.download') }}
           </Button>

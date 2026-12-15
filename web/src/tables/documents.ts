@@ -4,7 +4,8 @@ import type { ColumnDef, Row } from '@tanstack/vue-table'
 
 import IniaIcon from '@/components/atoms/IniaIcon/IniaIcon.vue'
 import { Checkbox } from '@/components/ui/checkbox'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, formatDateTimeSeconds } from '@/lib/utils'
+import { distinctNames } from '@/lib/distinctNames'
 import { formatBytes } from '@/lib/formatBytes'
 import { formatMediaType, mediaTypeIconName, previewKindOf } from '@/lib/formatMediaType'
 import type { DocumentSummary } from '@/api/documents/schema'
@@ -25,6 +26,7 @@ export type DocumentRow = DocumentSummary & {
 }
 
 interface Options {
+  rows: Ref<DocumentRow[]>
   selection: Ref<Set<string>>
   allSelected: ComputedRef<AllSelectedState>
   onToggleRow: (id: string) => void
@@ -39,6 +41,7 @@ interface Options {
 }
 
 export default ({
+  rows,
   selection,
   allSelected,
   onToggleRow,
@@ -53,18 +56,24 @@ export default ({
 }: Options) => {
   const { t } = useI18n()
   const column = (key: string) => t(`page.documents.table.${key}`)
+  const uploadedAt = (format: (date: string) => string) => (row: DocumentRow) =>
+    t('page.documents.namedByUpload', { name: row.name, when: format(row.createdAt) })
+  const names = computed(() =>
+    distinctNames(rows.value, [row => row.name, uploadedAt(formatDateTime), uploadedAt(formatDateTimeSeconds)]),
+  )
+  const nameOf = (row: Row<DocumentRow>) => names.value[row.index]
   const rowAction = (
-    row: DocumentRow,
+    row: Row<DocumentRow>,
     action: 'preview' | 'download' | 'edit' | 'delete',
     icon: string,
     iconClass: string,
     handler: (row: DocumentRow, event: Event) => void,
   ) =>
     tableActionButton({
-      label: t(`page.documents.actions.${action}`, { name: row.name }),
+      label: t(`page.documents.actions.${action}`, { name: nameOf(row) }),
       icon,
       iconClass,
-      onActivate: event => handler(row, event),
+      onActivate: event => handler(row.original, event),
     })
 
   const selectColumn: ColumnDef<DocumentRow> = {
@@ -96,7 +105,7 @@ export default ({
             { class: 'flex items-center' },
             [
               h(Checkbox, {
-                'aria-label': t('page.documents.table.selectRow', { name: row.original.name }),
+                'aria-label': t('page.documents.table.selectRow', { name: nameOf(row) }),
                 modelValue: selection.value.has(row.original.id),
                 'onUpdate:modelValue': () => onToggleRow(row.original.id),
               }),
@@ -112,6 +121,9 @@ export default ({
       accessorKey: 'name',
       header: () => column('name'),
       enableSorting: true,
+      meta: {
+        rowLinkLabel: row => (nameOf(row) === row.original.name ? undefined : nameOf(row)),
+      },
       cell: ({ row }: { row: Row<DocumentRow> }) =>
         h('div', { class: 'document-name-cell' }, [
           h(IniaIcon, {
@@ -179,12 +191,12 @@ export default ({
       cell: ({ row }: { row: Row<DocumentRow> }) =>
         h('div', { class: 'flex justify-end items-center gap-3 text-lg' }, [
           previewKindOf(row.original.mediaType)
-            ? rowAction(row.original, 'preview', 'eye', 'text-muted-foreground hover:text-foreground', onPreview)
+            ? rowAction(row, 'preview', 'eye', 'text-muted-foreground hover:text-foreground', onPreview)
             : null,
-          rowAction(row.original, 'download', 'download', 'text-info hover:opacity-80', onDownload),
-          rowAction(row.original, 'edit', 'pencil', 'text-muted-foreground hover:text-foreground', onEdit),
+          rowAction(row, 'download', 'download', 'text-info hover:opacity-80', onDownload),
+          rowAction(row, 'edit', 'pencil', 'text-muted-foreground hover:text-foreground', onEdit),
           canDelete(row.original)
-            ? rowAction(row.original, 'delete', 'trash-can', 'text-error hover:opacity-80', onDelete)
+            ? rowAction(row, 'delete', 'trash-can', 'text-error hover:opacity-80', onDelete)
             : null,
         ]),
     },

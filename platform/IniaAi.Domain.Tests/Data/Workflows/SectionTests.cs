@@ -508,6 +508,17 @@ public class SectionTests
     }
 
     [Fact]
+    public void Workflow_DuplicateSectionAt_SectionWithNoName_LeavesTheCopyWithNoName()
+    {
+        var workflow = new Workflow("root");
+        _ = new Section(string.Empty, workflow);
+
+        Section duplicate = workflow.DuplicateSectionAt(0);
+
+        Assert.Equal(string.Empty, duplicate.Name);
+    }
+
+    [Fact]
     public void Workflow_DuplicateSectionAt_Separator_Throws()
     {
         var workflow = new Workflow("root");

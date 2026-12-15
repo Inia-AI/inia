@@ -726,13 +726,18 @@ public sealed class EditorAgentReports
             .Select(static info => new
             {
                 JobId = info.JobId!,
-                Name = info.Document!.FileMetadata != null
-                    ? info.Document.FileMetadata.Name + info.Document.FileMetadata.Extension
-                    : info.Document.Name,
+                StoredName = info.Document!.FileMetadata != null ? info.Document.FileMetadata.Name : null,
+                Extension = info.Document.FileMetadata != null ? info.Document.FileMetadata.Extension : null,
+                DocumentName = info.Document.Name,
             })
             .ToListAsync(cancellationToken);
 
         return rows
+            .Select(static row => new
+            {
+                row.JobId,
+                Name = RunDocumentStager.NameOf(row.DocumentName, row.StoredName, row.Extension),
+            })
             .Where(static row => !string.IsNullOrWhiteSpace(row.Name))
             .GroupBy(static row => row.JobId, StringComparer.Ordinal)
             .ToDictionary(

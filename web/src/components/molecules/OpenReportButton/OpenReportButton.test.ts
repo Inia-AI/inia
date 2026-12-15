@@ -40,16 +40,6 @@ describe('OpenReportButton', () => {
     expect(button.attributes('title')).toBe('Open report for Alpha Fund, May 2024 (opens in a new tab)')
   })
 
-  it('renders a button variant with visible label and new-tab screen-reader text', () => {
-    const wrapper = mount(OpenReportButton, {
-      props: { executionId: 'exec-2', variant: 'button' },
-      global: { plugins: [i18n] },
-    })
-
-    expect(wrapper.text()).toContain('Open report')
-    expect(wrapper.get('.sr-only').text()).toContain('(opens in a new tab)')
-  })
-
   it('opens the report route in a new tab and stops click propagation', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
     const parentClick = vi.fn()

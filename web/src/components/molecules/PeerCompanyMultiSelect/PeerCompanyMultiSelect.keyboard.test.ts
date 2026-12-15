@@ -147,3 +147,57 @@ describe('PeerCompanyMultiSelect list from the keyboard and pointer', () => {
     expect(Array.from(document.querySelectorAll('button')).some(button => button.textContent?.includes(i18n.global.t('shared.components.counterpartySelect.addNew')))).toBe(false)
   })
 })
+
+describe('PeerCompanyMultiSelect chosen peers', () => {
+  const mountChosen = async (modelValue: string[], open = false) => {
+    const wrapper: VueWrapper = mount(PeerCompanyMultiSelect, {
+      attachTo: document.body,
+      props: {
+        options: OPTIONS,
+        modelValue,
+        'onUpdate:modelValue': (next: string[]) => wrapper.setProps({ modelValue: next }),
+      },
+      global: { plugins: [i18n] },
+    })
+    mounted.push(wrapper)
+    if (open) {
+      ;(wrapper.get('[role="combobox"]').element as HTMLButtonElement).click()
+      await settle()
+    }
+    return wrapper
+  }
+
+  const chipOf = (wrapper: VueWrapper, label: string) =>
+    wrapper.get('[role="combobox"]').findAll('div').find(element => element.text() === label && !element.find('div').exists())!
+
+  it('opens the list on a click on a chosen peer, and keeps the peer', async () => {
+    const wrapper = await mountChosen(['ACME'])
+
+    await clickOn(chipOf(wrapper, 'Acme Holdings').element)
+
+    expect(peerList()).not.toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('removes a chosen peer on a click on its x, and opens no list', async () => {
+    const wrapper = await mountChosen(['ACME'])
+
+    await clickOn(chipOf(wrapper, 'Acme Holdings').get('svg').element)
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]])
+    expect(peerList()).toBeNull()
+  })
+
+  it('marks a chosen peer selected in the list, which accepts several peers', async () => {
+    await mountChosen(['GLOBEX'], true)
+
+    expect(optionNamed('Globex Corporation')!.getAttribute('aria-selected')).toBe('true')
+    expect(optionNamed('Acme Holdings')!.getAttribute('aria-selected')).toBe('false')
+    expect(document.querySelector('[role="listbox"]')!.getAttribute('aria-multiselectable')).toBe('true')
+
+    optionNamed('Acme Holdings')!.click()
+    await settle()
+
+    expect(optionNamed('Acme Holdings')!.getAttribute('aria-selected')).toBe('true')
+  })
+})

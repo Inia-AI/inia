@@ -122,15 +122,15 @@
                                 <MudText Typo="Typo.subtitle1"
                                          Style="@($"color: {EditorHues.Group(section_.GroupColor)}; cursor: pointer; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;")"
                                          @onclick="@(() => ScrollToWorkflow(section_.Id))">
-                                    @section_.Order. @TruncateTag(section_.Title)
+                                    @section_.Order. @TruncateTag(MapTitle(section_))
                                 </MudText>
                             </div>
                         </TitleContent>
                         <Actions>
                             <div class="position-relative d-flex align-center">
-                                <MudTooltip Text="Select section title color">
+                                <MudTooltip Text="@SELECT_TITLE_COLOR">
                                     <MudIconButton Icon="@Icons.Material.Outlined.Palette"
-                                                   aria-label="Select section title color"
+                                                   aria-label="@ActionName.For(SELECT_TITLE_COLOR, MapSubject(section_))"
                                                    Size="Size.Small"
                                                    Style="@($"color: {EditorHues.Group(section_.GroupColor)};")"
                                                    OnClick="@(() => ToggleColorPicker(section_.Id))" />
@@ -234,17 +234,21 @@
             }
         </MudExpansionPanels>
 
-        @if (IsSearching && !AnyMatches())
-        {
-            <MudText Typo="Typo.body2" Class="mud-text-secondary pa-2">
-                No sections or blocks match &ldquo;@_searchQuery&rdquo;.
-            </MudText>
-        }
+        <div role="status">
+            @if (IsSearching && !AnyMatches())
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary pa-2">
+                    No sections or blocks match &ldquo;@_searchQuery&rdquo;.
+                </MudText>
+            }
+        </div>
     </MudCardContent>
 </MudCard>
 
 @code {
     private const int DEFAULT_TAG_TRUNCATION_LENGTH = 30;
+    private const string SELECT_TITLE_COLOR = "Select section title color";
+    private const string UNTITLED_SECTION = "Untitled section";
 
     private static readonly (ExecutionStatus Status, string Label)[] _statusTooltipParts = new[]
     {
@@ -278,7 +282,7 @@
     private IEnumerable<Block> VisibleBlocks(Section section)
     {
         var ordered = section.Blocks.OrderBy(b => b.Order);
-        if (!IsSearching || MatchesQuery(section.Title))
+        if (!IsSearching || MatchesQuery(MapTitle(section)))
         {
             return ordered;
         }
@@ -293,7 +297,7 @@
             return true;
         }
 
-        return MatchesQuery(section.Title) || section.Blocks.Any(BlockMatches);
+        return MatchesQuery(MapTitle(section)) || section.Blocks.Any(BlockMatches);
     }
 
     private bool AnyMatches()
@@ -463,6 +467,16 @@
             Logger.LogWarning(ex, "Failed to copy tag to clipboard.");
             Snackbar.Add("Failed to copy to clipboard", Severity.Error);
         }
+    }
+
+    private static string MapSubject(Section section)
+    {
+        return $"{section.Order}. {MapTitle(section)}";
+    }
+
+    private static string MapTitle(Section section)
+    {
+        return string.IsNullOrWhiteSpace(section.Title) ? UNTITLED_SECTION : section.Title;
     }
 
     private static string TruncateTag(string? value, int max = DEFAULT_TAG_TRUNCATION_LENGTH)

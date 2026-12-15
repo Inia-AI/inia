@@ -4,8 +4,10 @@ import { withReportsListExtensions } from '../../modules/extensionPoints'
 import { hasCapability } from '../../lib/capabilityCheck'
 import { CAPABILITIES } from '../../constants/capabilities'
 import { COOKIES_PATH } from '../../lib/routes'
+import { pageScroll } from './pageScroll'
 import {
   ADMIN_AND_OPERATOR_ROLES,
+  ADMIN_ROLES,
   EDITOR_ROLES,
   OPERATOR_ROLES,
   ROLES,
@@ -52,8 +54,11 @@ export const UNKNOWN_ADDRESS = 'UnknownAddress'
 export const NO_ORGANIZATION = 'NoOrganization'
 export const NOT_INCLUDED = 'NotIncluded'
 
+const pageScrolling = pageScroll({ scroller: () => document.querySelector<HTMLElement>('main') })
+
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
+  scrollBehavior: pageScrolling.scrollBehavior,
   routes: [
     {
       path: '/',
@@ -110,14 +115,10 @@ const router = createRouter({
       meta: { title: 'page.twoFactor.title', layout: 'blank', isPublic: true },
     },
     {
-      path: '/health',
+      path: '/system-health',
       name: 'Health',
       component: Health,
-      meta: {
-        title: 'page.health.title',
-        layout: 'blank',
-        isPublic: true,
-      },
+      meta: { title: 'page.health.title', allowedRoles: ADMIN_ROLES },
     },
     {
       path: COOKIES_PATH,
@@ -214,6 +215,9 @@ const router = createRouter({
     },
   ],
 })
+
+router.beforeEach(pageScrolling.remember)
+router.afterEach(pageScrolling.track)
 
 router.beforeEach(async (to) => {
   if (to.meta.isPublic) {

@@ -188,7 +188,7 @@ public class EmailIntakeJobStage
         FileMetadata? fileMetadata = sourceDocument.FileMetadata;
         string fileName = fileMetadata is null
             ? sourceDocument.Name
-            : fileMetadata.Name + fileMetadata.Extension;
+            : Document.FileNameOf(fileMetadata.Name, fileMetadata.Extension);
 
         try
         {

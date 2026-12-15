@@ -1,0 +1,41 @@
+{
+  "status": "Healthy",
+  "checks": [
+    {
+      "name": "Service Memory Check",
+      "status": "Healthy",
+      "description": "Reports degraded status if allocated bytes >= 7516192768 bytes.",
+      "error": null
+    },
+    {
+      "name": "UserDataDbContext",
+      "status": "Healthy",
+      "description": null,
+      "error": null
+    },
+    {
+      "name": "SecondDB",
+      "status": "Healthy",
+      "description": null,
+      "error": null
+    },
+    {
+      "name": "UserDataDbContext Factory",
+      "status": "Healthy",
+      "description": "Database is reachable",
+      "error": null
+    },
+    {
+      "name": "Browser sandbox",
+      "status": "Healthy",
+      "description": "Chrome has not started yet.",
+      "error": null
+    },
+    {
+      "name": "Token usage recording",
+      "status": "Healthy",
+      "description": "Every token usage record this process wrote was saved.",
+      "error": null
+    }
+  ]
+}

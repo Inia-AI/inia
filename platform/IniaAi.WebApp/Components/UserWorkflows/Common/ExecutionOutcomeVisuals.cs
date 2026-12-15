@@ -1,5 +1,5 @@
-using System.Globalization;
 using IniaAi.Domain.Entities.WorkflowExecutions;
+using IniaAi.WebApp.Components.WorkflowEditor.Common;
 using MudBlazor;
 
 namespace IniaAi.WebApp.Components.UserWorkflows.Common;
@@ -11,8 +11,6 @@ namespace IniaAi.WebApp.Components.UserWorkflows.Common;
 /// </summary>
 public static class ExecutionOutcomeVisuals
 {
-    private const string COMPLETED_AT_FORMAT = "yyyy-MM-dd HH:mm";
-
     /// <summary>The state's display name.</summary>
     public static string Label(WorkflowState state) => state switch
     {
@@ -47,7 +45,7 @@ public static class ExecutionOutcomeVisuals
     {
         return completedAt is null
             ? string.Empty
-            : completedAt.Value.ToString(COMPLETED_AT_FORMAT, CultureInfo.InvariantCulture);
+            : AgeWords.MomentOf(completedAt.Value);
     }
 
     /// <summary>

@@ -82,6 +82,9 @@ if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {}
 }
 
+// jsdom's window.scrollTo only logs "Not implemented", and the router calls it on every change of page.
+window.scrollTo = () => {}
+
 // jsdom gives a Range no rects, so a rich-text editor that scrolls its caret into view on focus
 // would throw rather than be exercised.
 if (!Range.prototype.getClientRects) {

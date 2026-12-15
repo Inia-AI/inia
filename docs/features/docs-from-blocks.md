@@ -10,7 +10,7 @@ Block strategies can **create documents during workflow execution**. A document 
 
 ## How it works
 
-- A strategy returns a `BlockStrategyOutput` (`platform/IniaAi.Core/Workflows/Strategies/BlockStrategyOutput.cs`) whose `Documents` list declares any documents it produced.
+- A strategy returns a `BlockStrategyOutput` (`platform/IniaAi.Core/Workflows/Strategies/BlockStrategyOutput.cs`) whose `Documents` list declares any documents it produced. Its `DownloadOnlyDocuments` list holds files the block writes only for the reader to download: they are stored with the run's job under their class like the others, but never paged and never given to a later block.
 - After the block executes, `WorkflowHandler.ProcessBlockStrategyOutput` stores each document with the run's job (its name gets the job id as a suffix, and its bytes go to the organization's file storage), runs document processing on it, and adds its pages to the execution's corpus (`AllPages`), so a later RAG block can retrieve from them. The Intelligent Search document is the exception to storage: it is processed and paged for the run but never written to file storage. An editor block or section test, which has no job, stores nothing.
 - Document processing pages only the media types `MediaTypeExtensions.ProducesPages` names: PDF, JPEG, PNG, CSV, Excel (`.xls`, `.xlsx`, `.xlsm`), Word `.docx`, plain text and Markdown. Any other created document, such as a `.docm`, is stored but adds no pages.
 

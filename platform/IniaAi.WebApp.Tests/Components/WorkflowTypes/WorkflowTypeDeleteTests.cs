@@ -56,9 +56,9 @@ public sealed class WorkflowTypeDeleteTests : SignedInRenderTest
             .Add(component => component.CoreUnitOfWork, _core.UnitOfWork)
             .Add(component => component.WorkflowTypes, types));
 
-        await card.InvokeAsync(() => card.Find($"[aria-label='Delete workflow type {TYPE_NAME}']").Click());
+        await card.PressAsync(() => card.Find($"[aria-label='Delete workflow type {TYPE_NAME}']"));
         dialogs.WaitForAssertion(() => Assert.NotNull(Button(dialogs, REMOVE)));
-        await dialogs.InvokeAsync(() => Button(dialogs, REMOVE).Click());
+        await dialogs.PressAsync(() => Button(dialogs, REMOVE));
 
         card.WaitForAssertion(() =>
         {
@@ -88,7 +88,7 @@ public sealed class WorkflowTypeDeleteTests : SignedInRenderTest
             .Add(component => component.CoreUnitOfWork, _core.UnitOfWork)
             .Add(component => component.WorkflowTypes, types));
 
-        await card.InvokeAsync(() => card.Find($"[aria-label='Delete workflow type {TYPE_NAME}']").Click());
+        await card.PressAsync(() => card.Find($"[aria-label='Delete workflow type {TYPE_NAME}']"));
 
         snackbars.WaitForAssertion(() => Assert.Contains(OTHER_ORGANIZATION_ID, snackbars.Markup));
         core.ChangeTracker.Clear();

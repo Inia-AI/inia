@@ -192,13 +192,12 @@
 
     private async Task ClearWorkflows()
     {
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             "Clear Workflows",
             $"Delete all {_workflows.Count} executed workflows listed here, whichever type is shown? This cannot be undone.",
-            yesText: "Delete all",
-            cancelText: "Cancel");
+            actionText: "Delete all");
 
-        if (confirmed is not true)
+        if (!confirmed)
         {
             return;
         }
@@ -267,13 +266,12 @@
             return;
         }
 
-        bool? result = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             "Confirm Delete",
             $"Are you sure you want to delete workflow '{workflow.Name}'?",
-            yesText: "Delete",
-            cancelText: "Cancel");
+            actionText: "Delete");
 
-        if (result is not true)
+        if (!confirmed)
         {
             return;
         }
@@ -297,13 +295,12 @@
     private async Task DeleteRun(ExecutionOutcome outcome)
     {
         string run = string.IsNullOrWhiteSpace(outcome.Title) ? "this run" : $"the run '{outcome.Title}'";
-        bool? result = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             "Confirm Delete",
             $"Are you sure you want to delete {run}? Its report is deleted with it.",
-            yesText: "Delete",
-            cancelText: "Cancel");
+            actionText: "Delete");
 
-        if (result is not true)
+        if (!confirmed)
         {
             return;
         }

@@ -45,6 +45,19 @@ describe('WorkflowElementWrapper actions', () => {
     wrapper.unmount()
   })
 
+  it('lets the pointer through to the paragraph while its action strip is hidden, and takes it once shown', async () => {
+    const wrapper = await mountWrapper()
+
+    const strip = wrapper.get('.icons-container')
+    expect(strip.classes()).toEqual(expect.arrayContaining([
+      'opacity-0',
+      'pointer-events-none',
+      'group-hover:pointer-events-auto',
+      'group-focus-within:pointer-events-auto',
+    ]))
+    wrapper.unmount()
+  })
+
   it('offers every paragraph action as a named native button', async () => {
     const wrapper = await mountWrapper()
 

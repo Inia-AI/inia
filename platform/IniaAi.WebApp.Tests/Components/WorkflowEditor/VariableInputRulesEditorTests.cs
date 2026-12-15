@@ -33,7 +33,7 @@ public class VariableInputRulesEditorTests : SignedInRenderTest
         List<VariableInputRule> rules = [];
         IRenderedComponent<VariableInputRulesEditor> editor = await RenderEditorAsync(rules);
 
-        editor.FindAll("button").Single(button => button.TextContent.Trim() == "Add rule").Click();
+        await editor.PressAsync(() => editor.FindAll("button").Single(button => button.TextContent.Trim() == "Add rule"));
 
         VariableInputRule rule = Assert.Single(rules);
         Assert.Equal(InputRuleConditionOperator.AnyAttached, Assert.Single(rule.Conditions).Operator);
@@ -73,7 +73,7 @@ public class VariableInputRulesEditorTests : SignedInRenderTest
         ];
         IRenderedComponent<VariableInputRulesEditor> editor = await RenderEditorAsync(rules);
 
-        editor.Find("button[aria-label='Remove rule 1']").Click();
+        await editor.PressAsync(() => editor.Find("button[aria-label='Remove rule 1']"));
 
         Assert.Empty(rules);
     }

@@ -37,7 +37,7 @@ public class DesignerPageOpeningTests : DesignerPageOpeningTest
         await editor.InvokeAsync(editor.Instance.RecheckUnsavedChanges);
         Assert.Empty(UnsavedChips(editor));
 
-        page.FindAll("button").First(button => button.TextContent.Trim() == "Add Section").Click();
+        await page.PressAsync(() => page.FindAll("button").First(button => button.TextContent.Trim() == "Add Section"));
         await editor.InvokeAsync(editor.Instance.RecheckUnsavedChanges);
 
         editor.WaitForAssertion(() => Assert.Single(UnsavedChips(editor)));
@@ -57,7 +57,7 @@ public class DesignerPageOpeningTests : DesignerPageOpeningTest
         await editor.InvokeAsync(editor.Instance.RecheckUnsavedChanges);
         Assert.Empty(UnsavedChips(editor));
 
-        page.FindAll("button").First(button => button.TextContent.Trim() == "Add Section").Click();
+        await page.PressAsync(() => page.FindAll("button").First(button => button.TextContent.Trim() == "Add Section"));
         await editor.InvokeAsync(editor.Instance.RecheckUnsavedChanges);
 
         editor.WaitForAssertion(() => Assert.Single(UnsavedChips(editor)));

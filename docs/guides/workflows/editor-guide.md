@@ -60,7 +60,7 @@ These controls sit above the template, top to bottom:
    - **Description**: Purpose and use case
    - **Category**: Organizational grouping
    - **Allowed Company Types**: the company types the workflow works on
-4. Click **"Create"**
+4. Click **"Create"**. While **ID** or **Name** is empty, Create adds nothing: each empty field is marked and says what it needs (**Enter an ID.**, **Enter a name.**), and focus moves to the first of them. Add Category, Duplicate Workflow Type, Create Tenant and Add Workflow Variable check their required fields the same way.
 
 ### 2. Open Workflow Editor
 
@@ -250,7 +250,7 @@ The dialog refuses to close on a rule with a missing class, field or value, and 
 
 The editor toolbar (and a floating Save button, bottom right) saves the template. Every save also adds an entry to the workflow's version history (see [Version History](#version-history)).
 
-While the editor holds changes that are not saved, an **Unsaved changes** chip shows beside the "Last saved" stamp. A link inside the app then asks first (**Unsaved changes**: "This page has changes that are not saved. If you leave now, they are lost.", with **Stay** and **Leave without saving**), and a reload or a closed tab brings up the browser's own leave-page warning. The question opens with keyboard focus on **Stay**, so Enter keeps your edits and leaving takes a deliberate choice. The Component Library's **Discard changes?** and **Discard this new component?** questions open the same way, with focus on **Keep editing**.
+While the editor holds changes that are not saved, an **Unsaved changes** chip shows beside the "Last saved" stamp. A link inside the app then asks first (**Unsaved changes**: "This page has changes that are not saved. If you leave now, they are lost.", with **Stay** and **Leave without saving**), and a reload or a closed tab brings up the browser's own leave-page warning. The question opens with keyboard focus on **Stay**, so Enter keeps your edits and leaving takes a deliberate choice. The Component Library's **Discard changes?** and **Discard this new component?** questions open the same way, with focus on **Keep editing**. So does every other question in the admin app whose answer deletes, replaces, restarts or spends something: **Replace the editor content?** and **Set every block to stop the run** open with focus on **Cancel**, and a save that would delete signature overrides asks with focus on **Keep editing**.
 
 
 **Option 1: Save**
@@ -276,11 +276,11 @@ Every save appends an immutable snapshot to the workflow's history, so you can s
 
 **What each entry shows:**
 - An auto-generated plain-language summary of what changed since the previous version (entries saved with no detectable change read "Saved without a change summary")
-- Who saved it, when, and a short version code (also shown inline as a "Last saved" / "Last changed" stamp in the editor)
+- Who saved it, how long ago, the time of the save in UTC (such as "7 Dec 2026 18:45 UTC", the style the Component Library and Validation Schemas lists use too), and a short version code. The editor shows the same stamp inline as "Last saved" / "Last changed", with the time of the save as its tooltip
 
 **Actions:**
 - **Open this version** — loads an earlier snapshot back into the editor (save again to make it the new current version)
-- **Compare with current** — shows a plain-language summary of the differences
+- **Compare with current** — shows a plain-language summary of the differences under the list. The button then reads **Hide comparison**, and a second press closes the summary
 - **Select** two versions, then **Compare the two selected** — diff any two points in history
 
 Each save records exactly what it was edited from, so the history forms an unbroken chain you can trace back. To save space, very old snapshots may have their full content trimmed; a trimmed version keeps its summary and details (who, when) but can no longer be opened or compared. A workflow type has one history, shared by every organization that uses the type ([Workflow Template Versioning](../../features/workflow-template-versioning.md)).
@@ -308,7 +308,10 @@ to another deployment ([transfer bundles](../../architecture/workflow-engine/sha
 A bundle exports the last saved version, so until the workflow is saved once this
 button and the toolbar's **Export bundle** are off. Each still takes the focus and
 the pointer, does nothing when pressed, and says why on hover and on focus: "Save
-the workflow first — a bundle exports the last saved version".
+the workflow first — a bundle exports the last saved version". Once it is saved,
+an export with unsaved changes asks first: **Export last saved**, which holds keyboard
+focus, exports the last saved version and keeps the changes on screen; **Save, then
+export** saves them first; **Cancel** exports nothing.
 
 **Use Cases:**
 - Backup workflows

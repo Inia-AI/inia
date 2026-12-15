@@ -6,13 +6,14 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive } from 'vue'
 
-const { documentOverrides, loadFailure, route, replaceMock, downloadTextMock, downloadBlobMock, toastMock } = vi.hoisted(() => ({
+const { documentOverrides, loadFailure, route, replaceMock, downloadTextMock, downloadBlobMock, getFileMock, toastMock } = vi.hoisted(() => ({
   documentOverrides: { value: {} as Record<string, unknown> },
   loadFailure: { status: null as number | null },
   route: { params: { id: 'doc-1' }, query: {} as Record<string, string> },
   replaceMock: vi.fn(),
   downloadTextMock: vi.fn(),
   downloadBlobMock: vi.fn(),
+  getFileMock: vi.fn(),
   toastMock: vi.fn(),
 }))
 
@@ -44,7 +45,7 @@ vi.mock('@/api', async () => {
       },
       DocumentCategories: { useGetDocumentCategories: () => ({ data: vueRef([{ id: 'cat-1', name: 'Filings' }]) }) },
       Users: { useGetUsers: () => ({ data: vueRef({ value: [{ id: 'user-1', email: 'analyst@example.test' }] }) }) },
-      Files: { useGetFile: () => ({ mutateAsync: vi.fn() }) },
+      Files: { useGetFile: () => ({ mutateAsync: getFileMock }) },
     },
   }
 })
@@ -94,6 +95,7 @@ describe('DocumentDetails.vue', () => {
     replaceMock.mockReset()
     downloadTextMock.mockReset().mockResolvedValue({ blob: new Blob(['<page1>']), filename: 'annual-report.txt' })
     downloadBlobMock.mockReset()
+    getFileMock.mockReset().mockResolvedValue({ data: new ArrayBuffer(1) })
     toastMock.mockReset()
   })
 
@@ -148,6 +150,20 @@ describe('DocumentDetails.vue', () => {
 
     expect(wrapper.find('[data-test="reader"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('page.documents.detail.pages.empty')
+  })
+
+  it.each([
+    ['invoice', 'invoice.pdf'],
+    ['invoice.pdf', 'invoice.pdf'],
+  ])('downloads a document stored as %s under the name %s', async (storedName, downloadedName) => {
+    documentOverrides.value = { name: storedName, extension: '.pdf' }
+    const wrapper = await mountView()
+
+    await wrapper.get('[data-testid="download-file"]').trigger('click')
+    await flushPromises()
+
+    expect(getFileMock).toHaveBeenCalledWith({ fileId: 'doc-1', disposition: 'download' })
+    expect(downloadBlobMock).toHaveBeenCalledWith(expect.any(Blob), downloadedName)
   })
 
   it('downloads the text of every page under the name the server gives', async () => {

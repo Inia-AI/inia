@@ -5,8 +5,9 @@ import type { Ref } from 'vue'
 import { EN } from '@/assets/locales/en'
 import type { PageDetail, PageSummary } from '@/api/documents/schema'
 
-const { pagesParamsSeen, getPageImageMock, toastMock } = vi.hoisted(() => ({
+const { pagesParamsSeen, pagesAnswer, getPageImageMock, toastMock } = vi.hoisted(() => ({
   pagesParamsSeen: { value: null as Ref<Record<string, unknown>> | null },
+  pagesAnswer: { pending: false, failed: false, pages: null as PageSummary[] | null },
   getPageImageMock: vi.fn(),
   toastMock: vi.fn(),
 }))
@@ -37,7 +38,7 @@ const TABLE_TEXT = '| Item | 2025 |\n|---|---|\n| Cash | 1,204 |'
 const DETAILS: Record<number, PageDetail> = {
   1: { ...PAGES[0]!, text: TABLE_TEXT, readableText: TABLE_TEXT, embeddingDimensions: 1024, sectionTitles: 'Balance sheet, Notes' },
   2: { ...PAGES[1]!, text: null, readableText: 'A signed declaration', embeddingDimensions: null, sectionTitles: null },
-  3: { ...PAGES[2]!, text: 'Notes to the accounts', readableText: 'Notes to the accounts', embeddingDimensions: null, sectionTitles: null },
+  3: { ...PAGES[2]!, text: 'Notes to the accounts', readableText: 'Notes to the accounts', embeddingDimensions: null, sectionTitles: null, sourceUrl: 'https://example.org/northwind/accounts' },
 }
 
 vi.mock('@/api', async () => {
@@ -47,8 +48,18 @@ vi.mock('@/api', async () => {
       Documents: {
         useGetDocumentPages: (_id: unknown, params: Ref<Record<string, unknown>>) => {
           pagesParamsSeen.value = params
+          const pages = pagesAnswer.pages ?? PAGES
           return {
-            data: vueComputed(() => (params.value.term ? { value: [], count: 0 } : { value: PAGES, count: PAGES.length })),
+            data: vueComputed(() =>
+              pagesAnswer.pending
+                ? undefined
+                : pagesAnswer.failed
+                  ? null
+                  : params.value.term
+                    ? { value: [], count: 0 }
+                    : { value: pages, count: pages.length },
+            ),
+            isPending: vueRef(pagesAnswer.pending),
           }
         },
         useGetDocumentPage: (_id: unknown, pageNumber: Ref<number | null>) => ({
@@ -106,6 +117,34 @@ describe('DocumentPageReader', () => {
     mounted?.unmount()
     mounted = null
     vi.useRealTimers()
+    pagesAnswer.pending = false
+    pagesAnswer.failed = false
+    pagesAnswer.pages = null
+  })
+
+  it('says the page list could not be loaded, and not that there are none, when the request fails', async () => {
+    pagesAnswer.failed = true
+    mounted = await mountReader(1)
+
+    expect(mounted.get('.page-list [role="status"]').text()).toBe(t('page.documents.detail.pages.loadFailed'))
+    expect(mounted.text()).not.toContain(t('page.documents.detail.pages.empty'))
+  })
+
+  it('says its pages are loading, and not that there are none, until the page list arrives', async () => {
+    pagesAnswer.pending = true
+    mounted = await mountReader(1)
+
+    const status = mounted.get('.page-list [role="status"]')
+    expect(status.text()).toBe(t('page.documents.detail.pages.loading'))
+    expect(mounted.text()).not.toContain(t('page.documents.detail.pages.empty'))
+  })
+
+  it('says there are no pages once the page list arrives empty', async () => {
+    pagesAnswer.pages = []
+    mounted = await mountReader(1)
+
+    expect(mounted.get('.page-list [role="status"]').text()).toBe(t('page.documents.detail.pages.empty'))
+    expect(mounted.text()).not.toContain(t('page.documents.detail.pages.loading'))
   })
 
   it('shows the original page beside its text, exactly as it is stored', async () => {
@@ -160,6 +199,15 @@ describe('DocumentPageReader', () => {
     expect(mounted.get('[data-testid="page-overview"]').text()).toBe('The income statement')
     expect(mounted.text()).toContain('Balance sheet, Notes')
     expect(mounted.text()).toContain(t('page.documents.detail.reader.embeddingValue', { model: 'titan-embed-v2', dimensions: 1024 }))
+  })
+
+  it('links the page to the web address it came from, and says the link opens in a new tab', async () => {
+    mounted = await mountReader(3)
+
+    const source = mounted.get('a.fact-link')
+    expect(source.attributes('href')).toBe('https://example.org/northwind/accounts')
+    expect(source.attributes('target')).toBe('_blank')
+    expect(source.element.textContent).toBe('https://example.org/northwind/accounts (opens in a new tab)')
   })
 
   it('steps to the next and the previous page, and stops at the ends', async () => {

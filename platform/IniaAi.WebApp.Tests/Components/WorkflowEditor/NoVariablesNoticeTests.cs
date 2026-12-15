@@ -22,12 +22,17 @@ public class NoVariablesNoticeTests : DesignerPageOpeningTest
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(SAVE_BUTTON)));
         Assert.DoesNotContain(VARIABLES_TAB_CONTENT, page.Markup, StringComparison.Ordinal);
 
-        IElement notice = page.FindAll(".mud-alert").Single(alert => alert.TextContent.Contains("no variables", StringComparison.Ordinal));
+        IElement notice = Notice(page);
         Assert.Contains("Variables tab", notice.TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("in the workflow editor", notice.TextContent, StringComparison.Ordinal);
 
-        notice.QuerySelector("button")!.Click();
+        await page.PressAsync(() => Notice(page).QuerySelector("button")!);
 
         page.WaitForAssertion(() => Assert.Contains(VARIABLES_TAB_CONTENT, page.Markup, StringComparison.Ordinal));
+    }
+
+    private static IElement Notice(IRenderedComponent<WorkflowDesignerPage> page)
+    {
+        return page.FindAll(".mud-alert").Single(alert => alert.TextContent.Contains("no variables", StringComparison.Ordinal));
     }
 }

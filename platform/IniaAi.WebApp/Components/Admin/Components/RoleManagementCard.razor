@@ -1,3 +1,4 @@
+@using IniaAi.WebApp.Components.Components
 @using IniaAi.Application.Common.Interfaces.Services
 @using IniaAi.Domain.Entities.UserManagement
 @using IniaAi.Domain.UserData.Interfaces
@@ -69,12 +70,11 @@
                             var role = Roles.FirstOrDefault(r => r.Id == userRole.RoleId);
                             @if (CanRemove(user.Id, role))
                             {
-                                <MudChip T="string"
-                                         Size="Size.Small"
-                                         Variant="Variant.Outlined"
-                                         OnClose="async () => await DeleteUserRoleAsync(userRole)">
-                                    @RoleDisplayName(role)
-                                </MudChip>
+                                <RemovableChip @key="userRole.RoleId"
+                                               Text="@RoleDisplayName(role)"
+                                               RemoveAction="@($"Remove role from {user.Email}")"
+                                               OnRemove="async () => await DeleteUserRoleAsync(userRole)"
+                                               FocusWhenLast="@($"#{AddRoleId(user)} button")" />
                             }
                             else
                             {
@@ -101,6 +101,7 @@
                 {
                     <MudMenu AnchorOrigin="Origin.BottomRight"
                              TransformOrigin="Origin.TopRight"
+                             id="@AddRoleId(user)"
                              Label="Role"
                              StartIcon="@Icons.Material.Outlined.Add"
                              Size="Size.Small"
@@ -230,6 +231,11 @@
             Logger.LogError(ex, "Failed to add role {RoleId} to user {UserId}", role.Id, user.Id);
             Snackbar.Add("Failed to add role. Please try again.", Severity.Error);
         }
+    }
+
+    private static string AddRoleId(User user)
+    {
+        return $"add-role-{user.Id}";
     }
 
     private async Task DeleteUserRoleAsync(IdentityUserRole<string> userRole)

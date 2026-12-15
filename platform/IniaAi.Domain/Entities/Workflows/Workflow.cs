@@ -1230,11 +1230,12 @@ public class Workflow : Entity<Workflow>, ITemplatable
                 "Cannot duplicate a separator. Add a new separator instead.");
         }
 
-        var duplicated = new Section($"{toDuplicate.Name} - Copy", this, index + 1);
+        string copyName = string.IsNullOrWhiteSpace(toDuplicate.Name) ? string.Empty : $"{toDuplicate.Name} - Copy";
+        var duplicated = new Section(copyName, this, index + 1);
         toDuplicate.CloneTo(duplicated);
         duplicated.ReMintStableIds();
 
-        duplicated.Name = $"{toDuplicate.Name} - Copy";
+        duplicated.Name = copyName;
         duplicated.Workflow = this;
         duplicated.WorkflowId = Id;
         duplicated.Order = index + 1;

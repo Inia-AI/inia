@@ -4,10 +4,12 @@ import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { EN } from '@/assets/locales/en'
 
-const { logsRef, executionRef, operator, refetchLogsMock } = vi.hoisted(() => ({
+const { logsRef, executionRef, executionErrorRef, executionLoadingRef, operator, refetchLogsMock } = vi.hoisted(() => ({
   logsRef: { value: null as unknown },
   refetchLogsMock: vi.fn(),
   executionRef: { value: null as unknown },
+  executionErrorRef: { value: null as unknown },
+  executionLoadingRef: { value: null as unknown },
   operator: { value: true },
 }))
 
@@ -15,6 +17,8 @@ vi.mock('@/api', async () => {
   const { ref: vueRef } = await vi.importActual<typeof import('vue')>('vue')
   logsRef.value = vueRef([])
   executionRef.value = vueRef(undefined)
+  executionErrorRef.value = vueRef(false)
+  executionLoadingRef.value = vueRef(false)
   return {
     default: {
       WorkflowExecutions: {
@@ -29,7 +33,8 @@ vi.mock('@/api', async () => {
       WorkflowReports: {
         useGetWorkflowReportById: () => ({
           data: executionRef.value,
-          isLoading: vueRef(false),
+          isLoading: executionLoadingRef.value,
+          isError: executionErrorRef.value,
         }),
       },
     },
@@ -114,8 +119,18 @@ const openLogs = async (history: string[] = [LOGS_PATH], { realLogItems = false 
   return wrapper
 }
 
+const setReportMissing = (missing: boolean) => {
+  ;(executionErrorRef.value as { value: boolean }).value = missing
+}
+
+const setReportLoading = (loading: boolean) => {
+  ;(executionLoadingRef.value as { value: boolean }).value = loading
+}
+
 beforeEach(() => {
   setReport({ id: REPORT_ID, title: 'QA graded run', counterpartyName: 'Acme Corp' })
+  setReportMissing(false)
+  setReportLoading(false)
 })
 
 afterEach(() => {
@@ -348,5 +363,51 @@ describe('WorkflowExecutionLogs prompt with no preview', () => {
 
     expect(region().text()).toBe('No prompt preview was recorded for this block.')
     expect(getLogDetail).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('WorkflowExecutionLogs for an address with no report behind it', () => {
+  it('says the report could not be loaded and offers Back to reports, instead of an empty run', async () => {
+    setReport(undefined)
+    setReportMissing(true)
+    setLogs()
+
+    const page = await openLogs()
+
+    expect(page.get('h1').text()).toBe('This report could not be loaded')
+    expect(page.text()).toContain('It may have been deleted, or the link is out of date.')
+    const back = page.findAll('a').find(link => link.text() === 'Back to reports')
+    expect(back!.attributes('href')).toBe('/workflow-reports')
+    expect(page.text()).not.toContain('Execution Logs')
+    expect(page.text()).not.toContain('No logs available for this run.')
+    expect(page.text()).not.toContain('Company')
+    expect(page.findAll('a').some(link => link.text() === 'Back to report')).toBe(false)
+  })
+
+  it('says nothing about the run until the report has answered, so a missing report never first reads as a run without logs', async () => {
+    setReport(undefined)
+    setReportLoading(true)
+    setLogs()
+
+    const page = await openLogs()
+
+    expect(page.text()).not.toContain('No logs available for this run.')
+    expect(page.text()).not.toContain('Company')
+    expect(page.findAll('a').some(link => link.text() === 'Back to report')).toBe(false)
+
+    setReportLoading(false)
+    setReportMissing(true)
+    await flushPromises()
+
+    expect(page.get('h1').text()).toBe('This report could not be loaded')
+  })
+
+  it('still says a real report with no log rows has no logs', async () => {
+    setLogs()
+
+    const page = await openLogs()
+
+    expect(page.get('h1').text()).toBe('Execution Logs')
+    expect(page.text()).toContain('No logs available for this run.')
   })
 })

@@ -562,6 +562,16 @@ describe('useFactTooltip cited links', () => {
     expect(popup().textContent).toContain('javascript:alert(1)')
   })
 
+  it('says a cited web link opens in a new tab', () => {
+    const fact = mountParagraph([{ id: 'c0', sources: [url('https://example.org/profile')] }])
+
+    openPopup(fact)
+
+    const link = popup().querySelector('a.fact-source-link')!
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.textContent).toBe('https://example.org/profile (opens in a new tab)')
+  })
+
   it('does the same for a web source in a report built before structured citations', () => {
     const Paragraph = defineComponent({
       setup() {

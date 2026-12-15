@@ -19,66 +19,66 @@
                 </MudRadio>
             </MudRadioGroup>
 
-            <MudTextField @bind-Value="_name"
+            <MudTextField @ref="_nameField"
+                          @bind-Value="_name"
                           Label="Name"
                           Immediate="true"
+                          Required="true"
+                          RequiredError="@RequiredFields.ENTER_A_NAME"
                           MaxLength="SharedComponent.NAME_MAX_LENGTH" />
 
             <MudTextField @bind-Value="_description"
                           Label="Description (optional)"
                           Lines="2" />
 
-            <MudSelect T="string" @bind-Value="_categoryId" Label="Category" Dense="true">
+            <MudSelect T="string"
+                       @ref="_categoryField"
+                       @bind-Value="_categoryId"
+                       Label="Category"
+                       Dense="true"
+                       Required="true"
+                       RequiredError="@CATEGORY_MISSING">
                 @foreach (SharedComponentCategoryDto category in Categories)
                 {
                     <MudSelectItem T="string" Value="@category.Id">@category.Name</MudSelectItem>
                 }
             </MudSelect>
-
-            @if (_error is not null)
-            {
-                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">@_error</MudAlert>
-            }
         </MudStack>
     </DialogContent>
 
     <DialogActions>
         <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="Cancel">Cancel</MudButton>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Confirm">Continue</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ConfirmAsync">Continue</MudButton>
     </DialogActions>
 </MudDialog>
 
 @code {
+    private const string CATEGORY_MISSING = "Pick a category.";
+
     [CascadingParameter]
     IMudDialogInstance MudDialog { get; set; } = default!;
 
     [Parameter, EditorRequired]
     public List<SharedComponentCategoryDto> Categories { get; set; } = [];
 
+    private MudTextField<string> _nameField = default!;
+    private MudSelect<string> _categoryField = default!;
     private SharedComponentKind _kind = SharedComponentKind.Block;
     private string _name = string.Empty;
     private string? _description;
     private string? _categoryId;
-    private string? _error;
 
-    private void Confirm()
+    private async Task ConfirmAsync()
     {
-        if (string.IsNullOrWhiteSpace(_name))
+        if (!await RequiredFields.AreValidAsync(_nameField, _categoryField))
         {
-            _error = "Enter a name.";
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(_categoryId))
-        {
-            _error = "Pick a category.";
             return;
         }
 
         MudDialog.Close(DialogResult.Ok(new NewSharedComponentSpec(
             _kind,
             _name.Trim(),
-            _categoryId,
+            _categoryId!,
             string.IsNullOrWhiteSpace(_description) ? null : _description.Trim())));
     }
 

@@ -137,13 +137,12 @@
 
     private async Task RestartApp()
     {
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             "Restart application?",
             "Everyone will be disconnected while the application restarts. This can take a moment to come back up.",
-            yesText: "Restart",
-            cancelText: "Cancel");
+            actionText: "Restart");
 
-        if (confirmed is not true)
+        if (!confirmed)
         {
             return;
         }

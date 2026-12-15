@@ -107,23 +107,23 @@ const handleSelect = (option: OptionType) => {
         <div v-if="isCollapsed" class="flex items-center gap-1 truncate">
           <Badge variant="gradient" class="font-normal">
             {{ $t('shared.components.multiSelect.nSelected', { n: selected.length }) }}
+            <!-- Button turns off pointer events on every icon inside it, so the remove icon turns them back on. -->
             <!-- eslint-disable-next-line vue/no-restricted-syntax -- a mouse shortcut: the list offers the same clear as its last option -->
-            <X class="ml-1 h-3 w-3 cursor-pointer" @mousedown.stop.prevent @click.stop="clearAll()" />
+            <X class="ml-1 h-3 w-3 cursor-pointer !pointer-events-auto" @mousedown.stop.prevent @click.stop="clearAll()" />
           </Badge>
         </div>
         <div v-else-if="badgeList.length" class="flex gap-1 flex-wrap">
-          <!-- eslint-disable-next-line vue/no-restricted-syntax -- a selection is also removed from the keyboard by toggling its option in the list -->
           <Badge
             variant="gradient"
             v-for="item in badgeList"
             :key="item.value"
             class="mr-1"
-            @click.stop="unselect(item.value)"
           >
             {{ item.label }}
+            <!-- Button turns off pointer events on every icon inside it, so the remove icon turns them back on. -->
             <!-- eslint-disable-next-line vue/no-restricted-syntax -- a selection is also removed from the keyboard by toggling its option in the list -->
             <X
-              class="ml-1 h-3 w-3 cursor-pointer"
+              class="ml-1 h-3 w-3 cursor-pointer !pointer-events-auto"
               @keydown="
                 e => {
                   if (e.key === 'Enter') unselect(item.value)
@@ -140,6 +140,8 @@ const handleSelect = (option: OptionType) => {
     </PopoverTrigger>
     <PopoverContent class="w-full p-0">
       <Command
+        :model-value="selected"
+        multiple
         ignore-filter
         :reset-search-term-on-select="false"
         :class="
@@ -162,7 +164,7 @@ const handleSelect = (option: OptionType) => {
               <CommandItem
                 v-for="option in visibleOptions"
                 :key="option.value"
-                :value="option.searchText || option.label"
+                :value="option.value"
                 class="hover:cursor-pointer"
                 @select="() => handleSelect(option)"
               >

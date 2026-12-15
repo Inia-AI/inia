@@ -262,6 +262,8 @@ public class AgentRuntimeSettingsTests
     [InlineData("http://[fd12:3456::1]/mcp/report-agent")]
     [InlineData("http://[fc00::1]/mcp/report-agent")]
     [InlineData("https://xn--bcher-kva/mcp/report-agent")]
+    [InlineData("http://host.docker.internal:5118/mcp/report-agent")]
+    [InlineData("http://HOST.Docker.Internal:5118/mcp/report-agent")]
     public void AnAllowedMcpServerUrl_WithItsSigningKey_Passes(string mcpServerUrl)
     {
         AgentRuntimeSettings settings = CreateEnabledSettings();
@@ -286,7 +288,10 @@ public class AgentRuntimeSettingsTests
     [InlineData("http://evil.svc.example.com/mcp/report-agent")]
     [InlineData("http://.svc/mcp/report-agent")]
     [InlineData("http://api./mcp/report-agent")]
-    [InlineData("http://host.docker.internal:5118/mcp/report-agent")]
+    [InlineData("http://foo.host.docker.internal:5118/mcp/report-agent")]
+    [InlineData("http://host.docker.internal.example.com/mcp/report-agent")]
+    [InlineData("http://myhost.docker.internal/mcp/report-agent")]
+    [InlineData("http://docker.internal/mcp/report-agent")]
     [InlineData("http://11.0.0.1/mcp/report-agent")]
     [InlineData("http://[::ffff:127.0.0.1]/mcp/report-agent")]
     [InlineData("http://[::ffff:10.0.0.1]/mcp/report-agent")]

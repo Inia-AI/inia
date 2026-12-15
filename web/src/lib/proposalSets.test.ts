@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportProposalItem, ReportProposalSet, ReportTurn } from '@/api/reportConversation/schema'
-import { draftOf, openChangesInReportOrder, paragraphChangesOf, proposalSetsOf } from './proposalSets'
+import { draftOf, openChangesInReportOrder, paragraphChangesOf, paragraphsTouchedSince, proposalSetsOf, proposedTexts } from './proposalSets'
 
 const item = (paragraphId: string): ReportProposalItem => ({
   id: `item-${paragraphId}`,
@@ -103,5 +103,23 @@ describe('proposal sets of a conversation', () => {
     ]
 
     expect(openChangesInReportOrder(sections as never, paragraphChangesOf(entries.values(), () => null))).toEqual(['p1', 'p3'])
+  })
+})
+
+describe('paragraphs an answer touched', () => {
+  const entryOf = (items: ReportProposalItem[]) => proposalSetsOf([turn('t1', set('set-1', 'open', items))]).get('set-1')!
+
+  it('names the paragraphs whose change the answer added or replaced, and no other', () => {
+    const before = proposedTexts(entryOf([item('p1'), item('p2')]))
+    const after = entryOf([item('p1'), { ...item('p2'), newText: '<p>p2 again</p>' }, item('p3')])
+
+    expect([...paragraphsTouchedSince(before, after)]).toEqual(['p2', 'p3'])
+  })
+
+  it('names nothing when the draft did not change, or there is no draft', () => {
+    const entry = entryOf([item('p1')])
+
+    expect(paragraphsTouchedSince(proposedTexts(entry), entry).size).toBe(0)
+    expect(paragraphsTouchedSince(proposedTexts(entry), null).size).toBe(0)
   })
 })

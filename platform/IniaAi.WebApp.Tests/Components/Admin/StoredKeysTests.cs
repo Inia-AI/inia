@@ -11,6 +11,7 @@ using IniaAi.Domain.Entities.Workflows.Enums;
 using IniaAi.Domain.StoredKeys;
 using IniaAi.WebApp.Components.Admin.Pages;
 using IniaAi.WebApp.Components.WorkflowEditor.Components.Blocks;
+using IniaAi.WebApp.Tests.Components.Shared;
 using Microsoft.Extensions.DependencyInjection;
 using MudBlazor;
 using Block = IniaAi.Domain.Entities.Workflows.Blocks.Block;
@@ -41,11 +42,11 @@ public class StoredKeysTests : SignedInRenderTest
         IRenderedComponent<MudDialogProvider> dialogs = Render<MudDialogProvider>();
         IRenderedComponent<Administration> page = await OpenStoredKeysTabAsync();
 
-        await page.InvokeAsync(() => Button(page, "Add Key").Click());
+        await page.PressAsync(() => Button(page, "Add Key"));
         dialogs.WaitForAssertion(() => Assert.NotNull(DialogField(dialogs, "Value")));
         await dialogs.InvokeAsync(() => DialogField(dialogs, "Name")!.Input(KEY_NAME));
         await dialogs.InvokeAsync(() => DialogField(dialogs, "Value")!.Input(KEY_VALUE));
-        await dialogs.InvokeAsync(() => Button(dialogs, "Save Key").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Save Key"));
 
         page.WaitForAssertion(() => Assert.True(Shows(page, $"Delete {KEY_NAME}")));
         Assert.DoesNotContain(KEY_VALUE, page.Markup);
@@ -61,12 +62,30 @@ public class StoredKeysTests : SignedInRenderTest
         IRenderedComponent<Administration> page = await OpenStoredKeysTabAsync();
         page.WaitForAssertion(() => Assert.True(Shows(page, $"Delete {KEY_NAME}")));
 
-        await page.InvokeAsync(() => page.Find($"[aria-label='Delete {KEY_NAME}']").Click());
+        await page.PressAsync(() => page.Find($"[aria-label='Delete {KEY_NAME}']"));
         dialogs.WaitForAssertion(() => Assert.NotNull(Button(dialogs, "Delete")));
-        await dialogs.InvokeAsync(() => Button(dialogs, "Delete").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Delete"));
 
         page.WaitForAssertion(() => Assert.Contains("This organization has no stored keys.", page.Markup));
         Assert.Null(await ResolveAsync(KEY_NAME));
+    }
+
+    [Fact]
+    public async Task TheDeleteQuestion_OpensOnCancel_AndNeitherEnterNorEscapeDeletesTheKey()
+    {
+        _ = await SignInAsync(ADMIN, Roles.USER, Roles.ADMIN);
+        await StoreKeyAsync(KEY_NAME, KEY_VALUE);
+        IRenderedComponent<MudDialogProvider> dialogs = Render<MudDialogProvider>();
+        IRenderedComponent<Administration> page = await OpenStoredKeysTabAsync();
+        page.WaitForAssertion(() => Assert.True(Shows(page, $"Delete {KEY_NAME}")));
+
+        await page.PressAsync(() => page.Find($"[aria-label='Delete {KEY_NAME}']"));
+        await SafeFirstPrompt.PressEnterAsync(dialogs, "Cancel");
+        await page.PressAsync(() => page.Find($"[aria-label='Delete {KEY_NAME}']"));
+        await SafeFirstPrompt.CloseWithoutAChoiceAsync(dialogs);
+
+        Assert.Equal(KEY_VALUE, await ResolveAsync(KEY_NAME));
+        Assert.True(Shows(page, $"Delete {KEY_NAME}"));
     }
 
     [Fact]
@@ -110,9 +129,9 @@ public class StoredKeysTests : SignedInRenderTest
         IRenderedComponent<WebApiCallBlock> editor = RenderBlock(WebApiCallBlock(properties));
         editor.WaitForAssertion(() => Assert.Contains(CREDENTIAL_WARNING, editor.Markup));
 
-        await editor.InvokeAsync(() => editor.Find("[aria-label='Insert a stored key into Authorization'] button, button[aria-label='Insert a stored key into Authorization']").Click());
+        await editor.PressAsync(() => editor.Find("[aria-label='Insert a stored key into Authorization'] button, button[aria-label='Insert a stored key into Authorization']"));
         Popovers.WaitForAssertion(() => Assert.Contains(Popovers.FindAll(".mud-menu-item"), item => item.TextContent.Trim() == KEY_NAME));
-        await Popovers.InvokeAsync(() => Popovers.FindAll(".mud-menu-item").First(item => item.TextContent.Trim() == KEY_NAME).Click());
+        await Popovers.PressAsync(() => Popovers.FindAll(".mud-menu-item").First(item => item.TextContent.Trim() == KEY_NAME));
 
         editor.WaitForAssertion(() => Assert.Equal($"Bearer {StoredKeyPlaceholders.Token(KEY_NAME)}", properties.AdditionalHeaders["Authorization"]), TimeSpan.FromSeconds(2));
         editor.WaitForAssertion(() => Assert.DoesNotContain(CREDENTIAL_WARNING, editor.Markup));
@@ -140,7 +159,7 @@ public class StoredKeysTests : SignedInRenderTest
     {
         IRenderedComponent<Administration> page = RenderInApp<Administration>();
         page.WaitForAssertion(() => Assert.NotNull(Tab(page, STORED_KEYS_TAB)));
-        await page.InvokeAsync(() => Tab(page, STORED_KEYS_TAB)!.Click());
+        await page.PressAsync(() => Tab(page, STORED_KEYS_TAB)!);
         page.WaitForAssertion(() => Assert.True(Shows(page, "Add Key")));
         return page;
     }

@@ -1,6 +1,6 @@
 {
   "title": "Document Category Management",
-  "subtitle": "Manage document categories for templates (workflow editors and super admins)",
+  "subtitle": "Manage document categories for templates (workflow editors and super admins). Categories are shared by every organization.",
   "createLabel": "Create Category",
   "emptyText": "No document categories found",
   "table": {
@@ -16,8 +16,10 @@
   "dialog": {
     "createTitle": "Create Document Category",
     "editTitle": "Edit Document Category",
+    "createDescription": "A new category is shared by every organization.",
+    "editDescription": "A change to a category applies to every organization.",
     "deleteTitle": "Delete Document Category",
-    "deleteConfirmation": "Are you sure you want to delete"
+    "deleteConfirmation": "Are you sure you want to delete \"{name}\"? Deleting it removes it for every organization."
   },
   "form": {
     "nameLabel": "Name",

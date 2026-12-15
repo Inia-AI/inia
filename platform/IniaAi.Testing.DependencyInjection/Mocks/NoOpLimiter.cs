@@ -10,15 +10,4 @@ public class NoOpLimiter : TokenSlidingWindowRateLimiter
         TimeSpan.Zero,
         new NullLogger<TokenSlidingWindowRateLimiter>())
     { }
-
-    public static new Task WaitForPermissionAsync(int _, CancellationToken __)
-    {
-        // Instantly grant permission
-        return Task.CompletedTask;
-    }
-
-    public static new void UpdateServerLimits(int _, DateTime __, int? ___ = null)
-    {
-        // No-op
-    }
 }

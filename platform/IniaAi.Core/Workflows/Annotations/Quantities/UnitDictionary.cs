@@ -39,12 +39,15 @@ internal sealed class UnitDictionary
     /// false positives than true positives in our financial/legal/research text
     /// distribution. <c>"in"</c> is CLDR's narrow form for length-inch but is
     /// vastly more often the English preposition (<c>"$300 billion in revenue"</c>,
-    /// <c>"61 billion in assets"</c>). Filtered at trie build so the matcher
-    /// never sees them.
+    /// <c>"61 billion in assets"</c>). <c>"Pa"</c>, the pascal symbol, matches
+    /// case-insensitively as <c>"pa"</c>, which finance writes for per annum
+    /// (<c>"5% pa"</c>); a rate stated per annum must stay a rate. Filtered at
+    /// trie build so the matcher never sees them.
     /// </summary>
     private static readonly HashSet<string> UNIT_SURFACE_STOPWORDS = new(StringComparer.OrdinalIgnoreCase)
     {
         "in",
+        "pa",
     };
 
     private static readonly Lazy<UnitDictionary> _instance =

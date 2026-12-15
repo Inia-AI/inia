@@ -37,6 +37,8 @@
     "submitted": "Feedback recorded.",
     "submitFailed": "Could not send feedback.",
     "delete": "Delete",
+    "deleteItem": "Delete feedback from {item}",
+    "itemBy": "{author}, {when}",
     "deleteTitle": "Delete this feedback?",
     "deleteMessage": "It is deleted for good, for everyone in your organization.",
     "deleteConfirm": "Delete",
@@ -44,6 +46,7 @@
     "deleted": "Feedback deleted.",
     "deleteFailed": "Could not delete the feedback.",
     "status": "Status",
+    "statusOfItem": "Status of feedback from {item}",
     "statuses": {
       "Open": "Open",
       "Addressed": "Addressed",

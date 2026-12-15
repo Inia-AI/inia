@@ -56,11 +56,10 @@ public class AgentAddedAutomaticallyPanelTests : BunitContext
             .Add(panel => panel.Subject, BLOCK_NAME));
     }
 
-    private static void Open(IRenderedComponent<AgentAddedAutomaticallyPanel> panel)
+    private static async Task OpenAsync(IRenderedComponent<AgentAddedAutomaticallyPanel> panel)
     {
-        IElement header = panel.Find("button[aria-expanded]");
-        Assert.Equal($"{AgentAddedAutomaticallyPanel.PANEL_TITLE}: {BLOCK_NAME}", header.GetAttribute("aria-label"));
-        header.Click();
+        Assert.Equal($"{AgentAddedAutomaticallyPanel.PANEL_TITLE}: {BLOCK_NAME}", panel.Find("button[aria-expanded]").GetAttribute("aria-label"));
+        await panel.PressAsync(() => panel.Find("button[aria-expanded]"));
     }
 
     [Fact]
@@ -75,12 +74,12 @@ public class AgentAddedAutomaticallyPanelTests : BunitContext
     }
 
     [Fact]
-    public void Opened_ShowsTheRuntimeTextAndThisBlocksRunFacts()
+    public async Task Opened_ShowsTheRuntimeTextAndThisBlocksRunFacts()
     {
         _runtime.OnGetEnvironment = static () => new AgentRuntimeEnvironment("0.3.1030", ENVIRONMENT_TEXT);
 
         IRenderedComponent<AgentAddedAutomaticallyPanel> panel = RenderPanel(hasOutputSchema: true);
-        Open(panel);
+        await OpenAsync(panel);
 
         Assert.Contains(ENVIRONMENT_TEXT, panel.Markup);
         Assert.Contains("task_setup", panel.Markup);
@@ -93,19 +92,19 @@ public class AgentAddedAutomaticallyPanelTests : BunitContext
     }
 
     [Fact]
-    public void Opened_AgainstARuntimeWithoutTheEndpoint_SaysTheTextIsNotAvailable()
+    public async Task Opened_AgainstARuntimeWithoutTheEndpoint_SaysTheTextIsNotAvailable()
     {
         _runtime.OnGetEnvironment = static () => Error.NotFound(AgentRuntimeEnvironmentErrors.NOT_SERVED, "absent");
 
         IRenderedComponent<AgentAddedAutomaticallyPanel> panel = RenderPanel(hasOutputSchema: false);
-        Open(panel);
+        await OpenAsync(panel);
 
         Assert.Contains(AgentAddedAutomaticallyPanel.ENVIRONMENT_NOT_AVAILABLE, panel.Markup);
         Assert.DoesNotContain("enforced output schema", panel.Markup);
     }
 
     [Fact]
-    public void Opened_WithFixedInstructions_ShowsThemAfterTheRunFacts()
+    public async Task Opened_WithFixedInstructions_ShowsThemAfterTheRunFacts()
     {
         const string FIXED = "You are a verification agent.";
         _runtime.OnGetEnvironment = static () => new AgentRuntimeEnvironment("0.3.1030", ENVIRONMENT_TEXT);
@@ -116,7 +115,7 @@ public class AgentAddedAutomaticallyPanelTests : BunitContext
             .Add(component => component.FixedInstructions, FIXED)
             .Add(component => component.FixedInstructionsLabel, "Verification instructions")
             .Add(component => component.Subject, BLOCK_NAME));
-        Open(panel);
+        await OpenAsync(panel);
 
         IElement field = panel.Find("[data-testid=agent-added-fixed-instructions]");
         Assert.Contains(FIXED, field.OuterHtml);

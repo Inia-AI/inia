@@ -406,7 +406,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
                     v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
 
                 _ = entity.Property(e => e.Sources)
-                    .HasConversion(jsonConverter)
+                    .HasConversion(jsonConverter, _stringListByContent)
                     .HasColumnType("nvarchar(max)")
                     .HasDefaultValueSql("N'[]'");
             }
@@ -701,16 +701,14 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
                     ?? new Dictionary<string, string?>()
              );
 
-            property.Metadata.SetValueComparer(comparer);
-
             string providerName = Database?.ProviderName?.ToLowerInvariant() ?? string.Empty;
 
             _ = property
                 .HasConversion(
                     v => JsonSerializer.Serialize(v, JsonDefaults.Options),
                     v => JsonSerializer.Deserialize<Dictionary<string, string?>>(v, JsonDefaults.Options)
-                        ?? new Dictionary<string, string?>()
-                )
+                        ?? new Dictionary<string, string?>(),
+                    comparer)
                 .HasColumnType(providerName.Contains("npgsql") ? "jsonb" : "nvarchar(max)");
         });
 
@@ -863,6 +861,11 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
             _ = entity.HasIndex(e => e.TrustedUntil);
         });
     }
+
+    private static readonly ValueComparer<List<string>> _stringListByContent = new(
+        (left, right) => left == null ? right == null : right != null && left.SequenceEqual(right),
+        list => list.Aggregate(0, (hash, item) => HashCode.Combine(hash, item.GetHashCode())),
+        list => list.ToList());
 
     /// <summary>The SQL default of an empty JSON array, for rows written before a JSON list column existed.</summary>
     private static string EmptyJsonArraySql(string? providerName)

@@ -399,7 +399,7 @@
               aria-label="Viewing an older saved version">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Class="flex-wrap">
             <MudText Typo="Typo.body1">
-                Viewing saved version @_restoredVersion.ShortCode from @_restoredVersion.CreatedAtUtc.ToString("d MMMM yyyy HH:mm") UTC.
+                Viewing saved version @_restoredVersion.ShortCode from @AgeWords.MomentOf(_restoredVersion.CreatedAtUtc).
                 This is not the current version. Save to make it current, or reload the page to discard it.
             </MudText>
             <MudButton Variant="Variant.Filled"
@@ -920,22 +920,20 @@
 
             // The server refuses a save that deletes client signature overrides until the author
             // confirms: show its dialog, and on confirm retry the save with the confirmation set.
-            async Task<bool> ConfirmRefusalAsync(string title, string yesText)
+            async Task<bool> ConfirmRefusalAsync(string title, string actionText)
             {
-                var confirmOptions = new MessageBoxOptions
-                {
-                    Title = title,
-                    Message = saveResult.FirstError.Description,
-                    YesText = yesText,
-                    CancelText = "Keep editing",
-                };
-                bool? proceed = await DialogService.ShowMessageBoxAsync(confirmOptions, _smallDialogOptions);
-                if (proceed is not true)
+                bool proceed = await DialogService.ConfirmsAsync(
+                    title,
+                    saveResult.FirstError.Description,
+                    actionText,
+                    safeText: "Keep editing",
+                    _smallDialogOptions);
+                if (!proceed)
                 {
                     AppState.Notify(SAVE_CANCELLED_MESSAGE, Severity.Info);
                 }
 
-                return proceed is true;
+                return proceed;
             }
 
             // Uploads and version restores reach the delete path without the Signatures tab's
@@ -1858,21 +1856,19 @@
     {
         if (IsEditorDirtyAgainstHead())
         {
-            var dirtyOptions = new MessageBoxOptions
-            {
-                Title = "Unsaved changes",
-                Message = "A bundle always exports the last saved version, and the editor has unsaved changes.",
-                YesText = "Save, then export",
-                NoText = "Export last saved",
-                CancelText = "Cancel",
-            };
-            bool? choice = await DialogService.ShowMessageBoxAsync(dirtyOptions, _smallDialogOptions);
-            if (choice is null)
+            SafeFirstAnswer choice = await DialogService.AskAsync(
+                "Unsaved changes",
+                "A bundle always exports the last saved version, and the editor has unsaved changes.",
+                safeText: "Export last saved",
+                actionText: "Save, then export",
+                cancelText: SafeFirstQuestion.CANCEL,
+                _smallDialogOptions);
+            if (choice is SafeFirstAnswer.None)
             {
                 return;
             }
 
-            if (choice is true && !await SaveCoreWorkflow(withPreviewGeneration: false))
+            if (choice is SafeFirstAnswer.Action && !await SaveCoreWorkflow(withPreviewGeneration: false))
             {
                 return;
             }
@@ -2156,15 +2152,12 @@
         }
 
         string blocks = count == 1 ? "1 block" : $"{count} blocks";
-        var confirmOptions = new MessageBoxOptions
-        {
-            Title = SET_EVERY_BLOCK_TO_STOP_THE_RUN,
-            Message = $"This sets {blocks} to stop the run on failure. {SAVE_TO_KEEP_THE_CHANGE}",
-            YesText = $"Change {blocks}",
-            CancelText = "Cancel",
-        };
-        bool? proceed = await DialogService.ShowMessageBoxAsync(confirmOptions, _smallDialogOptions);
-        if (proceed is not true)
+        bool proceed = await DialogService.ConfirmsAsync(
+            SET_EVERY_BLOCK_TO_STOP_THE_RUN,
+            $"This sets {blocks} to stop the run on failure. {SAVE_TO_KEEP_THE_CHANGE}",
+            actionText: $"Change {blocks}",
+            options: _smallDialogOptions);
+        if (!proceed)
         {
             return;
         }
@@ -2460,15 +2453,12 @@
 
         // Both upload controls accept both kinds so nothing is ever silently dropped, and a workflow
         // file replaces everything on screen, so either control asks first.
-        var replaceOptions = new MessageBoxOptions
-        {
-            Title = WorkflowFileImportPreview.TitleFor(fromBundleMouth),
-            Message = WorkflowFileImportPreview.Describe(EditorContext.Workflow, originalWorkflow, fileName),
-            YesText = "Replace the editor content",
-            CancelText = "Cancel",
-        };
-        bool? replace = await DialogService.ShowMessageBoxAsync(replaceOptions, _smallDialogOptions);
-        if (replace is not true)
+        bool replace = await DialogService.ConfirmsAsync(
+            WorkflowFileImportPreview.TitleFor(fromBundleMouth),
+            WorkflowFileImportPreview.Describe(EditorContext.Workflow, originalWorkflow, fileName),
+            actionText: "Replace the editor content",
+            options: _smallDialogOptions);
+        if (!replace)
         {
             AppState.Notify("Upload cancelled — this workflow is unchanged.", Severity.Info);
 

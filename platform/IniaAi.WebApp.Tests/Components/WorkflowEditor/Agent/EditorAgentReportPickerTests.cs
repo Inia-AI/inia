@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AngleSharp.Dom;
 using Bunit;
+using IniaAi.WebApp.Components.Components;
 using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common.Enums;
@@ -85,18 +86,26 @@ public sealed class EditorAgentReportPickerTests : EditorAgentRenderTest
         Choose(acme);
         Choose(globex);
         _dialogs.WaitForAssertion(() => Assert.Contains("2 of 5 chosen", _dialogs.Find(COUNT).TextContent, StringComparison.Ordinal));
-        Click(_dialogs.Find(USE));
+        Click(() => _dialogs.Find(USE));
 
         panel.WaitForAssertion(() => Assert.Equal(2, panel.FindAll(CHIP).Count));
         Assert.Contains($"{WORKFLOW_TYPE_NAME} · ", panel.FindAll(CHIP)[0].TextContent, StringComparison.Ordinal);
         Assert.Contains(ACME, panel.FindAll(CHIP)[0].TextContent, StringComparison.Ordinal);
 
-        await panel.InvokeAsync(() => panel.FindAll(CHIP)[1].QuerySelector("button")!.Click());
+        IElement remove = SecondChipRemove(panel);
+        Assert.NotEqual("-1", remove.GetAttribute("tabindex"));
+        Assert.StartsWith($"Remove report: {WORKFLOW_TYPE_NAME} · ", remove.GetAttribute("aria-label"), StringComparison.Ordinal);
+        Assert.Contains(GLOBEX, remove.GetAttribute("aria-label"), StringComparison.Ordinal);
+
+        await panel.PressAsync(() => SecondChipRemove(panel));
         IElement chip = Assert.Single(panel.FindAll(CHIP));
+        JSRuntimeInvocation handOff = Assert.Single(JSInterop.Invocations, invocation => invocation.Identifier == RemovableChip.FOCUS_AFTER_REMOVAL_JS);
+        Assert.Equal(REPORTS_BUTTON, handOff.Arguments[1]);
+        Assert.NotNull(panel.Find(REPORTS_BUTTON));
         Assert.Equal(acme, chip.GetAttribute("data-report-id"));
 
         await panel.InvokeAsync(() => panel.Find("textarea").Input("Why is the summary so long?"));
-        await panel.InvokeAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send").Click());
+        await panel.PressAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send"));
 
         panel.WaitForAssertion(() => Assert.Single(Runtime.StartRequests), TimeSpan.FromSeconds(30));
         AgentRunStartRequest run = Runtime.StartRequests[0];
@@ -117,11 +126,11 @@ public sealed class EditorAgentReportPickerTests : EditorAgentRenderTest
         _dialogs.WaitForAssertion(() => Assert.Equal(2, _dialogs.FindAll(ROW).Count));
         Choose(globex);
         Choose(acme);
-        Click(_dialogs.Find(USE));
+        Click(() => _dialogs.Find(USE));
         panel.WaitForAssertion(() => Assert.Equal(2, panel.FindAll(CHIP).Count));
 
         await panel.InvokeAsync(() => panel.Find("textarea").Input(QUESTION));
-        await panel.InvokeAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send").Click());
+        await panel.PressAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send"));
 
         panel.WaitForAssertion(() =>
         {
@@ -165,7 +174,7 @@ public sealed class EditorAgentReportPickerTests : EditorAgentRenderTest
         await _dialogs.InvokeAsync(() => _dialogs.Find(".editor-agent-reports-search input").Input("globex"));
         _dialogs.WaitForAssertion(() => Assert.Equal(ids[5], Assert.Single(_dialogs.FindAll(ROW)).GetAttribute("data-report-id")), TimeSpan.FromSeconds(5));
 
-        Click(_dialogs.Find(USE));
+        Click(() => _dialogs.Find(USE));
         panel.WaitForAssertion(() => Assert.Equal(5, panel.FindAll(CHIP).Count));
         Assert.DoesNotContain(panel.FindAll(CHIP), chip => chip.GetAttribute("data-report-id") == ids[5]);
     }
@@ -179,19 +188,24 @@ public sealed class EditorAgentReportPickerTests : EditorAgentRenderTest
 
     private void OpenDialog(IRenderedComponent<EditorAgentPanel> panel)
     {
-        panel.InvokeAsync(() => panel.Find(REPORTS_BUTTON).Click()).GetAwaiter().GetResult();
+        panel.PressAsync(() => panel.Find(REPORTS_BUTTON)).GetAwaiter().GetResult();
     }
 
     private void Choose(string reportId)
     {
-        Click(_dialogs.FindAll(ROW)
+        Click(() => _dialogs.FindAll(ROW)
             .Single(row => row.GetAttribute("data-report-id") == reportId)
             .QuerySelector(".editor-agent-report-row-text")!);
     }
 
-    private void Click(IElement element)
+    private void Click(Func<IElement> find)
     {
-        _dialogs.InvokeAsync(() => element.Click()).GetAwaiter().GetResult();
+        _dialogs.PressAsync(find).GetAwaiter().GetResult();
+    }
+
+    private static IElement SecondChipRemove(IRenderedComponent<EditorAgentPanel> panel)
+    {
+        return panel.FindAll(CHIP)[1].QuerySelector("button")!;
     }
 
     private async Task<string> SeedReportAsync(

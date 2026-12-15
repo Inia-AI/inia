@@ -15,7 +15,16 @@ const { isAdminRef, isOperatorRef } = vi.hoisted(() => ({
   isOperatorRef: { value: false },
 }))
 const { tenantsRef } = vi.hoisted(() => ({ tenantsRef: { value: null as unknown } }))
-const { toastMock, bulkDeleteMock } = vi.hoisted(() => ({ toastMock: vi.fn(), bulkDeleteMock: vi.fn() }))
+const { jobRunsRef, jobRunParamsSeen } = vi.hoisted(() => ({
+  jobRunsRef: { value: null as unknown },
+  jobRunParamsSeen: { value: null as { value: Record<string, unknown> } | null },
+}))
+const { toastMock, bulkDeleteMock, getFileMock, downloadBlobMock } = vi.hoisted(() => ({
+  toastMock: vi.fn(),
+  bulkDeleteMock: vi.fn(),
+  getFileMock: vi.fn(),
+  downloadBlobMock: vi.fn(),
+}))
 const { documentsRef, categoriesRef, usersRef } = vi.hoisted(() => {
   // The mocks are instantiated lazily inside the factory below so that
   // `await import('vue')` inside the factory is allowed by Vitest's hoisting.
@@ -32,9 +41,16 @@ vi.mock('@/api', async () => {
   categoriesRef.value = vueRef([])
   usersRef.value = vueRef({ value: [] })
   tenantsRef.value = vueRef(null)
+  jobRunsRef.value = vueRef(undefined)
 
   return {
     default: {
+      WorkflowReports: {
+        useGetWorkflowReports: (params: { value: Record<string, unknown> }) => {
+          jobRunParamsSeen.value = params
+          return { data: jobRunsRef.value }
+        },
+      },
       Documents: {
         useGetDocuments: () => ({
           data: documentsRef.value,
@@ -54,7 +70,7 @@ vi.mock('@/api', async () => {
         useGetTenants: () => ({ data: tenantsRef.value, isPending: vueRef(false) }),
       },
       Files: {
-        useGetFile: () => ({ mutateAsync: vi.fn() }),
+        useGetFile: () => ({ mutateAsync: getFileMock }),
       },
       Workflows: {
         useGetWorkflowTypeOptions: () => ({
@@ -80,6 +96,11 @@ vi.mock('vue-i18n', async importOriginal => {
 
 vi.mock('@/components/ui/toast/use-toast', () => ({
   useToast: () => ({ toast: toastMock }),
+}))
+
+vi.mock('@/lib/downloadFile', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/downloadFile')>()),
+  downloadBlob: downloadBlobMock,
 }))
 
 vi.mock('@/composables/useCurrentUserRoles', () => ({
@@ -131,6 +152,8 @@ beforeEach(() => {
   pushMock.mockReset()
   toastMock.mockReset()
   bulkDeleteMock.mockReset()
+  getFileMock.mockReset().mockResolvedValue({ data: new ArrayBuffer(1) })
+  downloadBlobMock.mockReset()
   isAdminRef.value = true
   isOperatorRef.value = false
   state().documents.value = null
@@ -339,11 +362,74 @@ describe('Documents.vue', () => {
     expect(router.currentRoute.value.name).toBe('Documents')
   })
 
+  it.each([
+    ['invoice', 'invoice.pdf'],
+    ['invoice.pdf', 'invoice.pdf'],
+  ])('downloads a document stored as %s under the name %s', async (storedName, downloadedName) => {
+    state().documents.value = { ...ONE_ROW, value: [{ ...ONE_ROW.value[0], name: storedName }] }
+    const { wrapper } = await mountView()
+
+    await wrapper.get(actionButton('download', storedName)).trigger('click')
+    await flushPromises()
+
+    expect(getFileMock).toHaveBeenCalledWith({ fileId: 'd1', disposition: 'download' })
+    expect(downloadBlobMock).toHaveBeenCalledWith(expect.any(Blob), downloadedName)
+  })
+
   it('shows the jobId chip when ?jobId is present', async () => {
     state().documents.value = { value: [], count: 0, skip: 0, top: 25 }
     const { wrapper } = await mountView('/documents?jobId=my-job')
     expect(wrapper.text()).toContain('page.documents.jobChip')
     expect(wrapper.text()).toContain('my-job')
+  })
+
+  describe('job filter chip', () => {
+    const chip = (wrapper: Awaited<ReturnType<typeof mountView>>['wrapper']) => wrapper.get('button.job-chip')
+
+    beforeEach(() => {
+      state().documents.value = { value: [], count: 0, skip: 0, top: 25 }
+      ;(jobRunsRef.value as { value: unknown }).value = undefined
+    })
+
+    it('names the run the job stands for, by its type, company and the time it was added', async () => {
+      ;(jobRunsRef.value as { value: unknown }).value = {
+        value: [{ id: 'run-1', workflowTypeId: 'AssetManagerCreditAnalysis', counterpartyName: 'Test Fund 1', createdAt: '2026-12-12T18:47:57Z', jobId: 'my-job' }],
+        count: 1,
+      }
+      const { wrapper } = await mountView('/documents?jobId=my-job')
+
+      expect(jobRunParamsSeen.value!.value).toMatchObject({ $filter: "jobId eq 'my-job'", $orderby: 'createdAt asc', $top: 1 })
+      expect(chip(wrapper).text()).toContain('page.documents.runChip')
+      expect(chip(wrapper).text()).toContain('Test Fund 1')
+      expect(chip(wrapper).text()).toContain('Asset Manager Credit Analysis')
+      expect(chip(wrapper).text()).not.toContain('my-job')
+    })
+
+    it('is named as the action that clears the filter, and names the filter it clears', async () => {
+      const { wrapper } = await mountView('/documents?jobId=my-job')
+
+      expect(chip(wrapper).attributes('aria-label')).toBe(
+        `page.documents.clearJobFilterOf:${JSON.stringify({ filter: chip(wrapper).text() })}`,
+      )
+    })
+
+    it('names no run while the answer at hand belongs to another job, as after Back from one job filter to another', async () => {
+      ;(jobRunsRef.value as { value: unknown }).value = {
+        value: [{ id: 'run-0', workflowTypeId: 'AssetManagerCreditAnalysis', counterpartyName: 'Earlier Fund', createdAt: '2026-12-11T09:00:00Z', jobId: 'other-job' }],
+        count: 1,
+      }
+      const { wrapper } = await mountView('/documents?jobId=my-job')
+
+      expect(chip(wrapper).text()).toContain('page.documents.jobChip')
+      expect(chip(wrapper).text()).toContain('my-job')
+      expect(chip(wrapper).text()).not.toContain('Earlier Fund')
+    })
+
+    it('keeps a quote in the job id from ending the filter it is looked up by', async () => {
+      await mountView("/documents?jobId=a'b")
+
+      expect(jobRunParamsSeen.value!.value.$filter).toBe("jobId eq 'a''b'")
+    })
   })
 
   it('hides the selection column and per-row delete icon for non-admin users', async () => {

@@ -45,9 +45,20 @@ const params = computed<DocumentPagesQueryParams>(() => ({
   ...(searchTerm.value ? { term: searchTerm.value } : {}),
 }))
 
-const { data } = API.Documents.useGetDocumentPages(toRef(props, 'documentId'), params)
+const { data, isPending } = API.Documents.useGetDocumentPages(toRef(props, 'documentId'), params)
 
 const pages = computed<PageSummary[]>(() => data.value?.value ?? [])
+const pageListStatus = computed(() => {
+  if (isPending.value) {
+    return $t('page.documents.detail.pages.loading')
+  }
+  if (data.value === null) {
+    return $t('page.documents.detail.pages.loadFailed')
+  }
+  return searchTerm.value
+    ? $t('page.documents.detail.pages.noMatch', { term: searchTerm.value })
+    : $t('page.documents.detail.pages.empty')
+})
 const total = computed(() => data.value?.count ?? 0)
 const lastListPage = computed(() => Math.max(0, Math.ceil(total.value / LIST_SIZE) - 1))
 const range = computed(() => ({
@@ -104,12 +115,8 @@ const locationLabel = (location: string) => {
           </button>
         </li>
       </ol>
-      <p v-else class="page-list-empty">
-        {{
-          searchTerm
-            ? $t('page.documents.detail.pages.noMatch', { term: searchTerm })
-            : $t('page.documents.detail.pages.empty')
-        }}
+      <p v-else class="page-list-empty" role="status">
+        {{ pageListStatus }}
       </p>
       <div v-if="total > LIST_SIZE" class="page-list-pager">
         <Button

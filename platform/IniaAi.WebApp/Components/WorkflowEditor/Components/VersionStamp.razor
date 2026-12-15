@@ -1,3 +1,4 @@
+@using System.Globalization
 @using IniaAi.WebApp.Components.WorkflowEditor.Common
 @implements IDisposable
 @inject AgeClock AgeClock
@@ -7,7 +8,17 @@
 
 <span class="d-inline-flex align-center flex-wrap mud-text-secondary @Class" style="gap: 2px 8px; line-height: 1.5;">
     <MudIcon Icon="@Icon" Color="Color.Inherit" Size="Size.Small" Style="font-size: 1.05rem;" />
-    <MudText Typo="Typo.caption" Color="Color.Inherit" Class="ma-0">@_label</MudText>
+    @if (ShowsMoment && !_labelNamesTheMoment)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Inherit" Class="ma-0">@_label.Text</MudText>
+        <MudText Typo="Typo.caption" Color="Color.Inherit" Class="ma-0">
+            <time datetime="@MachineTime">@AgeWords.MomentOf(When)</time>
+        </MudText>
+    }
+    else
+    {
+        <MudText Typo="Typo.caption" Color="Color.Inherit" Class="ma-0">@_label.Before<time datetime="@MachineTime" title="@(ShowsMoment ? null : AgeWords.MomentOf(When))">@_label.When</time>@_label.After</MudText>
+    }
     @if (HasCode)
     {
         <MudTooltip Text="Version fingerprint — the same content carries this code on every deployment.">
@@ -24,7 +35,10 @@
 </span>
 
 @code {
-    private string _label = string.Empty;
+    private const string MACHINE_TIME_FORMAT = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+
+    private Label _label = new(string.Empty, string.Empty, string.Empty);
+    private bool _labelNamesTheMoment;
 
     [Parameter, EditorRequired]
     public DateTime When { get; set; }
@@ -44,18 +58,30 @@
     [Parameter]
     public string? Class { get; set; }
 
+    /// <summary>
+    /// Shows the time of the save, for a list whose reader compares saves: beside the age, or in its
+    /// place once the age would read as a date.
+    /// </summary>
+    [Parameter]
+    public bool ShowsMoment { get; set; }
+
+    private string MachineTime => When.ToString(MACHINE_TIME_FORMAT, CultureInfo.InvariantCulture);
+
     private bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
 
     private bool HasCode => !string.IsNullOrWhiteSpace(VersionCode);
 
-    private string LabelText
+    private bool LabelNamesTheMoment => ShowsMoment && AgeWords.ReadsAsDate(When, AgeClock.NowUtc);
+
+    private Label LabelText => new(
+        string.IsNullOrEmpty(Verb) ? string.Empty : $"{Verb} ",
+        LabelNamesTheMoment ? AgeWords.MomentOf(When) : AgeWords.Of(When, AgeClock.NowUtc),
+        HasAuthor ? $" by {Author}" : string.Empty);
+
+    /// <summary>The byline around its age or time, such as "Saved " + "2 hours ago" + " by Ann".</summary>
+    private sealed record Label(string Before, string When, string After)
     {
-        get
-        {
-            string when = AgeWords.Of(When, AgeClock.NowUtc);
-            string head = string.IsNullOrEmpty(Verb) ? when : $"{Verb} {when}";
-            return HasAuthor ? $"{head} by {Author}" : head;
-        }
+        public string Text => $"{Before}{When}{After}";
     }
 
     protected override void OnInitialized()
@@ -66,16 +92,18 @@
     protected override void OnParametersSet()
     {
         _label = LabelText;
+        _labelNamesTheMoment = LabelNamesTheMoment;
     }
 
     private void ReadTheAgeAgain()
     {
         _ = InvokeAsync(() =>
         {
-            string label = LabelText;
+            Label label = LabelText;
             if (label != _label)
             {
                 _label = label;
+                _labelNamesTheMoment = LabelNamesTheMoment;
                 StateHasChanged();
             }
         });

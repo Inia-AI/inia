@@ -194,3 +194,109 @@ describe('MultiSelect with many choices', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]])
   })
 })
+
+describe('MultiSelect chosen value in its combobox', () => {
+  const mountChosen = (modelValue: string[], maxBadges = 1) => {
+    const wrapper = mount(MultiSelect, {
+      attachTo: document.body,
+      props: { options: OPTIONS, modelValue, maxBadges, 'aria-label': 'Report type' },
+      global: { plugins: [i18n] },
+    })
+    mounted.push(wrapper)
+    return wrapper
+  }
+
+  const mouseClick = async (element: Element) => {
+    element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+    element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    element.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }))
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+    await settle()
+  }
+
+  const chipOf = (wrapper: VueWrapper, label: string) =>
+    wrapper.get('[role="combobox"]').findAll('div').find(element => element.text() === label && !element.find('div').exists())!
+
+  it('opens its list on a click on the chosen value, and keeps the value', async () => {
+    const wrapper = mountChosen(['HedgeFundsMonitoring'])
+
+    await mouseClick(chipOf(wrapper, 'Hedge Funds Monitoring').element)
+
+    expect(popover()).not.toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.get('[role="combobox"]').text()).toContain('Hedge Funds Monitoring')
+  })
+
+  it('removes the chosen value on a click on its x, and opens no list', async () => {
+    const wrapper = mountChosen(['HedgeFundsMonitoring'])
+
+    await mouseClick(chipOf(wrapper, 'Hedge Funds Monitoring').get('svg').element)
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]])
+    expect(popover()).toBeNull()
+  })
+
+  it('opens its list on a click on the "2 selected" summary too, and keeps both values', async () => {
+    const wrapper = mountChosen(['HedgeFundsMonitoring', 'PrivateEquityMonitoring'])
+
+    await mouseClick(chipOf(wrapper, '2 selected').element)
+
+    expect(popover()).not.toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  })
+})
+
+describe('MultiSelect options for assistive technology', () => {
+  const mountBound = async (modelValue: string[]) => {
+    const wrapper: VueWrapper = mount(MultiSelect, {
+      attachTo: document.body,
+      props: {
+        options: OPTIONS,
+        modelValue,
+        maxBadges: 1,
+        'aria-label': 'Report type',
+        'onUpdate:modelValue': (next: string[]) => wrapper.setProps({ modelValue: next }),
+      },
+      global: { plugins: [i18n] },
+    })
+    mounted.push(wrapper)
+    const trigger = wrapper.get('[role="combobox"]').element as HTMLButtonElement
+    trigger.focus()
+    trigger.click()
+    await settle()
+    return wrapper
+  }
+
+  const optionNamed = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.trim() === label)!
+
+  it('marks the chosen option selected and every other option not selected', async () => {
+    await mountBound(['PrivateEquityMonitoring'])
+
+    expect(optionNamed('Private Equity Monitoring').getAttribute('aria-selected')).toBe('true')
+    expect(optionNamed('Private Equity Monitoring').getAttribute('data-state')).toBe('checked')
+    expect(optionNamed('Hedge Funds Monitoring').getAttribute('aria-selected')).toBe('false')
+    expect(optionNamed('Clear 1 selection').getAttribute('aria-selected')).toBe('false')
+  })
+
+  it('says its list accepts several values', async () => {
+    await mountBound([])
+
+    expect(document.querySelector('[role="listbox"]')!.getAttribute('aria-multiselectable')).toBe('true')
+  })
+
+  it('moves the selected state with each choice made in the list', async () => {
+    await mountBound(['PrivateEquityMonitoring'])
+
+    optionNamed('Hedge Funds Monitoring').click()
+    await settle()
+
+    expect(optionNamed('Hedge Funds Monitoring').getAttribute('aria-selected')).toBe('true')
+    expect(optionNamed('Private Equity Monitoring').getAttribute('aria-selected')).toBe('true')
+
+    optionNamed('Private Equity Monitoring').click()
+    await settle()
+
+    expect(optionNamed('Private Equity Monitoring').getAttribute('aria-selected')).toBe('false')
+  })
+})

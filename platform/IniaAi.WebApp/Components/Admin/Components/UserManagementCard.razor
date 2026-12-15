@@ -1,6 +1,7 @@
 ﻿@using IniaAi.Domain.Entities.UserManagement
 @using IniaAi.Domain.UserData.Interfaces
 @using IniaAi.WebApp.Components.Admin.Dialogs
+@using IniaAi.WebApp.Components.Components
 @using IniaAi.WebApp.Services
 
 @using Microsoft.AspNetCore.Identity
@@ -297,15 +298,14 @@
         string verb = disabling ? "disable" : "enable";
         string verbCapitalized = disabling ? "Disable" : "Enable";
 
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             $"{verbCapitalized} User",
             disabling
                 ? $"Disable {user.GetFullName()} ({user.Email})? They will no longer be able to log in, and their active sessions are invalidated."
                 : $"Enable {user.GetFullName()} ({user.Email})? They will be able to log in again.",
-            yesText: verbCapitalized,
-            cancelText: "Cancel");
+            actionText: verbCapitalized);
 
-        if (confirmed != true)
+        if (!confirmed)
         {
             return;
         }

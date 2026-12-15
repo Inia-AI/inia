@@ -779,6 +779,26 @@ body {
     border-radius: var(--editor-radius-control);
 }
 
+/* MudBlazor gives a chip's close button no focus style, because its own never takes the focus. */
+.mud-chip .mud-chip-close-button:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: 1px;
+}
+
+/* A chip whose text is a button of its own: the text button and the remove button sit in one chip
+   shape, parted by a thin line. */
+.mud-chip .removable-chip__select {
+    border-radius: var(--editor-radius-control);
+}
+
+.mud-chip .removable-chip__divider {
+    align-self: stretch;
+    width: 1px;
+    margin-block: 3px;
+    margin-inline: 6px 0;
+    background-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+
 .disclosure-panel__header {
     flex: 1 1 auto;
     min-width: 0;

@@ -48,7 +48,7 @@ public class BundleExportReasonTests : DesignerPageOpeningTest
         IRenderedComponent<WorkflowDesignerPage> page = await OpenEditorAsync(saved: false);
         int callsBefore = JSInterop.Invocations.Count;
 
-        await page.InvokeAsync(() => page.Find(FLOATING_EXPORT).Click());
+        await page.PressAsync(() => page.Find(FLOATING_EXPORT));
 
         Assert.Equal(callsBefore, JSInterop.Invocations.Count);
         Assert.Empty(Services.GetRequiredService<ISnackbar>().ShownSnackbars);

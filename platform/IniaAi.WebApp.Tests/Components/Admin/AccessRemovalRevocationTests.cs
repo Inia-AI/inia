@@ -33,9 +33,10 @@ public class AccessRemovalRevocationTests : SignedInRenderTest
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".mud-tab")));
 
         string adminRole = Services.GetRequiredService<RoleGrants>().DisplayName(Roles.ADMIN);
-        page.FindAll(".mud-tab").First(tab => tab.TextContent.Trim() == "Roles").Click();
+        await page.PressAsync(() => page.FindAll(".mud-tab").First(tab => tab.TextContent.Trim() == "Roles"));
         page.WaitForAssertion(() => Assert.NotNull(RoleChip(page, target.Email!, adminRole)));
-        RoleChip(page, target.Email!, adminRole)!.QuerySelector("button")!.Click();
+        Assert.Equal($"Remove role from {TARGET}: {adminRole}", RoleChip(page, target.Email!, adminRole)!.QuerySelector("button")!.GetAttribute("aria-label"));
+        await page.PressAsync(() => RoleChip(page, target.Email!, adminRole)!.QuerySelector("button")!);
 
         await WaitUntilRevokedAsync(page, target.Id);
     }
@@ -61,8 +62,8 @@ public class AccessRemovalRevocationTests : SignedInRenderTest
             }));
         dialogs.WaitForAssertion(() => Assert.NotEmpty(Buttons(dialogs, "Remove")));
 
-        Buttons(dialogs, "Remove").First().Click();
-        Buttons(dialogs, "Save Changes").Single().Click();
+        await dialogs.PressAsync(() => Buttons(dialogs, "Remove").First());
+        await dialogs.PressAsync(() => Buttons(dialogs, "Save Changes").Single());
 
         await WaitUntilRevokedAsync(dialogs, target.Id);
     }

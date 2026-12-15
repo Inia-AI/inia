@@ -23,7 +23,7 @@ public class UserInfoDialogTests : SignedInRenderTest
         (IRenderedComponent<MudDialogProvider> dialogs, IDialogReference dialog) = await OpenAsync(user);
 
         UserNameField(dialogs).Change("Example Admin");
-        SaveButton(dialogs).Click();
+        await dialogs.PressAsync(() => SaveButton(dialogs));
 
         dialogs.WaitForAssertion(() => Assert.Contains("letters, digits", dialogs.Markup));
         Assert.False(dialog.Result.IsCompleted);
@@ -37,7 +37,7 @@ public class UserInfoDialogTests : SignedInRenderTest
 
         UserNameField(dialogs).Change("renamed@example.test");
         EmailField(dialogs).Change("Renamed@Example.test");
-        SaveButton(dialogs).Click();
+        await dialogs.PressAsync(() => SaveButton(dialogs));
 
         DialogResult? result = await dialog.Result;
         Assert.False(result!.Canceled);

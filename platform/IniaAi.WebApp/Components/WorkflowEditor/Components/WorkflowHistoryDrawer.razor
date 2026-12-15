@@ -72,6 +72,7 @@
                         bool isSelected = _selected.Contains(version.Id);
                         bool isTrimmed = version.PayloadTrimmedAt is not null;
                         bool isExpanded = _expandedVersionIds.Contains(version.Id);
+                        bool isCompared = _comparedWithCurrentId == version.Id;
 
                         <MudListItem T="string" Class="px-0 py-2">
                             <div class="d-flex" style="gap: 12px;">
@@ -127,6 +128,7 @@
                                     <VersionStamp When="version.CreatedAtUtc"
                                                   Author="@version.CreatedByName"
                                                   VersionCode="@version.ShortCode"
+                                                  ShowsMoment="true"
                                                   Class="mt-1" />
 
                                     @if (isTrimmed)
@@ -142,6 +144,8 @@
                                             <MudButton Size="Size.Small"
                                                        Variant="Variant.Text"
                                                        StartIcon="@(isExpanded ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                                       aria-expanded="@(isExpanded ? "true" : "false")"
+                                                       aria-controls="@ChangesPanelId(version.Id)"
                                                        OnClick="async () => await ToggleChangesAsync(version.Id)">
                                                 @(isExpanded ? "Hide changes" : "Show changes")
                                             </MudButton>
@@ -169,43 +173,47 @@
                                                        Variant="Variant.Text"
                                                        StartIcon="@Icons.Material.Outlined.Difference"
                                                        Disabled="@isTrimmed"
-                                                       OnClick="async () => await CompareToCurrentAsync(version.Id)">
-                                                Compare with current
+                                                       aria-expanded="@(isCompared ? "true" : "false")"
+                                                       aria-controls="@COMPARISON_ID"
+                                                       OnClick="async () => await ToggleCompareToCurrentAsync(version.Id)">
+                                                @(isCompared ? "Hide comparison" : "Compare with current")
                                             </MudButton>
                                         }
                                     </div>
 
-                                    @if (isExpanded)
-                                    {
-                                        <MudPaper Outlined="true" Class="pa-3 mt-2">
-                                            @if (!_changesCache.TryGetValue(version.Id, out WorkflowVersionChangesResult? changes))
-                                            {
-                                                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
-                                            }
-                                            else if (changes is null)
-                                            {
-                                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                                                    The change list for this version could not be loaded.
-                                                </MudText>
-                                            }
-                                            else if (changes.Status == WorkflowVersionChangeStatus.FirstVersion)
-                                            {
-                                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                                                    This is the first saved version of this workflow.
-                                                </MudText>
-                                            }
-                                            else if (changes.Status == WorkflowVersionChangeStatus.Unavailable)
-                                            {
-                                                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                                                    The saved content needed to compute this change list has been cleared. The summary above is all that remains.
-                                                </MudText>
-                                            }
-                                            else if (changes.Diff is not null)
-                                            {
-                                                <WorkflowVersionChangesPanel Diff="changes.Diff" />
-                                            }
-                                        </MudPaper>
-                                    }
+                                    <div id="@ChangesPanelId(version.Id)">
+                                        @if (isExpanded)
+                                        {
+                                            <MudPaper Outlined="true" Class="pa-3 mt-2">
+                                                @if (!_changesCache.TryGetValue(version.Id, out WorkflowVersionChangesResult? changes))
+                                                {
+                                                    <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                                                }
+                                                else if (changes is null)
+                                                {
+                                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                                        The change list for this version could not be loaded.
+                                                    </MudText>
+                                                }
+                                                else if (changes.Status == WorkflowVersionChangeStatus.FirstVersion)
+                                                {
+                                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                                        This is the first saved version of this workflow.
+                                                    </MudText>
+                                                }
+                                                else if (changes.Status == WorkflowVersionChangeStatus.Unavailable)
+                                                {
+                                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                                        The saved content needed to compute this change list has been cleared. The summary above is all that remains.
+                                                    </MudText>
+                                                }
+                                                else if (changes.Diff is not null)
+                                                {
+                                                    <WorkflowVersionChangesPanel Diff="changes.Diff" />
+                                                }
+                                            </MudPaper>
+                                        }
+                                    </div>
                                 </div>
                             </div>
                         </MudListItem>
@@ -240,39 +248,42 @@
             </MudText>
         </MudStack>
 
-        @if (_diff is not null)
-        {
-            <MudPaper Outlined="true" Class="pa-3 mt-3">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
-                    <MudIcon Icon="@Icons.Material.Outlined.Difference" Color="Color.Info" Size="Size.Small" />
-                    <MudText Typo="Typo.subtitle2">What changed</MudText>
-                </MudStack>
-                @if (_diff.Count == 0)
-                {
-                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                        These two versions are identical, nothing changed between them.
-                    </MudText>
-                }
-                else if (_diff.Count == 1)
-                {
-                    <MudText Typo="Typo.body2">@_diff[0]</MudText>
-                }
-                else
-                {
-                    <ul class="mud-typography-body2 my-0 ps-5">
-                        @foreach (string part in _diff)
-                        {
-                            <li>@part</li>
-                        }
-                    </ul>
-                }
-            </MudPaper>
-        }
+        <div id="@COMPARISON_ID">
+            @if (_diff is not null)
+            {
+                <MudPaper Outlined="true" Class="pa-3 mt-3">
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                        <MudIcon Icon="@Icons.Material.Outlined.Difference" Color="Color.Info" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle2">What changed</MudText>
+                    </MudStack>
+                    @if (_diff.Count == 0)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            These two versions are identical, nothing changed between them.
+                        </MudText>
+                    }
+                    else if (_diff.Count == 1)
+                    {
+                        <MudText Typo="Typo.body2">@_diff[0]</MudText>
+                    }
+                    else
+                    {
+                        <ul class="mud-typography-body2 my-0 ps-5">
+                            @foreach (string part in _diff)
+                            {
+                                <li>@part</li>
+                            }
+                        </ul>
+                    }
+                </MudPaper>
+            }
+        </div>
     }
 </MudPaper>
 
 @code {
     private const int PAGE_SIZE = 10;
+    private const string COMPARISON_ID = "saved-versions-comparison";
 
     [Parameter, EditorRequired]
     public string OrganizationId { get; set; } = default!;
@@ -292,6 +303,7 @@
     private readonly HashSet<string> _expandedVersionIds = [];
     private readonly Dictionary<string, WorkflowVersionChangesResult?> _changesCache = [];
     private List<string>? _diff;
+    private string? _comparedWithCurrentId;
     private bool _loading = true;
     private bool _loadingMore;
     private bool _hasMore;
@@ -384,6 +396,11 @@
         _changesCache[versionId] = result.IsError ? null : result.Value;
     }
 
+    private static string ChangesPanelId(string versionId)
+    {
+        return $"saved-version-changes-{versionId}";
+    }
+
     private static string DayGroupId(DateTime day)
     {
         return $"saved-versions-{day:yyyyMMdd}";
@@ -443,8 +460,15 @@
         }
     }
 
-    private async Task CompareToCurrentAsync(string versionId)
+    private async Task ToggleCompareToCurrentAsync(string versionId)
     {
+        if (_comparedWithCurrentId == versionId)
+        {
+            _comparedWithCurrentId = null;
+            _diff = null;
+            return;
+        }
+
         string? headVersionId = _versions.FirstOrDefault()?.Id;
         if (headVersionId is null)
         {
@@ -452,6 +476,7 @@
         }
 
         await ComputeDiffAsync(versionId, headVersionId);
+        _comparedWithCurrentId = _diff is null ? null : versionId;
     }
 
     private async Task CompareSelectedAsync()
@@ -462,6 +487,7 @@
         }
 
         List<string> ids = [.. _selected];
+        _comparedWithCurrentId = null;
         await ComputeDiffAsync(ids[0], ids[1]);
     }
 

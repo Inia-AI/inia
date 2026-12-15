@@ -138,6 +138,6 @@ public class EditDocumentClassDialogMadeByTests : SignedInRenderTest
 
     private static void Save(IRenderedComponent<MudDialogProvider> dialogs)
     {
-        dialogs.FindAll("button").First(button => button.TextContent.Trim() == "Save").Click();
+        dialogs.PressAsync(() => dialogs.FindAll("button").First(button => button.TextContent.Trim() == "Save")).GetAwaiter().GetResult();
     }
 }

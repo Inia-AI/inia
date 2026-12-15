@@ -41,9 +41,9 @@ public class MembershipAssignmentTests : SignedInRenderTest
         await select.InvokeAsync(() => select.Instance.SelectOption(OTHER_ORG_ID));
         dialogs.WaitForAssertion(() => Assert.False(Button(dialogs, "Add").HasAttribute("disabled")));
 
-        Button(dialogs, "Add").Click();
+        await dialogs.PressAsync(() => Button(dialogs, "Add"));
         dialogs.WaitForAssertion(() => Assert.False(Button(dialogs, "Save Changes").HasAttribute("disabled")));
-        Button(dialogs, "Save Changes").Click();
+        await dialogs.PressAsync(() => Button(dialogs, "Save Changes"));
 
         UserDataDbContext db = Services.GetRequiredService<UserDataDbContext>();
         await dialogs.WaitForStateAsync(

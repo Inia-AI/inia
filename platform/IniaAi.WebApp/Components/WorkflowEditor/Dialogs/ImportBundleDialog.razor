@@ -275,15 +275,13 @@
     {
         if (error.Code == SharedComponentErrorCodes.DIVERGED_LINEAGE)
         {
-            var options = new MessageBoxOptions
-            {
-                Title = "Unrelated histories",
-                Message = error.Description,
-                YesText = "Adopt anyway",
-                CancelText = "Go back",
-            };
-            bool? confirmed = await DialogService.ShowMessageBoxAsync(options, _confirmOptions);
-            if (confirmed is true)
+            bool confirmed = await DialogService.ConfirmsAsync(
+                "Unrelated histories",
+                error.Description,
+                actionText: "Adopt anyway",
+                safeText: "Go back",
+                _confirmOptions);
+            if (confirmed)
             {
                 await ApplyCoreAsync(acknowledgeUnrelatedHistory: true, acknowledgeSignatureOrphans);
             }

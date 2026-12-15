@@ -55,7 +55,7 @@ describe('IniaSpendCap', () => {
   it('saves a monthly cap and shows it, announcing the save', async () => {
     const sent = answer(request => ({
       status: 200,
-      data: { ...NO_CAP, monthlyCapUsd: (request.body as { monthlyCapUsd: number }).monthlyCapUsd, monthlyCapSetBy: 'Ada Admin', monthlyCapSetAt: '2026-12-09T17:00:00Z' },
+      data: { ...NO_CAP, monthlyCapUsd: (request.body as { monthlyCapUsd: number }).monthlyCapUsd, monthlyCapSetBy: 'Ada Admin', monthlyCapSetAt: '2026-12-09T12:00:00Z' },
     }))
     wrapper = mountSection()
     await flushPromises()

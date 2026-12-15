@@ -36,7 +36,7 @@ public class WorkflowVersionChangesPanelTests : BunitContext
     }
 
     [Fact]
-    public void BlockOrder_OpensAsWholeLines_SoAMoveDoesNotReadAsARename()
+    public async Task BlockOrder_OpensAsWholeLines_SoAMoveDoesNotReadAsARename()
     {
         var diff = new WorkflowDiff(
             [new SectionDiff("Lookback Period", 0, DiffChangeKind.Modified)
@@ -56,7 +56,7 @@ public class WorkflowVersionChangesPanelTests : BunitContext
         IRenderedComponent<WorkflowVersionChangesPanel> panel =
             Render<WorkflowVersionChangesPanel>(p => p.Add(c => c.Diff, diff));
 
-        panel.Find("button").Click();
+        await panel.PressAsync(() => panel.Find("button"));
 
         dialogs.WaitForAssertion(() => Assert.Equal(
             ["iSearch Lookback Period\n", "iSearch Lookback Period"],

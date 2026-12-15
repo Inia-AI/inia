@@ -68,6 +68,14 @@ export function draftOf(entries: ReadonlyMap<string, ProposalSetEntry>): Proposa
 
 export const paragraphItems = (set: ReportProposalSet) => set.items.filter(item => item.kind === 'paragraph')
 
+// Each paragraph change of the draft by id, with the text it proposes, to compare a draft before and after an answer.
+export const proposedTexts = (entry: ProposalSetEntry | null): Map<string, string> =>
+  new Map(entry ? paragraphItems(entry.set).map(item => [item.id, item.newText]) : [])
+
+// The paragraphs whose change in the draft an answer added or replaced since `before`.
+export const paragraphsTouchedSince = (before: ReadonlyMap<string, string>, entry: ProposalSetEntry | null): Set<string> =>
+  new Set(entry ? paragraphItems(entry.set).filter(item => before.get(item.id) !== item.newText).map(item => item.paragraphId) : [])
+
 export const hasMoved = (item: ReportProposalItem, currentContent: string | null): boolean =>
   currentContent !== null && currentContent !== (item.oldText ?? '')
 

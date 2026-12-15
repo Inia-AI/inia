@@ -99,25 +99,24 @@ const handleSelect = (option: PeerOptionType) => {
           placeholder || $t('shared.components.peerCompanySelect.none')
         }}</span>
         <div v-else class="flex gap-1 flex-wrap">
-          <!-- eslint-disable-next-line vue/no-restricted-syntax -- a selection is also removed from the keyboard by toggling its option in the list -->
           <Badge
             v-for="item in badgeList"
             :key="item.value"
             variant="gradient"
             class="mr-1"
-            @click="unselect(item.value)"
           >
             {{ item.label }}
+            <!-- Button turns off pointer events on every icon inside it, so the remove icon turns them back on. -->
             <!-- eslint-disable-next-line vue/no-restricted-syntax -- a selection is also removed from the keyboard by toggling its option in the list -->
             <X
-              class="h-3 w-3"
+              class="h-3 w-3 cursor-pointer !pointer-events-auto"
               @keydown="
                 e => {
                   if (e.key === 'Enter') unselect(item.value)
                 }
               "
               @mousedown.stop.prevent
-              @click="unselect(item.value)"
+              @click.stop="unselect(item.value)"
             />
           </Badge>
         </div>
@@ -126,6 +125,8 @@ const handleSelect = (option: PeerOptionType) => {
     </PopoverTrigger>
     <PopoverContent class="w-full p-0">
       <Command
+        :model-value="selected"
+        multiple
         ignore-filter
         :reset-search-term-on-select="false"
         :reset-search-term-on-blur="false"
@@ -154,7 +155,7 @@ const handleSelect = (option: PeerOptionType) => {
               <CommandItem
                 v-for="option in visibleOptions"
                 :key="option.value"
-                :value="option.label"
+                :value="option.value"
                 :disabled="!!option.unavailableReason"
                 class="hover:cursor-pointer"
                 @select="() => handleSelect(option)"

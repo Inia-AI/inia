@@ -25,11 +25,12 @@
          Class="my-2"
          Style="max-width: 1024px">
     <MudItem xs="12">
-        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" role="group" aria-label="Filter workflow types by category">
             <MudChip T="string"
                      Color="@(_selectedCategory is null ? Color.Primary : Color.Default)"
                      Variant="@(_selectedCategory is null ? Variant.Filled : Variant.Outlined)"
                      OnClick="() => OnCategoryChanged(null)"
+                     aria-pressed="@(_selectedCategory is null ? "true" : "false")"
                      Style="cursor: pointer;">
                 All Categories
             </MudChip>
@@ -40,6 +41,7 @@
                          Color="@(_selectedCategory?.Id == category.Id ? Color.Primary : Color.Default)"
                          Variant="@(_selectedCategory?.Id == category.Id ? Variant.Filled : Variant.Outlined)"
                          OnClick="() => OnCategoryChanged(category)"
+                         aria-pressed="@(_selectedCategory?.Id == category.Id ? "true" : "false")"
                          Style="cursor: pointer;">
                     @category.Name
                 </MudChip>

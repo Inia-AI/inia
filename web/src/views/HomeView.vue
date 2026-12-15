@@ -247,11 +247,17 @@ const premiseIdleInvite = computed(() => {
   return rt(invites[Math.floor(inviteDraw * invites.length)])
 })
 
-const premiseQuiet = computed(() =>
-  processingReports.value.length > 0
-    ? premiseReports.value
-    : premiseIdleInvite.value,
-)
+const reviewCount = computed(() => reviewDocketData.value?.count ?? draftReports.value.length)
+
+const premiseQuiet = computed(() => {
+  if (processingReports.value.length > 0) {
+    return premiseReports.value
+  }
+  if (reviewCount.value > 0) {
+    return $t('shared.agentActivity.premiseReview', reviewCount.value)
+  }
+  return premiseIdleInvite.value
+})
 
 // Null where the only thing left to say is "In progress", which the section
 // heading above the card already says. Queued and Processing documents are

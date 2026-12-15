@@ -59,6 +59,12 @@ const pricing = (id: string, displayName: string): ModelPricingListItem => ({
   isActive: true,
 })
 
+const DOCUMENTS = [
+  document('d1', 'annual-report-2025.pdf', '2026-10-01T09:00:00Z'),
+  document('d2', 'fund-letter.pdf', '2026-10-02T09:00:00Z'),
+  document('d3', 'fund-letter.pdf', '2026-10-03T09:00:00Z'),
+]
+
 const TABLES: Record<string, TableCase> = {
   './counterparty.ts': {
     table: () =>
@@ -79,6 +85,7 @@ const TABLES: Record<string, TableCase> = {
   './documents.ts': {
     table: () => ({
       columns: useDocumentsTable({
+        rows: ref(DOCUMENTS),
         selection: ref(new Set<string>()),
         allSelected: computed(() => 'off' as const),
         onToggleRow: vi.fn(),
@@ -92,10 +99,7 @@ const TABLES: Record<string, TableCase> = {
         canDelete: () => true,
       }).columns.value,
     }) as TableSetup,
-    rows: [
-      document('d1', 'annual-report-2025.pdf', '2026-10-01T09:00:00Z'),
-      document('d2', 'fund-letter.pdf', '2026-10-02T09:00:00Z'),
-    ],
+    rows: DOCUMENTS,
     rowTo: row => documentDetailsRoute((row.original as DocumentRow).id),
   },
   './financialAnalysis.ts': {

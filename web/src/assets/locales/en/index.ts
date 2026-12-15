@@ -59,6 +59,7 @@ export const EN = {
     loading: 'Loading...',
     actions: 'Actions',
     actionFor: '{action}: {subject}',
+    opensInNewTab: '(opens in a new tab)',
     details: 'Details',
     collapsePanel: 'Collapse panel',
     expandPanel: 'Expand panel',

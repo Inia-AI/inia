@@ -37,7 +37,7 @@ public class SectionExportLabelTests : BunitContext
 
     private string MenuItemText(IRenderedComponent<SectionActionsMenu> header)
     {
-        header.Find("button[aria-label^='More section actions']").Click();
+        header.PressAsync(() => header.Find("button[aria-label^='More section actions']")).GetAwaiter().GetResult();
         IElement item = _popovers.FindAll(".mud-menu-item").Single(candidate => candidate.TextContent.Contains("exports", StringComparison.Ordinal));
         return item.TextContent.Trim();
     }

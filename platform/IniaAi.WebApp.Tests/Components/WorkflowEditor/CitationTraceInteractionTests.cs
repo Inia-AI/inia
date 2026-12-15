@@ -23,12 +23,12 @@ public class CitationTraceInteractionTests : BunitContext
     }
 
     [Fact]
-    public void ATracedBlock_OpensToItsCountsAndFacts()
+    public async Task ATracedBlock_OpensToItsCountsAndFacts()
     {
         (_, _, _, Block draft) = CitationTraceTestRun.Build();
 
         IRenderedComponent<CitationTraceInteraction> panel = Render<CitationTraceInteraction>(p => p.Add(c => c.Block, draft));
-        Open(panel);
+        await OpenAsync(panel);
 
         Assert.Contains("1 cited to the block that worked it out", panel.Markup);
         Assert.Contains("Worked out by USD conversion", panel.Markup);
@@ -36,11 +36,11 @@ public class CitationTraceInteractionTests : BunitContext
     }
 
     [Fact]
-    public void FollowAFigure_ListsEveryBlockOfTheRunThatStatesIt()
+    public async Task FollowAFigure_ListsEveryBlockOfTheRunThatStatesIt()
     {
         (_, _, _, Block draft) = CitationTraceTestRun.Build();
         IRenderedComponent<CitationTraceInteraction> panel = Render<CitationTraceInteraction>(p => p.Add(c => c.Block, draft));
-        Open(panel);
+        await OpenAsync(panel);
 
         panel.Find("input").Input("$55.0m");
 
@@ -52,26 +52,26 @@ public class CitationTraceInteractionTests : BunitContext
     }
 
     [Fact]
-    public void APageSource_OpensThePageAtTheCitedSpan()
+    public async Task APageSource_OpensThePageAtTheCitedSpan()
     {
         (_, Block statement, _, _) = CitationTraceTestRun.Build();
         IRenderedComponent<MudDialogProvider> dialogs = Render<MudDialogProvider>();
         IRenderedComponent<CitationTraceInteraction> panel = Render<CitationTraceInteraction>(p => p.Add(c => c.Block, statement));
-        Open(panel);
+        await OpenAsync(panel);
 
-        panel.FindAll("a, .mud-link").First(link => link.TextContent.Contains("page 1 of annual-report.pdf")).Click();
+        await panel.PressAsync(() => panel.FindAll("a, .mud-link").First(link => link.TextContent.Contains("page 1 of annual-report.pdf")));
 
         dialogs.WaitForAssertion(() =>
             Assert.Equal(CitationTraceTestRun.REVENUE_SENTENCE, dialogs.Find("mark").TextContent));
     }
 
     [Fact]
-    public void AnExecutedBlockOfAnUntracedRun_SaysTheRunPredatesTraces()
+    public async Task AnExecutedBlockOfAnUntracedRun_SaysTheRunPredatesTraces()
     {
         Block block = ExecutedBlockOfUntracedRun();
 
         IRenderedComponent<CitationTraceInteraction> panel = Render<CitationTraceInteraction>(p => p.Add(c => c.Block, block));
-        Open(panel);
+        await OpenAsync(panel);
 
         Assert.Contains(NO_TRACE_MESSAGE, panel.Markup);
     }
@@ -107,10 +107,9 @@ public class CitationTraceInteractionTests : BunitContext
         return block;
     }
 
-    private static void Open(IRenderedComponent<CitationTraceInteraction> panel)
+    private static async Task OpenAsync(IRenderedComponent<CitationTraceInteraction> panel)
     {
-        IElement header = panel.Find("button[aria-expanded]");
-        Assert.Equal($"{PANEL_TITLE}: {panel.Instance.Block.Name}", header.GetAttribute("aria-label"));
-        header.Click();
+        Assert.Equal($"{PANEL_TITLE}: {panel.Instance.Block.Name}", panel.Find("button[aria-expanded]").GetAttribute("aria-label"));
+        await panel.PressAsync(() => panel.Find("button[aria-expanded]"));
     }
 }

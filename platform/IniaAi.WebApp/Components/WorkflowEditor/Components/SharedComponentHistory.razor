@@ -29,6 +29,7 @@ else
             string? openPanelKey = _openPanelByVersion.GetValueOrDefault(version.VersionId);
             bool showsPrevious = openPanelKey == DiffKey(version, vsCurrent: false);
             bool showsCurrent = openPanelKey == DiffKey(version, vsCurrent: true);
+            string panelId = PanelId(version);
 
             <MudListItem T="string" Class="px-0 py-2">
                 <div class="d-flex" style="gap: 12px;">
@@ -78,6 +79,7 @@ else
                         <VersionStamp When="version.CreatedAtUtc"
                                       Author="@version.CreatedByName"
                                       VersionCode="@WorkflowVersionCode.Short(version.ContentHash)"
+                                      ShowsMoment="true"
                                       Class="mt-1" />
 
                         @if (version.PayloadAbsent)
@@ -92,6 +94,8 @@ else
                                 <MudButton Size="Size.Small"
                                            Variant="Variant.Text"
                                            StartIcon="@(showsPrevious ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                           aria-expanded="@(showsPrevious ? "true" : "false")"
+                                           aria-controls="@panelId"
                                            OnClick="async () => await TogglePanelAsync(version, vsCurrent: false)">
                                     @(showsPrevious ? "Hide changes" : "Show changes")
                                 </MudButton>
@@ -100,8 +104,10 @@ else
                                     <MudButton Size="Size.Small"
                                                Variant="Variant.Text"
                                                StartIcon="@Icons.Material.Outlined.Difference"
+                                               aria-expanded="@(showsCurrent ? "true" : "false")"
+                                               aria-controls="@panelId"
                                                OnClick="async () => await TogglePanelAsync(version, vsCurrent: true)">
-                                        Compare with current
+                                        @(showsCurrent ? "Hide comparison" : "Compare with current")
                                     </MudButton>
                                 }
                                 <MudButton Size="Size.Small"
@@ -123,26 +129,28 @@ else
                             </div>
                         }
 
-                        @if (openPanelKey is not null)
-                        {
-                            <MudPaper Outlined="true" Class="pa-3 mt-2">
-                                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-1">
-                                    @(showsCurrent ? "Compared with the current head" : "What this version changed")
-                                </MudText>
-                                @if (!_panels.TryGetValue(openPanelKey, out DiffPanelState? panel))
-                                {
-                                    <MudProgressCircular Size="Size.Small" Indeterminate="true" />
-                                }
-                                else if (panel.Message is not null)
-                                {
-                                    <MudText Typo="Typo.body2" Class="mud-text-secondary">@panel.Message</MudText>
-                                }
-                                else if (panel.Diff is not null)
-                                {
-                                    <WorkflowVersionChangesPanel Diff="panel.Diff" />
-                                }
-                            </MudPaper>
-                        }
+                        <div id="@panelId">
+                            @if (openPanelKey is not null)
+                            {
+                                <MudPaper Outlined="true" Class="pa-3 mt-2">
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-1">
+                                        @(showsCurrent ? "Compared with the current head" : "What this version changed")
+                                    </MudText>
+                                    @if (!_panels.TryGetValue(openPanelKey, out DiffPanelState? panel))
+                                    {
+                                        <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                                    }
+                                    else if (panel.Message is not null)
+                                    {
+                                        <MudText Typo="Typo.body2" Class="mud-text-secondary">@panel.Message</MudText>
+                                    }
+                                    else if (panel.Diff is not null)
+                                    {
+                                        <WorkflowVersionChangesPanel Diff="panel.Diff" />
+                                    }
+                                </MudPaper>
+                            }
+                        </div>
                     </div>
                 </div>
             </MudListItem>
@@ -179,6 +187,11 @@ else
         return vsCurrent
             ? $"{version.VersionId}→{Versions[0].VersionId}"
             : $"{version.VersionId}→parent";
+    }
+
+    private static string PanelId(SharedComponentVersionDto version)
+    {
+        return $"component-version-panel-{version.VersionId}";
     }
 
     private async Task TogglePanelAsync(SharedComponentVersionDto version, bool vsCurrent)

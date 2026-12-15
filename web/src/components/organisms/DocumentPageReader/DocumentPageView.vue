@@ -236,7 +236,7 @@ const copy = async (value: string | null | undefined) => {
         <div v-if="page.sourceUrl" class="fact">
           <dt>{{ $t('page.documents.detail.reader.source') }}</dt>
           <dd>
-            <a :href="page.sourceUrl" target="_blank" rel="noopener noreferrer" class="fact-link">{{ page.sourceUrl }}</a>
+            <a :href="page.sourceUrl" target="_blank" rel="noopener noreferrer" class="fact-link">{{ page.sourceUrl }}<span class="sr-only">{{ ' ' + $t('common.opensInNewTab') }}</span></a>
           </dd>
         </div>
       </dl>

@@ -575,8 +575,9 @@ public class Section : Entity<Section>, ITemplatable, ISharedComponentLinkable
     /// <summary>
     /// Expands the section's loop over the list its template resolves to. <paramref name="beforeExpansion"/>
     /// gets the item count once the list is known and before any block is cloned, so it can refuse the loop.
+    /// A loop with no items or no list title stays unexpanded, and the result says which.
     /// </summary>
-    public void ProcessLoops(Dictionary<string, string> sharedInputs, Action<int>? beforeExpansion = null)
+    public LoopExpansion ProcessLoops(Dictionary<string, string> sharedInputs, Action<int>? beforeExpansion = null)
     {
         NormalizeBlockOrdering();
 
@@ -584,21 +585,21 @@ public class Section : Entity<Section>, ITemplatable, ISharedComponentLinkable
 
         if (loopStart is null || loopEnd is null)
         {
-            return;
+            return LoopExpansion.NoLoop;
         }
 
         List<string> listToLoopOn = CreateLoopList(sharedInputs, loopStart);
 
         if (listToLoopOn.Count == 0)
         {
-            return;
+            return LoopExpansion.NoItems;
         }
 
         string? listTitle = (loopStart.Properties as LoopStartProperties)?.ListTitle;
 
-        if (listTitle is null)
+        if (string.IsNullOrWhiteSpace(listTitle))
         {
-            return;
+            return LoopExpansion.NoListTitle;
         }
 
         beforeExpansion?.Invoke(listToLoopOn.Count);
@@ -638,6 +639,8 @@ public class Section : Entity<Section>, ITemplatable, ISharedComponentLinkable
             listToLoopOn.Count,
             listTitle,
             blocksToLoop);
+
+        return LoopExpansion.Expanded;
     }
 
     private List<string> CreateLoopList(

@@ -109,8 +109,7 @@ public class BlockFailureSettingTests : SignedInRenderTest
     private async Task ChooseAsync(IRenderedComponent<BlockFailureSetting> setting, string label)
     {
         _ = await OpenOptionsAsync(setting);
-        await setting.InvokeAsync(() => Popovers.FindAll(".mud-popover-open .mud-list-item")
-            .Single(item => item.TextContent.Trim() == label)
-            .Click());
+        await setting.PressAsync(() => Popovers.FindAll(".mud-popover-open .mud-list-item")
+            .Single(item => item.TextContent.Trim() == label));
     }
 }

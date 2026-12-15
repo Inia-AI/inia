@@ -1,12 +1,12 @@
 ---
 type: reference
 status: current
-description: "Reference of the C# house rules: naming, mandatory braces, layout, test rules, API contracts and DTO mapping, EF Core entity configuration, comments, logging and validators. Read when you write or review platform C# code."
+description: "Reference of the C# house rules: naming, mandatory braces, layout, test rules, API contracts and DTO mapping, EF Core entity configuration, comments, logging, validators and admin app questions. Read when you write or review platform C# code."
 ---
 
 # C# Code Standards
 
-**On this page:** Naming Conventions · Mandatory Curly Braces · Layout and Members · Tests · API Contracts and DTOs · EF Core Entity Configuration · Comments · Logging · Validators · Related pages
+**On this page:** Naming Conventions · Mandatory Curly Braces · Layout and Members · Tests · API Contracts and DTOs · EF Core Entity Configuration · Comments · Logging · Validators · Questions in the Admin App · Related pages
 
 The house rules for C#/.NET code in the IniaAi Platform. These are enforced by `.editorconfig`; this page is the canonical reference for them. The aim is one consistent style across the whole solution so reviews focus on behaviour, not formatting.
 
@@ -142,6 +142,15 @@ A log line carries ids, counts, lengths, timings and outcomes. It never carries 
 ## Validators
 
 Every command and query has a FluentValidation validator, invoked automatically before the handler runs. Always validate `OrganizationId` and `UserId` first, then the domain-specific rules; use `.When(...)` for conditional rules and match `MaximumLength` to the database column constraint.
+
+## Questions in the Admin App
+
+A question in the admin app whose answer deletes, discards, replaces, restarts or spends something opens with keyboard focus on the answer that changes nothing, so one Enter never carries out the action. MudBlazor's message box puts focus on its Yes button, so such a question asks in one of two ways:
+
+- `SafeFirstQuestion` in `platform/IniaAi.WebApp/Components/Components/SafeFirstQuestion.cs`: `ConfirmsAsync` for an action and the answer that changes nothing, `AskAsync` for a question with a second action, such as **Save, then export** beside **Export last saved**.
+- `ConfirmationDialog` in `platform/IniaAi.WebApp/Components/Dialogs/ConfirmationDialog.razor`, a dialog that opens with focus on its **Cancel**.
+
+Escape and a click on the backdrop close the question without an answer, which changes nothing too. `SafeFirstQuestionGuardTests` scans every project that references MudBlazor and fails on a `MudMessageBox` outside `SafeFirstQuestion`, on a `ShowMessageBoxAsync` call or `MessageBoxOptions` that offers a second answer, and on a dialog that opens with `DefaultFocus.LastChild`. A notice with a single answer may call the message box directly.
 
 ## Related pages
 

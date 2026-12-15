@@ -553,6 +553,7 @@
                                Class="editor-soft-button"
                                StartIcon="@Icons.Material.Outlined.FilterList"
                                aria-expanded="@(_showFilterPanel ? "true" : "false")"
+                               id="@FILTERS_ID"
                                OnClick="@(() => _showFilterPanel = !_showFilterPanel)">
                         Filters
                     </MudButton>
@@ -604,57 +605,45 @@
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mt-2 library-active-filters" Wrap="Wrap.Wrap">
                     @if (!string.IsNullOrWhiteSpace(_filter.SearchText))
                     {
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 OnClose="@(() => _filter.SearchText = null)">
-                            Search: @_filter.SearchText
-                        </MudChip>
+                        <RemovableChip Text="@($"Search: {_filter.SearchText}")"
+                                       RemoveAction="@REMOVE_FILTER"
+                                       FocusWhenLast="@FILTERS_SELECTOR"
+                                       OnRemove="@(() => _filter.SearchText = null)" />
                     }
                     @if (_filter.Kind is { } kind)
                     {
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 OnClose="@(() => SetKind(null))">
-                            Kind: @(kind == SharedComponentKind.Section ? SECTIONS_LABEL : BLOCKS_LABEL)
-                        </MudChip>
+                        <RemovableChip Text="@($"Kind: {(kind == SharedComponentKind.Section ? SECTIONS_LABEL : BLOCKS_LABEL)}")"
+                                       RemoveAction="@REMOVE_FILTER"
+                                       FocusWhenLast="@FILTERS_SELECTOR"
+                                       OnRemove="@(() => SetKind(null))" />
                     }
                     @if (SelectedCategoryKey != ALL_CATEGORIES_KEY)
                     {
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 OnClose="@(() => OnCategorySelected(ALL_CATEGORIES_KEY))">
-                            Category: @SelectedCategoryLabel
-                        </MudChip>
+                        <RemovableChip Text="@($"Category: {SelectedCategoryLabel}")"
+                                       RemoveAction="@REMOVE_FILTER"
+                                       FocusWhenLast="@FILTERS_SELECTOR"
+                                       OnRemove="@(() => OnCategorySelected(ALL_CATEGORIES_KEY))" />
                     }
                     @if (_filter.ConsumingWorkflowTypeCategoryId is not null)
                     {
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 OnClose="@(() => _filter.ConsumingWorkflowTypeCategoryId = null)">
-                            Type category: @ConsumingTypeCategoryLabel(_filter.ConsumingWorkflowTypeCategoryId)
-                        </MudChip>
+                        <RemovableChip Text="@($"Type category: {ConsumingTypeCategoryLabel(_filter.ConsumingWorkflowTypeCategoryId)}")"
+                                       RemoveAction="@REMOVE_FILTER"
+                                       FocusWhenLast="@FILTERS_SELECTOR"
+                                       OnRemove="@(() => _filter.ConsumingWorkflowTypeCategoryId = null)" />
                     }
                     @if (_filter.ConsumingWorkflowTypeId is not null)
                     {
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 OnClose="@(() => _filter.ConsumingWorkflowTypeId = null)">
-                            Workflow type: @ConsumingTypeLabel(_filter.ConsumingWorkflowTypeId)
-                        </MudChip>
+                        <RemovableChip Text="@($"Workflow type: {ConsumingTypeLabel(_filter.ConsumingWorkflowTypeId)}")"
+                                       RemoveAction="@REMOVE_FILTER"
+                                       FocusWhenLast="@FILTERS_SELECTOR"
+                                       OnRemove="@(() => _filter.ConsumingWorkflowTypeId = null)" />
                     }
                     @if (_filter.ShowRetired)
                     {
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 OnClose="@(() => _filter.ShowRetired = false)">
-                            Showing retired
-                        </MudChip>
+                        <RemovableChip Text="Showing retired"
+                                       RemoveAction="@REMOVE_FILTER"
+                                       FocusWhenLast="@FILTERS_SELECTOR"
+                                       OnRemove="@(() => _filter.ShowRetired = false)" />
                     }
                     @if (_filter.ActiveFilterCount > 1)
                     {
@@ -704,6 +693,7 @@
                     else if (_scanResult is { } scan)
                     {
                         IReadOnlyList<SuggestionGroup> groups = SuggestionGroups;
+                        List<SharedComponentBootstrapSuggestion> shownSuggestions = [.. groups.SelectMany(group => group.Suggestions)];
 
                         <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">
                             Scanned @scan.ScannedWorkflowTypeCount templates in @scan.ElapsedMilliseconds ms.
@@ -788,6 +778,8 @@
                             int checkedCount = suggestion.Nodes.Count(
                                 node => !_uncheckedSuggestionNodes.Contains(BootstrapSuggestionPlanner.NodeKey(node)));
                             <div class="editor-subpanel pa-3 mt-2"
+                                 role="group"
+                                 aria-label="@BootstrapSuggestionPlanner.Subject(suggestion, shownSuggestions)"
                                  style="border: 1px solid var(--editor-border); border-radius: var(--editor-radius-control);">
                                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
                                     <MudIcon Icon="@SharedComponentKindIcon.For(suggestion.Kind)"
@@ -810,6 +802,7 @@
                                                Color="Color.Primary"
                                                Size="Size.Small"
                                                Disabled="@(_suggestionDispatchRunning || checkedCount == 0)"
+                                               aria-label="@BootstrapSuggestionPlanner.ActionNameOf(suggestion, checkedCount, shownSuggestions)"
                                                OnClick="() => DispatchSuggestionAsync(suggestion)">
                                         @BootstrapSuggestionPlanner.ActionLabel(suggestion, checkedCount)
                                     </MudButton>
@@ -967,10 +960,14 @@
                             </CellTemplate>
                         </TemplateColumn>
 
-                        <PropertyColumn Property="x => x.HeadCreatedAtUtc"
-                                        Title="Updated"
-                                        Format="yyyy-MM-dd HH:mm"
-                                        SortBy="x => x.HeadCreatedAtUtc" />
+                        <TemplateColumn Title="Updated" SortBy="x => x.HeadCreatedAtUtc">
+                            <CellTemplate Context="ctx">
+                                @if (ctx.Item.HeadCreatedAtUtc is { } updated)
+                                {
+                                    <span style="white-space: nowrap;">@AgeWords.MomentOf(updated)</span>
+                                }
+                            </CellTemplate>
+                        </TemplateColumn>
 
                         <TemplateColumn Title="Version" Sortable="false">
                             <CellTemplate Context="ctx">
@@ -1039,6 +1036,9 @@
     private const string UNCATEGORIZED_LABEL = "Uncategorized";
     private const string SECTIONS_LABEL = "Sections";
     private const string BLOCKS_LABEL = "Blocks";
+    private const string REMOVE_FILTER = "Remove filter";
+    private const string FILTERS_ID = "library-filters";
+    private const string FILTERS_SELECTOR = $"#{FILTERS_ID}";
     private const string INSERT_REF_DIALOG_TITLE = "Insert a Library block";
     private const string SWAP_REF_DIALOG_TITLE = "Swap this Library block";
     private const string REF_TAG_PREFIX = "ref_";
@@ -1457,7 +1457,7 @@
             return true;
         }
 
-        return await DialogService.ConfirmsDiscardAsync(title, message, keepText: "Keep editing", discardText: "Discard");
+        return await DialogService.ConfirmsAsync(title, message, actionText: "Discard", safeText: "Keep editing");
     }
 
     private async Task CloseEditAsync()

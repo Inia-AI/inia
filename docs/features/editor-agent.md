@@ -57,7 +57,9 @@ intent only, never what the workflow already shows.
   organization's past runs of this workflow, newest first, with search (**Search company, report or document**), and filters for **Workflow**, **Status**, **From** and **To**. The **Workflow** filter
   lists this workflow first and then every type the organization has access to. Up to 5 reports
   can be chosen; **Use these reports** adds them as chips above the message, and they go with the
-  next message only. The agent also sees a list of the 30 latest runs and can open up to three per
+  next message only. Each chip's remove button is named after its report, such as "Remove report:"
+  and the report; after a removal the focus moves to the next chip's remove button, or to **Use
+  reports as examples** after the last one. The agent also sees a list of the 30 latest runs and can open up to three per
   step on its own. A report it reads arrives whole: the executed run with every block's output, and
   its documents' page text.
 - **Works on report feedback.** **Use feedback (7)**, beside **Use reports as examples**, shows how
@@ -66,7 +68,9 @@ intent only, never what the workflow already shows.
   first with their comment, category, date and quoted text. The user ticks one, several, or
   **Choose all** (**Choose the newest 30** when more are open), up to 30, and **Use this feedback**
   attaches them to the next message: a chip such as "3 feedback items" shows above the message box,
-  and an empty box fills with "Fix the feedback I chose on this workflow's reports.", which the user
+  holding two buttons, "Choose feedback: 3 feedback items", which opens **Choose feedback** again, and
+  "Clear feedback: 3 feedback items", which drops the choice and moves the focus to **Use feedback
+  (n)**; and an empty box fills with "Fix the feedback I chose on this workflow's reports.", which the user
   can change. Nothing is sent until **Send**. The message carries those items (the comment, the
   quoted text, the category and the report of each). It stages whole the reports holding the most
   chosen items, in the report slots the chosen examples leave

@@ -12,6 +12,7 @@
     "All caught up — what shall we take on?"
   ],
   "premiseReports": "1 report running | {count} reports running",
+  "premiseReview": "1 report ready for review | {count} reports ready for review",
   "premiseAgents": "1 agent working | {count} agents working",
   "agent": "{name} agent",
   "verifier": "{name} verifier",

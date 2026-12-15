@@ -26,7 +26,7 @@ The form takes:
 | Category | yes | One of `WrongFigure`, `MissingInformation`, `WrongClassification`, `WordingOrStyle`, `NotRelevant` |
 | Comment | yes | Free text |
 
-Existing items on the report are listed in the panel with the category, the quoted text when there is one, the author's display name and the status. Each item has a **Delete** button; it asks in an in-app dialog ("Delete this feedback?") before it deletes the item for good. There is no edit of an item.
+Existing items on the report are listed in the panel with the category, the quoted text when there is one, the author's display name and the status. Each item has a **Delete** button; it asks in an in-app dialog ("Delete this feedback?") before it deletes the item for good. The button shows "Delete", and its accessible name names the item by its author and time, "Delete feedback from Grace Hopper, 09/09/2026 10:00", with the seconds added when one author left two items in the same minute; an editor's status control is named the same way, "Status of feedback from …". There is no edit of an item.
 
 ## Who may do what
 

@@ -16,7 +16,7 @@ public class DependencyIssuesMenuTests : BunitContext
     private const string ISSUE_TEXT = "No block or input supplies {nameParent}";
 
     [Fact]
-    public void AClickOnTheIssueButton_OpensTheListOfIssues_AndASecondClickClosesIt()
+    public async Task AClickOnTheIssueButton_OpensTheListOfIssues_AndASecondClickClosesIt()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         _ = Services.AddMudServices();
@@ -37,11 +37,11 @@ public class DependencyIssuesMenuTests : BunitContext
         graph.WaitForAssertion(() => Assert.NotEmpty(Button(graph, "1 issue")));
         Assert.DoesNotContain(ISSUE_TEXT, popovers.Markup, StringComparison.Ordinal);
 
-        Button(graph, "1 issue").Single().Click();
+        await graph.PressAsync(() => Button(graph, "1 issue").Single());
 
         popovers.WaitForAssertion(() => Assert.Contains(ISSUE_TEXT, popovers.Find(".mud-popover-open").TextContent, StringComparison.Ordinal));
 
-        Button(graph, "1 issue").Single().Click();
+        await graph.PressAsync(() => Button(graph, "1 issue").Single());
 
         popovers.WaitForAssertion(() => Assert.Empty(popovers.FindAll(".mud-popover-open")));
     }

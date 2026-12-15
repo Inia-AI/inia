@@ -3,8 +3,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { WorkflowState } from '@/enums'
 
-const { conversationRef, executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, getExecutionLogsMock, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
+const { conversationRef, conversationUpdatedAtRef, conversationListRef, executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, getExecutionLogsMock, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
   conversationRef: { value: null as unknown },
+  conversationUpdatedAtRef: { value: null as unknown },
+  conversationListRef: { value: null as unknown },
   tenantsRef: { value: null as unknown },
   routeRef: { value: null as unknown },
   getExecutionLogsMock: vi.fn(),
@@ -30,6 +32,8 @@ vi.mock('@/api', async () => {
   dataOutputsRef.value = vueRef([])
   tenantsRef.value = vueRef([])
   conversationRef.value = vueRef(undefined)
+  conversationUpdatedAtRef.value = vueRef(0)
+  conversationListRef.value = vueRef([])
   const noopQuery = () => ({ data: vueRef(undefined), isLoading: vueRef(false) })
   const noopMutation = () => ({ mutateAsync: vi.fn(), isPending: vueRef(false) })
   return {
@@ -63,13 +67,13 @@ vi.mock('@/api', async () => {
       },
       Workflows: { useGetWorkflowSummaryByType: noopQuery },
       ReportConversation: {
-        useGetConversation: () => ({ data: conversationRef.value, isError: vueRef(false), refetch: vi.fn() }),
+        useGetConversation: () => ({ data: conversationRef.value, dataUpdatedAt: conversationUpdatedAtRef.value, isError: vueRef(false), refetch: vi.fn() }),
         useSendMessage: noopMutation,
         useCancelMessage: noopMutation,
         useDecideSet: noopMutation,
         useIsSendingMessage: () => vueRef(false),
         useStartConversation: noopMutation,
-        useListConversations: () => ({ data: vueRef([]), isError: vueRef(false), refetch: vi.fn() }),
+        useListConversations: () => ({ data: conversationListRef.value, isError: vueRef(false), refetch: vi.fn() }),
       },
       Users: {
         useResolveUsers: noopQuery,
@@ -1340,6 +1344,164 @@ describe('WorkflowDetails changes Inia proposed', () => {
     expect(count()).toBe('Change 1 of 2 in the text')
     expect(shownSection(wrapper)).toBe('Capital Adequacy')
     wrapper.unmount()
+  })
+
+  describe('when an answer arrives', () => {
+    const P1 = item('p1', '<p>Net capital was $421.6m.</p>', '<p>Net capital was $412.6m.</p>')
+    const P2 = item('p2', '<p>Funding was $90m.</p>', '<p>Funding was $91m.</p>')
+    const list = (ids: string[]) => {
+      ;(conversationListRef.value as { value: unknown[] }).value = ids.map(conversationId => ({
+        id: conversationId,
+        firstMessage: 'Fix it.',
+        messageCount: 2,
+        startedAt: '2026-12-09T10:00:00Z',
+        answering: false,
+      }))
+    }
+    const turnOf = (id: string, status: string, setId: string, setState: string, items: unknown[]) => ({
+      id,
+      number: id.endsWith('1') ? 1 : 2,
+      message: 'Fix it.',
+      status,
+      answer: status === 'completed' ? 'Done.' : null,
+      citations: [],
+      steps: [],
+      createdAt: '2026-12-09T10:00:00Z',
+      proposalSet: { id: setId, state: setState, version: 'v1', summary: '', items },
+    })
+    // A read of the conversation: the turn before the answer, and the answer in `status`.
+    const read = (
+      status: string,
+      before: unknown[],
+      after: unknown[],
+      { conversation = 'c1', setState = 'open', fresh = true }: { conversation?: string; setState?: string; fresh?: boolean } = {},
+    ) => {
+      ;(conversationRef.value as { value: unknown }).value = {
+        id: conversation,
+        executionId: 'exec-1',
+        enabled: true,
+        turns: [
+          turnOf(`${conversation}-turn-1`, 'completed', `${conversation}-set`, setState, before),
+          turnOf(`${conversation}-turn-2`, status, `${conversation}-set`, setState, after),
+        ],
+      }
+      ;(conversationUpdatedAtRef.value as { value: number }).value = fresh ? Date.now() : 1
+    }
+    const mountOpen = async () => {
+      route().query = { inia: 'open' }
+      const wrapper = factory({ attachTo: document.body })
+      await flushPromises()
+      return wrapper
+    }
+    const answer = async (before: unknown[], after: unknown[], options: { setState?: string } = {}) => {
+      read('running', before, before)
+      const wrapper = await mountOpen()
+      read('running', before, before)
+      await flushPromises()
+      read('completed', before, after, options)
+      await flushPromises()
+      return wrapper
+    }
+
+    beforeEach(() => {
+      list(['c1'])
+      ;(conversationUpdatedAtRef.value as { value: number }).value = 0
+    })
+
+    afterEach(() => {
+      list([])
+    })
+
+    it('goes to the first change the answer made, switching section, and the stepper counts from it', async () => {
+      const wrapper = await answer([P1], [P1, P2])
+
+      expect(shownSection(wrapper)).toBe('Liquidity')
+      expect(count()).toBe('Change 2 of 2 in the text')
+      wrapper.unmount()
+    })
+
+    it('goes to a change the answer replaced', async () => {
+      const wrapper = await answer([P1, P2], [P1, { ...P2, newText: '<p>Funding was $92m.</p>' }])
+
+      expect(shownSection(wrapper)).toBe('Liquidity')
+      expect(count()).toBe('Change 2 of 2 in the text')
+      wrapper.unmount()
+    })
+
+    it('stays where the reader is when the answer changed nothing', async () => {
+      const wrapper = await answer([P2], [P2])
+
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      wrapper.unmount()
+    })
+
+    it('stays where the reader is when the draft was discarded while the answer ran', async () => {
+      const wrapper = await answer([P1], [P1, P2], { setState: 'discarded' })
+
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      wrapper.unmount()
+    })
+
+    it('does not go to a change again when the report is opened again after the answer', async () => {
+      const first = await answer([P1], [P1, P2])
+      expect(shownSection(first)).toBe('Liquidity')
+      first.unmount()
+
+      const again = await mountOpen()
+
+      expect(shownSection(again)).toBe('Capital Adequacy')
+      again.unmount()
+    })
+
+    it('does not go to earlier changes of another conversation opened while an answer runs', async () => {
+      read('running', [P1], [P1])
+      const wrapper = await mountOpen()
+      read('running', [P1], [P1])
+      await flushPromises()
+
+      list(['c2', 'c1'])
+      read('running', [P1], [P1], { conversation: 'c2', fresh: false })
+      await flushPromises()
+      read('completed', [P1], [P1, P2], { conversation: 'c2' })
+      await flushPromises()
+
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      wrapper.unmount()
+    })
+
+    it('does not start from cached data of a conversation that was still working when it opened', async () => {
+      read('completed', [P1], [P1])
+      const wrapper = await mountOpen()
+
+      list(['c2', 'c1'])
+      await flushPromises()
+      read('running', [P1], [P1], { conversation: 'c2', fresh: false })
+      await flushPromises()
+      read('completed', [P1], [P1, P2], { conversation: 'c2' })
+      await flushPromises()
+
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      wrapper.unmount()
+    })
+
+    it('leaves the report alone on a narrow screen, where the panel covers it', async () => {
+      const original = window.matchMedia
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes('max-width: 767px'),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as unknown as typeof window.matchMedia
+      try {
+        const wrapper = await answer([P1], [P1, P2])
+
+        expect(shownSection(wrapper)).toBe('Capital Adequacy')
+        expect(route().query.inia).toBe('open')
+        wrapper.unmount()
+      } finally {
+        window.matchMedia = original
+      }
+    })
   })
 })
 

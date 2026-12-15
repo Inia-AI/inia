@@ -38,7 +38,7 @@ public class SignatureFieldBlocksMenuTests : SignedInRenderTest
 
         IRenderedComponent<WorkflowSignatureFieldsManager> manager = RenderInApp<WorkflowSignatureFieldsManager>(p => p.Add(c => c.Workflow, workflow));
 
-        manager.FindAll("button").Single(button => button.TextContent.Trim() == $"{READERS} blocks").Click();
+        await manager.PressAsync(() => manager.FindAll("button").Single(button => button.TextContent.Trim() == $"{READERS} blocks"));
 
         Popovers.WaitForAssertion(() => Assert.Equal(READERS, Popovers.FindAll(".mud-popover-open .mud-menu-item").Count));
     }

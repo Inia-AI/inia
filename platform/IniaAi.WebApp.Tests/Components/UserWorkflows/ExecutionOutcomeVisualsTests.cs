@@ -67,7 +67,7 @@ public class ExecutionOutcomeVisualsTests
     {
         var completedAt = new DateTime(2026, 8, 19, 14, 5, 0, DateTimeKind.Utc);
 
-        Assert.Equal("2026-08-19 14:05", ExecutionOutcomeVisuals.CompletedAtLabel(completedAt));
+        Assert.Equal("19 Aug 2026 14:05 UTC", ExecutionOutcomeVisuals.CompletedAtLabel(completedAt));
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class ExecutionOutcomeVisualsTests
             WorkflowState.Cancelled, completedAt, hasExecution: true);
 
         Assert.Contains("Cancelled", tooltip, StringComparison.Ordinal);
-        Assert.Contains("2026-08-19 14:05", tooltip, StringComparison.Ordinal);
+        Assert.Contains("19 Aug 2026 14:05 UTC", tooltip, StringComparison.Ordinal);
     }
 
     [Fact]

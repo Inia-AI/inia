@@ -13,6 +13,8 @@ namespace IniaAi.Core.Tests.Workflows.Strategies;
 public class WebApiCallStrategyTests
     : IClassFixture<WorkflowsFixture<WebApiCallStrategyTests>>, IClassFixture<LocalTestHttpServer>
 {
+    private const int TRANSIENT_RETRIES = 5;
+
     private readonly IServiceProvider _testServiceProvider;
     private readonly LocalTestHttpServer _server;
 
@@ -375,9 +377,10 @@ public class WebApiCallStrategyTests
     [Fact]
     public async Task ExecuteBlockAsync_ServerError_RetriesAndEventuallyFailsAsync()
     {
+        string key = Guid.NewGuid().ToString("N");
         (Block block, BlockExecutionContext context) = Arrange(new WebApiCallProperties
         {
-            UrlTemplate = $"{_server.BaseUrl}/status/500",
+            UrlTemplate = $"{_server.BaseUrl}/status/500?key={key}&times={TRANSIENT_RETRIES + 1}",
             HttpMethod = "GET",
         });
 
@@ -385,6 +388,7 @@ public class WebApiCallStrategyTests
             () => new FastWebApiCallStrategy().ExecuteBlockAsync(block, context, TestContext.Current.CancellationToken));
 
         Assert.Contains("500", exception.Message);
+        Assert.Equal(TRANSIENT_RETRIES + 1, _server.StatusHits(key));
     }
 
     [Fact]

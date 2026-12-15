@@ -77,6 +77,13 @@ describe('SourceChainPanel drawn from list', () => {
     expect(open).toHaveBeenCalledWith('https://example.org/northwind/profile', '_blank', 'noopener,noreferrer')
   })
 
+  it('says before the click that a web link opens in a new tab', async () => {
+    await openWith([link('https://example.org/northwind/profile'), link('javascript:alert(1)')])
+
+    expect(rows()[0]!.element.textContent?.replace(/\s+/g, ' ').trim()).toBe('example.org/northwind/profile (opens in a new tab)')
+    expect(rows()[1]!.text()).not.toContain('(opens in a new tab)')
+  })
+
   it('does not open or offer a cited link that is not a web address', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     await openWith([link('javascript:alert(1)')])

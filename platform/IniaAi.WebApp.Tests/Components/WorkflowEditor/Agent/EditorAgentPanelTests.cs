@@ -2,8 +2,10 @@ using System.Security.Cryptography;
 using System.Text;
 using AngleSharp.Dom;
 using Bunit;
+using IniaAi.WebApp.Components.Components;
 using IniaAi.Application.Workflows.EditorAgent;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
+using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.ReportFeedback;
 using IniaAi.Domain.Entities.TokenUsage;
 using IniaAi.Domain.Entities.TokenUsage.Enums;
@@ -18,6 +20,7 @@ using IniaAi.Configuration.Platform;
 using IniaAi.Infrastructure.Persistence.Core.Contexts;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using IniaAi.WebApp.Components.WorkflowEditor.Agent;
+using IniaAi.WebApp.Tests.Components.Shared;
 using Microsoft.Extensions.DependencyInjection;
 using IniaAi.Testing.DependencyInjection;
 
@@ -33,8 +36,11 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
     private const string WORKING = "[data-testid=editor-agent-working]";
     private const string WAITING = "[data-testid=editor-agent-waiting]";
 
+    private static readonly TimeSpan _signalCap = TimeSpan.FromMinutes(1);
+
     private readonly Workflow _workflow;
     private readonly Block _revenue;
+    private readonly TaskCompletionSource _runPolled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _holdRuns;
     private byte[] _trace = Encoding.UTF8.GetBytes("""{"type":"stage","stage":"started","ts":"2026-10-06T10:00:00Z"}""" + "\n");
     private string _answer = "It reads the revenue block.";
@@ -90,7 +96,7 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         Assert.Empty(panel.FindAll(".editor-agent-composer [data-testid=editor-agent-composer-stop]"));
 
         await panel.InvokeAsync(() => panel.Find(".editor-agent-composer textarea").Input(string.Empty));
-        await panel.InvokeAsync(() => panel.Find(".editor-agent-composer [data-testid=editor-agent-composer-stop]").Click());
+        await panel.PressAsync(() => panel.Find(".editor-agent-composer [data-testid=editor-agent-composer-stop]"));
 
         panel.WaitForAssertion(() =>
         {
@@ -197,20 +203,45 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         Assert.Contains(drawer.QuerySelectorAll("button"), button => button.TextContent.Trim() == "Open in editor");
     }
 
+    /// <summary>
+    /// Stop lands once the run is polled, so it ends a run the runtime bills, not a start still in
+    /// flight, and the test reads the panel once the stopped turn has settled with its cost.
+    /// </summary>
     [Fact]
     public async Task Stop_EndsTheTurn_AndTheCostShowsOnlyAsTheConversationTotal()
     {
         _holdRuns = true;
         IRenderedComponent<EditorAgentPanel> panel = await RenderPanelAsync(_ => { });
+        Task stopped = SettledAsync(AgentConversationTurnStatus.Cancelled);
         Send(panel, QUESTION);
-        panel.WaitForAssertion(() => Assert.Single(Runtime.StartRequests));
+        await _runPolled.Task.WaitAsync(_signalCap, Xunit.TestContext.Current.CancellationToken);
+        await panel.Instance.RefreshAsync();
 
-        _ = panel.WaitForElement(WORKING);
-        await panel.InvokeAsync(() => panel.Find(WORKING).QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Stop").Click());
+        await panel.PressAsync(() => panel.Find(WORKING).QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Stop"));
+        await stopped.WaitAsync(_signalCap, Xunit.TestContext.Current.CancellationToken);
+        await panel.Instance.RefreshAsync();
 
-        panel.WaitForAssertion(() => Assert.Contains("Stopped.", panel.Markup));
-        panel.WaitForAssertion(() => Assert.Contains("$0.03", panel.Find("[data-testid=editor-agent-total]").TextContent));
+        Assert.Contains("Stopped.", panel.Markup);
+        Assert.Contains("$0.03", panel.Find("[data-testid=editor-agent-total]").TextContent);
         Assert.DoesNotContain("$0.03", panel.Find(".editor-agent-scroll").TextContent);
+    }
+
+    private Task SettledAsync(AgentConversationTurnStatus status)
+    {
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IEditorAgentNotifications notifications = Services.GetRequiredService<IEditorAgentNotifications>();
+
+        void OnTurnUpdated(object? sender, EditorAgentTurnUpdate update)
+        {
+            if (update.Status == status)
+            {
+                notifications.TurnUpdated -= OnTurnUpdated;
+                _ = settled.TrySetResult();
+            }
+        }
+
+        notifications.TurnUpdated += OnTurnUpdated;
+        return settled.Task;
     }
 
     [Fact]
@@ -227,7 +258,7 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         IElement drawer = panel.WaitForElement("[data-testid=editor-agent-detail]");
         Assert.Contains(BLOCK_NAME, drawer.TextContent);
         Assert.Null(opened);
-        drawer.QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Open in editor").Click();
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-detail]").QuerySelectorAll("button").Single(button => button.TextContent.Trim() == "Open in editor"));
 
         Assert.Equal(BLOCK_NAME, link.TextContent.Trim());
         Assert.Same(_revenue, opened);
@@ -302,8 +333,8 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         Assert.Contains("is $50, past its daily $50", dialogs.Markup);
         Assert.Empty(Runtime.StartRequests);
 
-        await dialogs.InvokeAsync(() => dialogs.FindAll("button")
-            .Single(button => button.TextContent.Trim() == EditorAgentPanel.DAILY_SPEND_UNLOCK).Click());
+        await dialogs.PressAsync(() => dialogs.FindAll("button")
+            .Single(button => button.TextContent.Trim() == EditorAgentPanel.DAILY_SPEND_UNLOCK));
 
         panel.WaitForAssertion(() => Assert.Single(Runtime.StartRequests));
         using IServiceScope scope = Services.GetRequiredService<IServiceScopeFactory>().CreateScope();
@@ -311,7 +342,7 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
     }
 
     [Fact]
-    public async Task OnceTodaysSpendIsUsed_NotNow_KeepsTheMessageInTheBox_AndSendsNothing()
+    public async Task OnceTodaysSpendIsUsed_TheWarningOpensOnNotNow_AndNeitherEnterNorEscapeSpendsOrSends()
     {
         IRenderedComponent<MudBlazor.MudDialogProvider> dialogs = Render<MudBlazor.MudDialogProvider>();
         IRenderedComponent<EditorAgentPanel> panel = await RenderPanelAsync(_ => { });
@@ -319,10 +350,17 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
 
         Send(panel, QUESTION);
         dialogs.WaitForAssertion(() => Assert.Contains(EditorAgentPanel.DAILY_SPEND_TITLE, dialogs.Markup));
-        await dialogs.InvokeAsync(() => dialogs.FindAll("button").Single(button => button.TextContent.Trim() == EditorAgentPanel.DAILY_SPEND_NOT_NOW).Click());
+        await SafeFirstPrompt.PressEnterAsync(dialogs, EditorAgentPanel.DAILY_SPEND_NOT_NOW);
+
+        panel.WaitForAssertion(() => Assert.Equal(QUESTION, panel.Find("textarea").GetAttribute("value") ?? panel.Find("textarea").TextContent));
+        Send(panel, QUESTION);
+        dialogs.WaitForAssertion(() => Assert.Contains(EditorAgentPanel.DAILY_SPEND_TITLE, dialogs.Markup));
+        await SafeFirstPrompt.CloseWithoutAChoiceAsync(dialogs);
 
         panel.WaitForAssertion(() => Assert.Equal(QUESTION, panel.Find("textarea").GetAttribute("value") ?? panel.Find("textarea").TextContent));
         Assert.Empty(Runtime.StartRequests);
+        using IServiceScope scope = Services.GetRequiredService<IServiceScopeFactory>().CreateScope();
+        Assert.Empty(scope.ServiceProvider.GetRequiredService<UserDataDbContext>().EditorAgentSpendUnlocks);
     }
 
     [Fact]
@@ -336,17 +374,17 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         await panel.Instance.RefreshAsync();
         panel.WaitForAssertion(() => Assert.Equal("Use feedback (2)", panel.Find("[data-testid=editor-agent-feedback-button]").TextContent.Trim()));
 
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]"));
         dialogs.WaitForAssertion(() => Assert.Equal(2, dialogs.FindAll("[data-testid=editor-agent-feedback-row]").Count));
         Assert.True(dialogs.Find("[data-testid=editor-agent-feedback-use]").HasAttribute("disabled"));
-        await dialogs.InvokeAsync(() => dialogs.Find($"[data-feedback-id='{chosen}'] .editor-agent-report-row-text").Click());
-        await dialogs.InvokeAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]").Click());
+        await dialogs.PressAsync(() => dialogs.Find($"[data-feedback-id='{chosen}'] .editor-agent-report-row-text"));
+        await dialogs.PressAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]"));
 
         panel.WaitForAssertion(() => Assert.Equal("1 feedback item", panel.Find("[data-testid=editor-agent-feedback-chip]").TextContent.Trim()));
         Assert.Empty(Runtime.StartRequests);
         Assert.Equal(EditorAgentPanel.USE_FEEDBACK_MESSAGE, panel.Find("textarea").GetAttribute("value") ?? panel.Find("textarea").TextContent);
 
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-send]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-send]"));
 
         panel.WaitForAssertion(() =>
         {
@@ -363,6 +401,55 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         await SetFeedbackStatusAsync(other, ReportFeedbackStatus.Dismissed);
         await panel.Instance.RefreshAsync();
         panel.WaitForAssertion(() => Assert.Empty(panel.FindAll("[data-testid=editor-agent-feedback-button]")));
+    }
+
+    [Fact]
+    public async Task TheChosenFeedbackChip_HasAButtonThatOpensTheChoiceAgain_AndOneThatClearsIt_AndIsNoButtonItself()
+    {
+        IRenderedComponent<MudBlazor.MudDialogProvider> dialogs = Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<EditorAgentPanel> panel = await RenderPanelWithChosenFeedbackAsync(dialogs);
+
+        IElement chip = panel.Find("[data-testid=editor-agent-feedback-chip]");
+        Assert.Equal("div", chip.TagName.ToLowerInvariant());
+        Assert.Equal(
+            ["Choose feedback: 1 feedback item", "Clear feedback: 1 feedback item"],
+            chip.QuerySelectorAll("button").Select(button => button.GetAttribute("aria-label")));
+
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-chip] button[aria-label^='Choose feedback']"));
+
+        dialogs.WaitForAssertion(() => Assert.Equal(2, dialogs.FindAll("[data-testid=editor-agent-feedback-row]").Count));
+    }
+
+    [Fact]
+    public async Task ClearingTheChosenFeedback_RemovesTheChip_AndHandsTheFocusToUseFeedback()
+    {
+        IRenderedComponent<MudBlazor.MudDialogProvider> dialogs = Render<MudBlazor.MudDialogProvider>();
+        IRenderedComponent<EditorAgentPanel> panel = await RenderPanelWithChosenFeedbackAsync(dialogs);
+
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-chip] button[aria-label^='Clear feedback']"));
+
+        panel.WaitForAssertion(() => Assert.Empty(panel.FindAll("[data-testid=editor-agent-feedback-chip]")));
+        JSRuntimeInvocation handOff = Assert.Single(JSInterop.Invocations, invocation => invocation.Identifier == RemovableChip.FOCUS_AFTER_REMOVAL_JS);
+        Assert.NotEmpty(panel.FindAll((string)handOff.Arguments[1]!));
+        Assert.Equal("Use feedback (2)", panel.Find((string)handOff.Arguments[1]!).TextContent.Trim());
+    }
+
+    private async Task<IRenderedComponent<EditorAgentPanel>> RenderPanelWithChosenFeedbackAsync(IRenderedComponent<MudBlazor.MudDialogProvider> dialogs)
+    {
+        IRenderedComponent<EditorAgentPanel> panel = await RenderPanelAsync(_ => { });
+        string chosen = await SeedFeedbackAsync("The total should be in millions.");
+        _ = await SeedFeedbackAsync("The segment table leaves out services.");
+        await panel.Instance.RefreshAsync();
+        panel.WaitForAssertion(() => Assert.Equal("Use feedback (2)", panel.Find("[data-testid=editor-agent-feedback-button]").TextContent.Trim()));
+
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]"));
+        dialogs.WaitForAssertion(() => Assert.Equal(2, dialogs.FindAll("[data-testid=editor-agent-feedback-row]").Count));
+        await dialogs.PressAsync(() => dialogs.Find($"[data-feedback-id='{chosen}'] .editor-agent-report-row-text"));
+        await dialogs.PressAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]"));
+        panel.WaitForAssertion(() => Assert.Equal("1 feedback item", panel.Find("[data-testid=editor-agent-feedback-chip]").TextContent.Trim()));
+        dialogs.WaitForAssertion(() => Assert.Empty(dialogs.FindAll("[data-testid=editor-agent-feedback-row]")));
+
+        return panel;
     }
 
     [Fact]
@@ -387,12 +474,12 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         await panel.Instance.RefreshAsync();
         _ = panel.WaitForElement("[data-testid=editor-agent-feedback-button]");
 
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]"));
         dialogs.WaitForAssertion(() => Assert.Single(dialogs.FindAll("[data-testid=editor-agent-feedback-row]")));
-        await dialogs.InvokeAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-all] .editor-agent-report-row-text").Click());
-        await dialogs.InvokeAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]").Click());
+        await dialogs.PressAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-all] .editor-agent-report-row-text"));
+        await dialogs.PressAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]"));
         _ = panel.WaitForElement("[data-testid=editor-agent-feedback-chip]");
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-send]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-send]"));
 
         panel.WaitForAssertion(() =>
         {
@@ -401,7 +488,7 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
             Assert.Contains(REASON, suggestion.TextContent);
         });
 
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-dismiss]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-dismiss]"));
 
         panel.WaitForAssertion(() => Assert.Equal("Dismissed", panel.Find("[data-testid=editor-agent-dismissal-status]").TextContent.Trim()));
         using IServiceScope scope = Services.GetRequiredService<IServiceScopeFactory>().CreateScope();
@@ -422,20 +509,26 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         _ = await SeedFeedbackAsync("The segment table leaves out services.");
         await panel.Instance.RefreshAsync();
         panel.WaitForAssertion(() => Assert.Equal("Use feedback (2)", panel.Find("[data-testid=editor-agent-feedback-button]").TextContent.Trim()));
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]"));
         dialogs.WaitForAssertion(() => Assert.Equal(2, dialogs.FindAll("[data-testid=editor-agent-feedback-row]").Count));
-        await dialogs.InvokeAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-all] .editor-agent-report-row-text").Click());
-        await dialogs.InvokeAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]").Click());
+        await dialogs.PressAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-all] .editor-agent-report-row-text"));
+        await dialogs.PressAsync(() => dialogs.Find("[data-testid=editor-agent-feedback-use]"));
         panel.WaitForAssertion(() => Assert.Equal("2 feedback items", panel.Find("[data-testid=editor-agent-feedback-chip]").TextContent.Trim()));
 
-        await panel.InvokeAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]").Click());
+        await panel.PressAsync(() => panel.Find("[data-testid=editor-agent-feedback-button]"));
         dialogs.WaitForAssertion(() => Assert.Equal(2, dialogs.FindAll("[data-testid=editor-agent-feedback-row]").Count));
-        IElement delete = dialogs.Find($"[data-feedback-id='{doomed}'] [data-testid=editor-agent-feedback-delete]");
-        Assert.Equal(EditorAgentFeedbackDialog.DELETE_LABEL, delete.GetAttribute("aria-label"));
-        await dialogs.InvokeAsync(() => delete.Click());
+        string delete = $"[data-feedback-id='{doomed}'] [data-testid=editor-agent-feedback-delete]";
+        Assert.Equal(EditorAgentFeedbackDialog.DELETE_LABEL, dialogs.Find(delete).GetAttribute("aria-label"));
+        await dialogs.PressAsync(() => dialogs.Find(delete));
         dialogs.WaitForAssertion(() => Assert.Contains(EditorAgentFeedbackDialog.DELETE_CONFIRM_TITLE, dialogs.Markup));
+        await SafeFirstPrompt.PressEnterAsync(dialogs, "Cancel");
+        await dialogs.PressAsync(() => dialogs.Find($"[data-feedback-id='{doomed}'] [data-testid=editor-agent-feedback-delete]"));
+        await SafeFirstPrompt.CloseWithoutAChoiceAsync(dialogs);
         Assert.Equal(2, CountFeedbackRows());
-        await dialogs.InvokeAsync(() => dialogs.FindAll("button").Single(button => button.TextContent.Trim() == EditorAgentFeedbackDialog.DELETE_CONFIRM_YES).Click());
+        Assert.Equal(2, dialogs.FindAll("[data-testid=editor-agent-feedback-row]").Count);
+        await dialogs.PressAsync(() => dialogs.Find($"[data-feedback-id='{doomed}'] [data-testid=editor-agent-feedback-delete]"));
+        dialogs.WaitForAssertion(() => Assert.Contains(EditorAgentFeedbackDialog.DELETE_CONFIRM_TITLE, dialogs.Markup));
+        await dialogs.PressAsync(() => dialogs.FindAll("button").Single(button => button.TextContent.Trim() == EditorAgentFeedbackDialog.DELETE_CONFIRM_ACTION));
 
         dialogs.WaitForAssertion(() =>
         {
@@ -450,7 +543,7 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
             Assert.Equal("1 feedback item", panel.Find("[data-testid=editor-agent-feedback-chip]").TextContent.Trim());
         });
 
-        await dialogs.InvokeAsync(() => dialogs.FindAll("button").Single(button => button.TextContent.Trim() == "Cancel").Click());
+        await dialogs.PressAsync(() => dialogs.FindAll("button").Single(button => button.TextContent.Trim() == "Cancel"));
         panel.WaitForAssertion(() => Assert.Equal("1 feedback item", panel.Find("[data-testid=editor-agent-feedback-chip]").TextContent.Trim()));
     }
 
@@ -551,7 +644,7 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
         _ = panel.WaitForElement("textarea:not([disabled])");
         string before = panel.Find("[data-testid=editor-agent-model-button]").TextContent.Trim();
 
-        await panel.InvokeAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "New conversation").Click());
+        await panel.PressAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "New conversation"));
 
         EditorAgentConversationView fresh = (await service.GetOrStartConversationAsync(
             ORGANIZATION_ID, user.Id, WORKFLOW_TYPE, Xunit.TestContext.Current.CancellationToken)).Value;
@@ -581,29 +674,36 @@ public sealed class EditorAgentPanelTests : EditorAgentRenderTest
 
     private static void OpenModelMenu(IRenderedComponent<EditorAgentPanel> panel)
     {
-        panel.FindAll("button").Single(button => button.GetAttribute("aria-label")?.StartsWith("Model:", StringComparison.Ordinal) == true).Click();
+        panel.PressAsync(() => panel.FindAll("button").Single(button => button.GetAttribute("aria-label")?.StartsWith("Model:", StringComparison.Ordinal) == true)).GetAwaiter().GetResult();
     }
 
     private static void Send(IRenderedComponent<EditorAgentPanel> panel, string text)
     {
         // Live progress re-renders the panel at any moment: find and act inside one dispatch.
         panel.InvokeAsync(() => panel.Find("textarea").Input(text)).GetAwaiter().GetResult();
-        panel.InvokeAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send").Click())
+        panel.PressAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send"))
             .GetAwaiter().GetResult();
     }
 
     private void RuntimeAnswers()
     {
         Runtime.OnStartRun = request => Running(request.ExecutionId);
-        Runtime.OnGetRun = id => _holdRuns
-            ? Running(id)
-            : new AgentRunMonitor
+        Runtime.OnGetRun = id =>
+        {
+            if (_holdRuns)
+            {
+                _ = _runPolled.TrySetResult();
+                return Running(id);
+            }
+
+            return new AgentRunMonitor
             {
                 ExecutionId = id,
                 Status = AgentRunStatus.Succeeded,
                 EstimatedCostUsd = COST_PER_RUN,
                 Result = new AgentRunResult(_answer, "session"),
             };
+        };
         Runtime.OnCancelRun = id =>
         {
             _holdRuns = false;

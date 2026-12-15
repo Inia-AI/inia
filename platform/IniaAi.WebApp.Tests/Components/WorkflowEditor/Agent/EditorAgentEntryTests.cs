@@ -47,7 +47,7 @@ public sealed class EditorAgentEntryTests : EditorAgentRenderTest
         bool? requested = null;
 
         IRenderedComponent<EditorAgentEntry> entry = RenderEntry(user, isOn: false, isOn => requested = isOn);
-        await entry.Find("button.editor-agent-entry").ClickAsync(new());
+        await entry.PressAsync(() => entry.Find("button.editor-agent-entry"));
 
         Assert.True(requested);
     }
@@ -60,7 +60,7 @@ public sealed class EditorAgentEntryTests : EditorAgentRenderTest
 
         IRenderedComponent<EditorAgentEntry> entry = RenderEntry(user, isOn: true, isOn => requested = isOn);
         Assert.False(Shows(entry, EditorAgentEntry.WORK_WITH_THE_AGENT));
-        await entry.FindAll("button").Single(button => button.TextContent.Trim() == EditorAgentEntry.BACK_TO_EDITOR).ClickAsync(new());
+        await entry.PressAsync(() => entry.FindAll("button").Single(button => button.TextContent.Trim() == EditorAgentEntry.BACK_TO_EDITOR));
 
         Assert.False(requested);
     }
@@ -72,7 +72,7 @@ public sealed class EditorAgentEntryTests : EditorAgentRenderTest
 
         IRenderedComponent<EditorAgentEntry> entry = RenderEntry(user, isOn: false, _ => { });
         entry.WaitForAssertion(() => Assert.Contains(EditorAgentEntry.HINT, entry.Find(".editor-agent-hint").TextContent));
-        await entry.FindAll("button").Single(button => button.TextContent.Trim() == GOT_IT).ClickAsync(new());
+        await entry.PressAsync(() => entry.FindAll("button").Single(button => button.TextContent.Trim() == GOT_IT));
 
         Assert.Empty(entry.FindAll(".editor-agent-hint"));
         Assert.Contains(JSInterop.Invocations[SET_ITEM], invocation =>
@@ -100,7 +100,7 @@ public sealed class EditorAgentEntryTests : EditorAgentRenderTest
 
         IRenderedComponent<EditorAgentEntry> entry = RenderEntry(user, isOn: false, _ => { });
         entry.WaitForElement(".editor-agent-hint");
-        await entry.Find("button.editor-agent-entry").ClickAsync(new());
+        await entry.PressAsync(() => entry.Find("button.editor-agent-entry"));
 
         Assert.Empty(entry.FindAll(".editor-agent-hint"));
         Assert.Contains(JSInterop.Invocations[SET_ITEM], invocation =>

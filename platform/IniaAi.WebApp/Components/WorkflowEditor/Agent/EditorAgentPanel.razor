@@ -190,32 +190,29 @@
                     <div class="editor-agent-report-chips" data-testid="editor-agent-report-chips" aria-label="Reports used as examples">
                         @foreach (EditorAgentReportSummary report in _pickedReports)
                         {
-                            <MudChip T="string"
-                                     @key="report.Id"
-                                     Size="Size.Small"
-                                     Variant="Variant.Outlined"
-                                     Icon="@Icons.Material.Outlined.Description"
-                                     OnClose="@((MudChip<string> _) => Unpick(report))"
-                                     data-testid="editor-agent-report-chip"
-                                     data-report-id="@report.Id">
-                                @EditorAgentText.ReportLabel(report)
-                            </MudChip>
+                            <RemovableChip @key="report.Id"
+                                           Text="@EditorAgentText.ReportLabel(report)"
+                                           RemoveAction="@REMOVE_REPORT"
+                                           FocusWhenLast="@REPORTS_BUTTON_SELECTOR"
+                                           Icon="@Icons.Material.Outlined.Description"
+                                           OnRemove="@(() => Unpick(report))"
+                                           data-testid="editor-agent-report-chip"
+                                           data-report-id="@report.Id" />
                         }
                     </div>
                 }
                 @if (_pickedFeedback.Count > 0)
                 {
                     <div class="editor-agent-report-chips" aria-label="Feedback for the agent to fix">
-                        <MudChip T="string"
-                                 Size="Size.Small"
-                                 Variant="Variant.Outlined"
-                                 Icon="@Icons.Material.Outlined.RateReview"
-                                 OnClick="UseFeedbackAsync"
-                                 OnClose="@((MudChip<string> _) => _pickedFeedback.Clear())"
-                                 title="Change the chosen feedback"
-                                 data-testid="editor-agent-feedback-chip">
-                            @EditorAgentText.FeedbackCount(_pickedFeedback.Count)
-                        </MudChip>
+                        <RemovableChip Text="@EditorAgentText.FeedbackCount(_pickedFeedback.Count)"
+                                       SelectAction="@CHOOSE_FEEDBACK"
+                                       Title="Change the chosen feedback"
+                                       OnSelect="UseFeedbackAsync"
+                                       RemoveAction="@CLEAR_FEEDBACK"
+                                       OnRemove="@(() => _pickedFeedback.Clear())"
+                                       FocusWhenLast="@FEEDBACK_BUTTON_SELECTOR"
+                                       Icon="@Icons.Material.Outlined.RateReview"
+                                       data-testid="editor-agent-feedback-chip" />
                     </div>
                 }
                 <MudTextField T="string"
@@ -343,6 +340,11 @@
     private const string WIRE_LINKS_JS = "editorAgent.wireBlockLinks";
     private const string NOT_ALLOWED_MESSAGE = "The workflow agent is for workflow editors.";
     private const string MISSING_BLOCK_MESSAGE = "That block is not in the workflow any more.";
+    private const string REMOVE_REPORT = "Remove report";
+    private const string REPORTS_BUTTON_SELECTOR = "[data-testid=editor-agent-reports-button]";
+    private const string CHOOSE_FEEDBACK = "Choose feedback";
+    private const string CLEAR_FEEDBACK = "Clear feedback";
+    private const string FEEDBACK_BUTTON_SELECTOR = "[data-testid=editor-agent-feedback-button]";
     private const string REVIEW_FAILED_MESSAGE = "That did not work. Try again.";
 
     private readonly List<EditorAgentModelOption> _models = [];
@@ -770,13 +772,13 @@
     private async Task<bool> UnlockDailySpendAsync(Error used)
     {
         StateHasChanged();
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             DAILY_SPEND_TITLE,
             used.Description,
-            yesText: DAILY_SPEND_UNLOCK,
-            cancelText: DAILY_SPEND_NOT_NOW);
+            actionText: DAILY_SPEND_UNLOCK,
+            safeText: DAILY_SPEND_NOT_NOW);
 
-        if (confirmed != true || _isDisposed || _conversation is null)
+        if (!confirmed || _isDisposed || _conversation is null)
         {
             return false;
         }

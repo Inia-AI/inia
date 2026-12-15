@@ -7,21 +7,21 @@ import IniaIcon from '@/components/atoms/IniaIcon/IniaIcon.vue'
 
 interface Props {
   jobId?: string | null
-  variant?: 'icon' | 'default'
   subject?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
   jobId: null,
-  variant: 'icon',
 })
 
 const { t: $t } = useI18n()
 const router = useRouter()
 
-const title = computed(() =>
+const baseLabel = computed(() =>
   props.subject ? $t('shared.openDocuments.openFor', { subject: props.subject }) : $t('shared.openDocuments.title'),
 )
+
+const accessibleLabel = computed(() => `${baseLabel.value} ${$t('common.opensInNewTab')}`)
 
 const canRender = computed(
   () => typeof props.jobId === 'string' && props.jobId.length > 0,
@@ -43,27 +43,18 @@ const onClick = (event: MouseEvent) => {
     v-if="canRender"
     variant="outline"
     size="sm"
-    :title="title"
-    :aria-label="props.variant === 'icon' ? title : undefined"
-    :class="[
-      'open-documents-btn',
-      props.variant === 'icon' ? 'open-documents-btn--icon' : null,
-    ]"
+    :title="accessibleLabel"
+    :aria-label="accessibleLabel"
+    class="open-documents-btn"
     @click="onClick"
   >
     <IniaIcon name="file-lines" classes="w-4 h-4" />
-    <span v-if="props.variant === 'default'">
-      {{ $t('shared.openDocuments.label') }}
-    </span>
   </Button>
 </template>
 
 <style scoped>
 .open-documents-btn {
   transition: color 150ms ease, background-color 150ms ease;
-}
-
-.open-documents-btn--icon {
   padding-left: 0.5rem;
   padding-right: 0.5rem;
   width: 2rem;

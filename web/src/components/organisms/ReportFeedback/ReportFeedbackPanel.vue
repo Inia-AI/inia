@@ -14,7 +14,8 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/toast/use-toast'
 import { useCurrentUserRoles } from '@/composables/useCurrentUserRoles'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, formatDateTimeSeconds } from '@/lib/utils'
+import { distinctNames } from '@/lib/distinctNames'
 
 const props = defineProps<{
   executionId: string
@@ -42,6 +43,10 @@ const updateStatus = API.WorkflowReports.useUpdateReportFeedbackStatus()
 const deleteFeedback = API.WorkflowReports.useDeleteReportFeedback()
 
 const items = computed<ReportFeedbackItem[]>(() => feedback.value ?? [])
+
+const itemBy = (format: (date: string) => string) => (item: ReportFeedbackItem) =>
+  $t(`${KEY}.itemBy`, { author: item.authorDisplayName, when: format(item.createdAt) })
+const itemNames = computed(() => distinctNames(items.value, [itemBy(formatDateTime), itemBy(formatDateTimeSeconds)]))
 
 const categories = Object.values(ReportFeedbackCategory)
 const statuses = Object.values(ReportFeedbackStatus)
@@ -225,7 +230,7 @@ defineExpose({ focus: (options?: FocusOptions) => title.value?.focus(options) })
 
     <ul v-if="items.length > 0" class="feedback-items">
       <li
-        v-for="item in items"
+        v-for="(item, index) in items"
         :key="item.id"
         class="feedback-item"
         :data-testid="`feedback-item-${item.id}`"
@@ -240,6 +245,7 @@ defineExpose({ focus: (options?: FocusOptions) => title.value?.focus(options) })
               variant="ghost"
               size="sm"
               :disabled="deleteFeedback.isPending.value"
+              :aria-label="$t(`${KEY}.deleteItem`, { item: itemNames[index] })"
               :data-testid="`feedback-delete-${item.id}`"
               @click="deletingId = item.id"
             >
@@ -268,6 +274,7 @@ defineExpose({ focus: (options?: FocusOptions) => title.value?.focus(options) })
               class="native-select"
               :value="statusValue(item)"
               :disabled="updateStatus.isPending.value"
+              :aria-label="$t(`${KEY}.statusOfItem`, { item: itemNames[index] })"
               :data-testid="`feedback-status-${item.id}`"
               @change="onStatusChange(item, $event)"
             >

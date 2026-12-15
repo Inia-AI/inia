@@ -81,7 +81,16 @@ import {
   renderedElement,
   showChange,
 } from '@/lib/iniaWorkspace'
-import { draftOf, INIA_REVIEW_KEY, openChangesInReportOrder, paragraphChangesOf, proposalSetsOf } from '@/lib/proposalSets'
+import {
+  draftOf,
+  INIA_REVIEW_KEY,
+  openChangesInReportOrder,
+  paragraphChangesOf,
+  paragraphsTouchedSince,
+  proposalSetsOf,
+  proposedTexts,
+} from '@/lib/proposalSets'
+import { isTurnInFlight } from '@/api/reportConversation/schema'
 import { CAPABILITIES } from '@/constants/capabilities'
 import { useItemTitle } from '@/composables/useDocumentTitle'
 
@@ -571,13 +580,51 @@ const openChanges = computed(() => openChangesInReportOrder(sections.value, para
 const changeIndex = ref<number | null>(null)
 const shownChangeIndex = computed(() => Math.min(changeIndex.value ?? 0, Math.max(0, openChanges.value.length - 1)))
 
+const goToChange = (index: number) => {
+  changeIndex.value = index
+  void goToIniaPlace(openChanges.value[index]!)
+}
+
 const stepChange = (by: number) => {
-  const next = changeIndex.value === null ? 0 : Math.max(0, Math.min(openChanges.value.length - 1, shownChangeIndex.value + by))
-  changeIndex.value = next
-  void goToIniaPlace(openChanges.value[next]!)
+  goToChange(changeIndex.value === null ? 0 : Math.max(0, Math.min(openChanges.value.length - 1, shownChangeIndex.value + by)))
 }
 
 const draft = computed(() => draftOf(proposalSets.value))
+
+// When an answer that changed the draft arrives, the report goes to its first change, as Review does. Only an answer
+// this page saw working, in the conversation open throughout, on data read after that conversation opened, counts.
+const newestTurn = computed(() => openConversation.data.value?.turns.at(-1) ?? null)
+let watched = { conversationId: openConversationId.value, since: Date.now() }
+let answerStart: { turnId: string; texts: Map<string, string> } | null = null
+watch(
+  () => [openConversationId.value, newestTurn.value?.id, newestTurn.value?.status, openConversation.dataUpdatedAt.value] as const,
+  ([conversationId, turnId, status, updatedAt]) => {
+    if (watched.conversationId !== conversationId) {
+      watched = { conversationId, since: Date.now() }
+      answerStart = null
+      return
+    }
+    if (!turnId || !status || updatedAt < watched.since) {
+      return
+    }
+    if (isTurnInFlight(status)) {
+      if (answerStart?.turnId !== turnId) {
+        answerStart = { turnId, texts: proposedTexts(draft.value) }
+      }
+      return
+    }
+    const start = answerStart
+    answerStart = null
+    if (start?.turnId !== turnId || isPanelOverReport.value) {
+      return
+    }
+    const touched = paragraphsTouchedSince(start.texts, draft.value)
+    const index = openChanges.value.findIndex(paragraphId => touched.has(paragraphId))
+    if (index >= 0) {
+      goToChange(index)
+    }
+  },
+)
 
 const reviewDraft = () => {
   const first = openChanges.value[0] ?? draft.value?.set.items[0]?.paragraphId

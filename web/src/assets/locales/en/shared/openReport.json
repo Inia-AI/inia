@@ -1,6 +1,4 @@
 {
-  "label": "Open report",
   "title": "Open report",
-  "openFor": "Open report for {subject}",
-  "opensInNewTab": "(opens in a new tab)"
+  "openFor": "Open report for {subject}"
 }

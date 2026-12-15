@@ -10,8 +10,11 @@
     "user": "Uploader",
     "all": "All"
   },
+  "namedByUpload": "{name}, uploaded {when}",
   "jobChip": "Filtered by job: {jobId}",
+  "runChip": "Filtered by run: {run}",
   "clearJobFilter": "Clear job filter",
+  "clearJobFilterOf": "{filter}. Clear job filter",
   "table": {
     "name": "Name",
     "type": "Type",
@@ -72,6 +75,8 @@
     },
     "pages": {
       "title": "Pages ({count})",
+      "loading": "Loading pages…",
+      "loadFailed": "The page list could not be loaded. Reload the page to try again.",
       "empty": "No pages available.",
       "noMatch": "No page matches \"{term}\".",
       "searchPlaceholder": "Search the text of the pages",

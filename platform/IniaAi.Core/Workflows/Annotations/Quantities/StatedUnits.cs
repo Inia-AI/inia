@@ -23,43 +23,43 @@ internal static class StatedUnits
             return written;
         }
 
-        UnitKind kind = written.Kind;
-        string? subtype = written.Subtype;
-        double multiplier = written.Multiplier;
-        bool changed = false;
+        Quantity reading = written;
 
         foreach (Quantity probe in HintProbes(unitAsStated))
         {
-            if (StatesNoUnit(kind, subtype) && probe.Kind is not UnitKind.Plain)
-            {
-                kind = probe.Kind;
-                subtype = probe.Subtype;
-                changed = true;
-            }
+            reading = WithStatedReading(reading, probe.Kind, probe.Subtype, probe.Multiplier);
 
-            if (multiplier == 1.0 && probe.Multiplier > 1.0)
-            {
-                multiplier = probe.Multiplier;
-                changed = true;
-            }
-
-            if (!StatesNoUnit(kind, subtype) && multiplier != 1.0)
+            if (!StatesNoUnit(reading) && reading.Multiplier != 1.0)
             {
                 break;
             }
         }
 
-        if (!changed)
+        return reading;
+    }
+
+    /// <summary>
+    /// One reading of a stated unit applied to a quantity: its kind and subtype only where the
+    /// quantity states no unit, its scale only where the quantity states none.
+    /// </summary>
+    internal static Quantity WithStatedReading(Quantity written, UnitKind kind, string? subtype, double multiplier)
+    {
+        bool takesUnit = StatesNoUnit(written) && kind is not UnitKind.Plain;
+        bool takesScale = written.Multiplier == 1.0 && multiplier > 1.0;
+
+        if (!takesUnit && !takesScale)
         {
             return written;
         }
 
+        double scale = takesScale ? multiplier : written.Multiplier;
+
         return written with
         {
-            Kind = kind,
-            Subtype = subtype,
-            Multiplier = multiplier,
-            BaseValue = written.Value * multiplier,
+            Kind = takesUnit ? kind : written.Kind,
+            Subtype = takesUnit ? subtype : written.Subtype,
+            Multiplier = scale,
+            BaseValue = written.Value * scale,
         };
     }
 

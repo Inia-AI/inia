@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildChangeDocumentsPrefill, buildContinuePrefill, buildReRunPrefill } from './workflowReRunPrefill'
+import { buildChangeDocumentsPrefill, buildContinuePrefill, buildReRunPrefill, reRunChangesOf } from './workflowReRunPrefill'
 import { WorkflowState, WorkflowVariableTypes } from '@/enums'
 import type {
   NextWorkflow,
@@ -277,5 +277,26 @@ describe('buildContinuePrefill', () => {
     const withoutCompany = { ...baseReport, counterpartyId: null } as unknown as WorkflowReport
 
     expect(buildContinuePrefill(withoutCompany, next).counterpartyId).toBeUndefined()
+  })
+})
+
+describe('reRunChangesOf', () => {
+  it('names a document the run no longer has with its extension once, whatever its case or trailing space', () => {
+    const changes = reRunChangesOf(
+      {
+        workflowId: 'wf-1',
+        workflowTypeId: 'type-abc',
+        isReady: false,
+        variables: [],
+        variablesNeedingInput: [],
+        documentClassesNeedingInput: [],
+        removedVariables: [],
+        defaultedVariables: [],
+        unavailableDocuments: [{ documentId: 'file-gone' }],
+      },
+      [{ fileId: 'file-gone', name: 'Annual Report.PDF ', extension: '.pdf' }],
+    )
+
+    expect(changes?.unavailableDocuments).toEqual(['Annual Report.PDF'])
   })
 })

@@ -88,6 +88,7 @@ The setup does three more things:
 
 - `enableAutoUnmount(afterEach)` unmounts every component a test mounted, because a view left mounted keeps watching shared state and recomputes whenever a later test in the file changes it.
 - It stubs `Element.prototype.scrollIntoView`, which jsdom does not implement, so a component that scrolls an element into view runs instead of throwing.
+- It stubs `window.scrollTo`, which jsdom only reports as "Not implemented" on stderr, because the router scrolls the window on every change of page ([Where a new page opens](state-routing-and-auth.md#where-a-new-page-opens)).
 - It stubs `Range.prototype.getClientRects` and `getBoundingClientRect`, because jsdom gives a range no rects and the rich-text editor scrolls its caret into view on focus.
 
 > [!WARNING]

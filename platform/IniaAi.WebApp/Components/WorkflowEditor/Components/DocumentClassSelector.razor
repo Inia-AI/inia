@@ -5,6 +5,7 @@
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties
 @using IniaAi.Domain.Entities.Workflows.Blocks.Properties.Abstractions
 @using IniaAi.Domain.Entities.Workflows.Enums
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 @if (_isParameterized)
 {
@@ -22,7 +23,7 @@
                Clearable="@(!Required)"
                SelectedValues="@_selectedClasses"
                SelectedValuesChanged="OnSelectionChanged"
-               Error="@_isMissingRequired"
+               Error="@(_isMissingRequired && !_inLibrary)"
                ErrorText="Select an output document class for this block.">
 
         @DocumentClassItems
@@ -52,19 +53,22 @@ else
 @if (_availableDocumentClasses.Count == 0)
 {
     <MudAlert Severity="Severity.Info" Class="mt-2">
-        No document classes defined for this workflow. Define document classes at the workflow level to use them here.
+        @(_inLibrary ? NO_CLASSES_IN_LIBRARY : NO_CLASSES_IN_WORKFLOW)
     </MudAlert>
 }
 
 @code {
     private const string LABEL_ANY = "Any (All document classes)";
     private const string LABEL_NONE = "None (No documents)";
+    private const string NO_CLASSES_IN_WORKFLOW = "No document classes defined for this workflow. Define document classes at the workflow level to use them here.";
+    private const string NO_CLASSES_IN_LIBRARY = "Library components have no document classes of their own. To use one, choose it on this block in a workflow that defines it, then push the change to the Library.";
 
     private HashSet<string> _selectedClasses = [];
     private IReadOnlyCollection<string>? _liveSelection;
     private HashSet<string> _openSnapshot = [];
     private bool _isOpen;
     private bool _isParameterized;
+    private bool _inLibrary;
     private List<DocumentClass> _availableDocumentClasses = [];
     private Dictionary<string, string> _displayNamesByKey = new();
 
@@ -120,6 +124,7 @@ else
         _isParameterized = !IsInputDocumentClass
             && !string.IsNullOrWhiteSpace(Block?.Section?.ParameterizedConfig);
 
+        _inLibrary = SharedComponentDefinitionMount.IsScratch(Block?.Section?.Workflow);
         _availableDocumentClasses = GetAvailableDocumentClasses();
         _displayNamesByKey = _availableDocumentClasses.ToDictionary(static dc => dc.Key, static dc => dc.DisplayName);
 

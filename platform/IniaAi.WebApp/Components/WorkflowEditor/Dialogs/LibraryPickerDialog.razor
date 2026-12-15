@@ -104,7 +104,7 @@
                                 @if (component.HeadCreatedAtUtc is not null)
                                 {
                                     <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="white-space: nowrap;">
-                                        @component.HeadCreatedAtUtc.Value.ToString("yyyy-MM-dd")
+                                        @AgeWords.MomentOf(component.HeadCreatedAtUtc.Value)
                                     </MudText>
                                 }
                             </MudStack>

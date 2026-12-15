@@ -2,7 +2,10 @@ using AngleSharp.Dom;
 using Bunit;
 using IniaAi.Domain.Entities.UserManagement;
 using IniaAi.WebApp.Components.Admin.Pages;
+using IniaAi.WebApp.Tests.Components.Shared;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using MudBlazor;
 
 namespace IniaAi.WebApp.Tests.Components.Admin;
@@ -51,11 +54,11 @@ public class AdministrationTests : SignedInRenderTest
         IRenderedComponent<Administration> page = RenderInApp<Administration>();
         page.WaitForAssertion(() => Assert.True(Shows(page, $"Edit tenant {ORGANIZATION_NAME}")));
 
-        await page.InvokeAsync(() => page.FindAll("button").First(button => button.TextContent.Trim() == CREATE_TENANT).Click());
+        await page.PressAsync(() => page.FindAll("button").First(button => button.TextContent.Trim() == CREATE_TENANT));
         dialogs.WaitForAssertion(() => Assert.NotNull(DialogField(dialogs, "ID")));
         await dialogs.InvokeAsync(() => DialogField(dialogs, "ID")!.Input(NEW_TENANT_ID));
         await dialogs.InvokeAsync(() => DialogField(dialogs, "Name")!.Input(NEW_TENANT_NAME));
-        await dialogs.InvokeAsync(() => dialogs.FindAll("button").First(button => button.TextContent.Trim() == "Create").Click());
+        await dialogs.PressAsync(() => dialogs.FindAll("button").First(button => button.TextContent.Trim() == "Create"));
 
         page.WaitForAssertion(() => Assert.True(Shows(page, $"Edit tenant {NEW_TENANT_NAME}")));
     }
@@ -133,12 +136,12 @@ public class AdministrationTests : SignedInRenderTest
 
         IRenderedComponent<Administration> page = RenderInApp<Administration>();
         page.WaitForAssertion(() => Assert.NotNull(Row(page, ANALYST)));
-        await page.InvokeAsync(() => page.Find("[role=tab]:not([aria-selected=true])").Click());
+        await page.PressAsync(() => page.Find("[role=tab]:not([aria-selected=true])"));
         page.WaitForAssertion(() => Assert.NotNull(RoleButton(page, ANALYST)));
 
         Assert.NotNull(Row(page, STAFF));
         Assert.Null(RoleButton(page, STAFF));
-        await page.InvokeAsync(() => RoleButton(page, ANALYST)!.Click());
+        await page.PressAsync(() => RoleButton(page, ANALYST)!);
 
         RoleGrants grants = Services.GetRequiredService<RoleGrants>();
         string[] expected = [.. grants.OrganizationRoles.Where(role => role != Roles.USER).Select(grants.DisplayName).Order()];
@@ -164,7 +167,7 @@ public class AdministrationTests : SignedInRenderTest
         IRenderedComponent<Administration> page = RenderInApp<Administration>();
         page.WaitForAssertion(() => Assert.True(Shows(page, $"Edit user info of {ADMIN}")));
 
-        await page.InvokeAsync(() => page.Find($".admin-header button[aria-label='{ACTIONS}']").Click());
+        await page.PressAsync(() => page.Find($".admin-header button[aria-label='{ACTIONS}']"));
 
         Popovers.WaitForAssertion(() => Assert.Contains(
             IMPORT_USERS,
@@ -182,6 +185,43 @@ public class AdministrationTests : SignedInRenderTest
         page.WaitForAssertion(() => Assert.True(Shows(page, $"Edit tenant {ORGANIZATION_NAME}")));
 
         Assert.True(Shows(page, RESTART));
+    }
+
+    [Fact]
+    public async Task TheRestartQuestion_OpensOnCancel_AndNeitherEnterNorEscapeStopsTheApplication()
+    {
+        _ = await SignInAsync(STAFF, Roles.USER, Roles.SUPER_ADMIN);
+        IRenderedComponent<MudDialogProvider> dialogs = Render<MudDialogProvider>();
+        IRenderedComponent<Administration> page = RenderInApp<Administration>();
+        page.WaitForAssertion(() => Assert.True(Shows(page, $"Edit tenant {ORGANIZATION_NAME}")));
+
+        await page.PressAsync(() => Button(page, RESTART));
+        await SafeFirstPrompt.PressEnterAsync(dialogs, "Cancel");
+        await page.PressAsync(() => Button(page, RESTART));
+        await SafeFirstPrompt.CloseWithoutAChoiceAsync(dialogs);
+
+        Assert.False(Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task TheDisableUserQuestion_OpensOnCancel_AndNeitherEnterNorEscapeDisablesTheUser()
+    {
+        _ = await SeedUserAsync(ANALYST, Roles.USER);
+        _ = await SignInAsync(ADMIN, Roles.USER, Roles.ADMIN);
+        IRenderedComponent<MudDialogProvider> dialogs = Render<MudDialogProvider>();
+        IRenderedComponent<Administration> page = RenderInApp<Administration>();
+        page.WaitForAssertion(() => Assert.True(Shows(page, $"Disable user {ANALYST}")));
+
+        await page.PressAsync(() => page.Find($"[aria-label='Disable user {ANALYST}']"));
+        await SafeFirstPrompt.PressEnterAsync(dialogs, "Cancel");
+        await page.PressAsync(() => page.Find($"[aria-label='Disable user {ANALYST}']"));
+        await SafeFirstPrompt.CloseWithoutAChoiceAsync(dialogs);
+
+        using IServiceScope scope = Services.GetRequiredService<IServiceScopeFactory>().CreateScope();
+        User analyst = await scope.ServiceProvider.GetRequiredService<UserManager<User>>().FindByEmailAsync(ANALYST)
+            ?? throw new InvalidOperationException($"{ANALYST} was not seeded.");
+        Assert.False(analyst.IsDisabled);
+        Assert.True(Shows(page, $"Disable user {ANALYST}"));
     }
 
     private string[] OfferedRoles()

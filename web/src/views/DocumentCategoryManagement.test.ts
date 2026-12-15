@@ -88,3 +88,39 @@ describe('DocumentCategoryManagement subtitle', () => {
     expect(subtitle).not.toMatch(/only/i)
   })
 })
+
+describe('DocumentCategoryManagement scope', () => {
+  const openDialog = async (name: string) => {
+    await mountPage()
+    await wrapper!.findAll('button').find(button => (button.attributes('aria-label') ?? button.text()) === name)!.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
+    const description = document.getElementById(dialog.getAttribute('aria-describedby')!)
+    return { dialog, description }
+  }
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    document.body.innerHTML = ''
+  })
+
+  it('says on the page that every organization shares the categories', async () => {
+    await mountPage()
+
+    expect(wrapper!.get('.page-subtitle').text()).toContain('shared by every organization')
+  })
+
+  it('warns, as its delete confirmation opens, that a delete removes the category for every organization', async () => {
+    const { description } = await openDialog('Delete company-report')
+
+    expect(description!.textContent).toContain('Company Report')
+    expect(description!.textContent).toContain('removes it for every organization')
+  })
+
+  it('says, as the create dialog opens, that every organization sees a new category', async () => {
+    const { description } = await openDialog('Create Category')
+
+    expect(description!.textContent).toContain('every organization')
+  })
+})

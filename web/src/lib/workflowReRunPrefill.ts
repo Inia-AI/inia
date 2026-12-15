@@ -54,15 +54,12 @@ export function reRunChangesOf(
     defaultedVariables: inputs.defaultedVariables ?? [],
     unavailableDocuments: (inputs.unavailableDocuments ?? []).map(unavailable => {
       const known = documents.find(d => d.fileId === unavailable.documentId)
-      return unavailable.fileName || (known ? fullName(known) : unavailable.documentId)
+      return unavailable.fileName || (known ? fullFileName(known) : unavailable.documentId)
     }),
   }
   const any = Object.values(changes).some(list => list.length > 0)
   return any ? changes : undefined
 }
-
-const fullName = (document: CreateWorkflowPrefillDocument) =>
-  document.name.endsWith(document.extension) ? document.name : `${document.name}${document.extension}`
 
 export function withReRunInputs(
   prefill: CreateWorkflowPrefill,

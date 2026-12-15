@@ -18,6 +18,7 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
     private const string NEXT_TAG = "workflowVariable_2";
     private const string UNREFERENCEABLE_TAG = "qa peer {year} end";
     private const string REPLACEMENT_TAG = "Replacement Tag";
+    private const string DISPLAY_NAME = "Display Name";
     private const string REFUSAL = "Templates cannot reference this tag.";
 
     private readonly Workflow _workflow = new("root");
@@ -34,7 +35,7 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
 
         await dialogs.InvokeAsync(() => TagField(dialogs).Change(UNREFERENCEABLE_TAG));
         await dialogs.InvokeAsync(() => TagField(dialogs).Blur());
-        await dialogs.InvokeAsync(() => Button(dialogs, "Create").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Create"));
 
         dialogs.WaitForAssertion(() => Assert.StartsWith(REFUSAL, TagFieldMessage(dialogs), StringComparison.Ordinal));
         Assert.Equal("true", TagField(dialogs).GetAttribute("aria-invalid"));
@@ -43,16 +44,53 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
     }
 
     [Fact]
+    public async Task CreateWithBothRequiredFieldsEmpty_NamesEachField_AndMarksItInvalid()
+    {
+        (_, IRenderedComponent<MudDialogProvider> dialogs) = await OpenAddDialogAsync();
+        await dialogs.InvokeAsync(() => Field(dialogs, REPLACEMENT_TAG).Change(string.Empty));
+        await dialogs.InvokeAsync(() => Field(dialogs, DISPLAY_NAME).Change(string.Empty));
+
+        await dialogs.PressAsync(() => Button(dialogs, "Create"));
+
+        dialogs.WaitForAssertion(() =>
+        {
+            Assert.Equal("true", Field(dialogs, REPLACEMENT_TAG).GetAttribute("aria-invalid"));
+            Assert.Equal("Enter a replacement tag.", FieldMessage(dialogs, REPLACEMENT_TAG));
+            Assert.Equal("true", Field(dialogs, DISPLAY_NAME).GetAttribute("aria-invalid"));
+            Assert.Equal("Enter a display name.", FieldMessage(dialogs, DISPLAY_NAME));
+        });
+        Assert.Single(_workflow.Variables);
+        Assert.Empty(Confirmations());
+    }
+
+    [Fact]
+    public async Task ATagTemplatesCannotReference_AndAnEmptyDisplayName_AreBothNamedInOnePass()
+    {
+        (_, IRenderedComponent<MudDialogProvider> dialogs) = await OpenAddDialogAsync();
+        await dialogs.InvokeAsync(() => Field(dialogs, REPLACEMENT_TAG).Change(UNREFERENCEABLE_TAG));
+        await dialogs.InvokeAsync(() => Field(dialogs, DISPLAY_NAME).Change(string.Empty));
+
+        await dialogs.PressAsync(() => Button(dialogs, "Create"));
+
+        dialogs.WaitForAssertion(() =>
+        {
+            Assert.StartsWith(REFUSAL, FieldMessage(dialogs, REPLACEMENT_TAG), StringComparison.Ordinal);
+            Assert.Equal("Enter a display name.", FieldMessage(dialogs, DISPLAY_NAME));
+        });
+        Assert.Single(_workflow.Variables);
+    }
+
+    [Fact]
     public async Task RenamingAVariableToATagTemplatesCannotReference_IsRefused_AndTheVariableKeepsItsTag()
     {
         (IRenderedComponent<WorkflowVariablesManager> manager, IRenderedComponent<MudDialogProvider> dialogs) = await RenderManagerAsync();
-        await manager.InvokeAsync(() => manager.Find("button[aria-expanded]").Click());
-        await manager.InvokeAsync(() => manager.Find($"button[aria-label='Edit variable: {EXISTING_TAG}']").Click());
+        await manager.PressAsync(() => manager.Find("button[aria-expanded]"));
+        await manager.PressAsync(() => manager.Find($"button[aria-label='Edit variable: {EXISTING_TAG}']"));
         dialogs.WaitForAssertion(() => Assert.NotNull(Button(dialogs, "Save")));
 
         await dialogs.InvokeAsync(() => TagField(dialogs).Change("a {b}"));
         await dialogs.InvokeAsync(() => TagField(dialogs).Blur());
-        await dialogs.InvokeAsync(() => Button(dialogs, "Save").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Save"));
 
         dialogs.WaitForAssertion(() => Assert.StartsWith(REFUSAL, TagFieldMessage(dialogs), StringComparison.Ordinal));
         Assert.Equal(EXISTING_TAG, Assert.Single(_workflow.Variables).ReplacementTag);
@@ -67,7 +105,7 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
 
         await dialogs.InvokeAsync(() => TagField(dialogs).Change(spacedTag));
         await dialogs.InvokeAsync(() => TagField(dialogs).Blur());
-        await dialogs.InvokeAsync(() => Button(dialogs, "Create").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Create"));
 
         manager.WaitForAssertion(() => Assert.Contains(_workflow.Variables, variable => variable.ReplacementTag == spacedTag));
     }
@@ -78,7 +116,7 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
         (IRenderedComponent<WorkflowVariablesManager> manager, IRenderedComponent<MudDialogProvider> dialogs) = await OpenAddDialogAsync();
         Assert.Equal(NEXT_TAG, TagField(dialogs).GetAttribute("value"));
 
-        await dialogs.InvokeAsync(() => Button(dialogs, "Create").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Create"));
 
         manager.WaitForAssertion(() => Assert.Equal(2, _workflow.Variables.Count));
         Assert.Contains(_workflow.Variables, variable => variable.ReplacementTag == NEXT_TAG);
@@ -90,11 +128,11 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
     public async Task SavingAnExistingVariable_ConfirmsItWasUpdated()
     {
         (IRenderedComponent<WorkflowVariablesManager> manager, IRenderedComponent<MudDialogProvider> dialogs) = await RenderManagerAsync();
-        await manager.InvokeAsync(() => manager.Find("button[aria-expanded]").Click());
-        await manager.InvokeAsync(() => manager.Find("button[aria-label^='Edit variable: ']").Click());
+        await manager.PressAsync(() => manager.Find("button[aria-expanded]"));
+        await manager.PressAsync(() => manager.Find("button[aria-label^='Edit variable: ']"));
         dialogs.WaitForAssertion(() => Assert.NotNull(Button(dialogs, "Save")));
 
-        await dialogs.InvokeAsync(() => Button(dialogs, "Save").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Save"));
 
         manager.WaitForAssertion(() => Assert.Equal($"Variable '{EXISTING_TAG}' updated", Assert.Single(Confirmations())));
         Assert.Single(_workflow.Variables);
@@ -107,11 +145,11 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
         _workflow.Variables.Clear();
         _ = new WorkflowVariable(_workflow, legacyTag);
         (IRenderedComponent<WorkflowVariablesManager> manager, IRenderedComponent<MudDialogProvider> dialogs) = await RenderManagerAsync();
-        await manager.InvokeAsync(() => manager.Find("button[aria-expanded]").Click());
-        await manager.InvokeAsync(() => manager.Find("button[aria-label^='Edit variable: ']").Click());
+        await manager.PressAsync(() => manager.Find("button[aria-expanded]"));
+        await manager.PressAsync(() => manager.Find("button[aria-label^='Edit variable: ']"));
         dialogs.WaitForAssertion(() => Assert.NotNull(Button(dialogs, "Save")));
 
-        await dialogs.InvokeAsync(() => Button(dialogs, "Save").Click());
+        await dialogs.PressAsync(() => Button(dialogs, "Save"));
 
         manager.WaitForAssertion(() => Assert.Equal($"Variable '{legacyTag}' updated", Assert.Single(Confirmations())));
     }
@@ -119,7 +157,7 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
     private async Task<(IRenderedComponent<WorkflowVariablesManager> Manager, IRenderedComponent<MudDialogProvider> Dialogs)> OpenAddDialogAsync()
     {
         (IRenderedComponent<WorkflowVariablesManager> manager, IRenderedComponent<MudDialogProvider> dialogs) = await RenderManagerAsync();
-        await manager.InvokeAsync(() => Button(manager, "Add Custom Variable").Click());
+        await manager.PressAsync(() => Button(manager, "Add Custom Variable"));
         dialogs.WaitForAssertion(() => Assert.NotNull(Button(dialogs, "Create")));
 
         return (manager, dialogs);
@@ -139,6 +177,22 @@ public class WorkflowVariableDialogTests : SignedInRenderTest
         return Services.GetRequiredService<ISnackbar>().ShownSnackbars
             .Where(snackbar => snackbar.Severity == Severity.Success)
             .Select(snackbar => snackbar.Message ?? string.Empty);
+    }
+
+    private static IElement FieldControl(IRenderedComponent<MudDialogProvider> dialogs, string label)
+    {
+        return dialogs.FindAll(".mud-input-control")
+            .Single(control => control.QuerySelector("label")?.TextContent.Trim().TrimEnd('*') == label);
+    }
+
+    private static IElement Field(IRenderedComponent<MudDialogProvider> dialogs, string label)
+    {
+        return FieldControl(dialogs, label).QuerySelector("input")!;
+    }
+
+    private static string FieldMessage(IRenderedComponent<MudDialogProvider> dialogs, string label)
+    {
+        return string.Join(' ', FieldControl(dialogs, label).QuerySelectorAll(".mud-input-helper-text.mud-input-error").Select(error => error.TextContent.Trim()));
     }
 
     private static IElement TagFieldControl(IRenderedComponent<MudDialogProvider> dialogs)

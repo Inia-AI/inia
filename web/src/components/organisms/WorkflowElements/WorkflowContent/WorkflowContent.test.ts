@@ -261,6 +261,34 @@ describe('WorkflowContent paragraph facts', () => {
     expect(counter.text()).toBe('2')
     expect(counter.attributes('tabindex')).toBeUndefined()
   })
+
+  it('opens the Sources dialog listing the paragraph sources when its counter is pressed, and closes it on Escape', async () => {
+    const wrapper = mount(WorkflowContent, {
+      props: { elementId: 'p1', content: '<p>Revenue was 12m</p>', sources: ['Annual report', 'Q3 filing'] },
+      global: { plugins: [i18n, queries()], stubs: { AiPanel: true, TiptapEditor: true } },
+      attachTo: document.body,
+    })
+    const counter = wrapper.get('button[aria-label="2 sources"]')
+    expect(counter.attributes('aria-haspopup')).toBe('dialog')
+    expect(counter.attributes('aria-expanded')).toBe('false')
+
+    ;(counter.element as HTMLButtonElement).focus()
+    ;(counter.element as HTMLButtonElement).click()
+    await flushPromises()
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Sources"][data-state="open"]')
+    expect(dialog).not.toBeNull()
+    expect([...dialog!.querySelectorAll('li')].map(item => item.textContent?.trim())).toEqual(['Annual report', 'Q3 filing'])
+    expect(counter.attributes('aria-expanded')).toBe('true')
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushPromises()
+
+    expect(document.querySelector('[role="dialog"][aria-label="Sources"][data-state="open"]')).toBeNull()
+    expect(document.activeElement).toBe(counter.element)
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
 })
 
 describe('WorkflowContent highlight popup', () => {

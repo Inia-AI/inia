@@ -1,3 +1,13 @@
 {
-  "title": "System Health Status"
+  "title": "System Health Status",
+  "checking": "Checking the API…",
+  "unreachable": "The API did not answer. Check that the API is running, then reload this page.",
+  "forbidden": "Only an administrator can read the health of the deployment.",
+  "signedOut": "Your session has ended. Sign in again to read the health of the deployment.",
+  "overall": "API status:",
+  "checksCaption": "The API's checks",
+  "check": "Check",
+  "status": "Status",
+  "details": "Details",
+  "error": "Error"
 }

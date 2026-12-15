@@ -18,7 +18,7 @@ namespace IniaAi.WebApp.Tests.Components.WorkflowEditor.Dependencies;
 public class DependencyGraphToggleTests : BunitContext
 {
     [Fact]
-    public void TheViewSwitchAndTheFilters_SayWhichIsOn()
+    public async Task TheViewSwitchAndTheFilters_SayWhichIsOn()
     {
         JSInterop.Mode = JSRuntimeMode.Loose;
         _ = Services.AddMudServices();
@@ -41,7 +41,7 @@ public class DependencyGraphToggleTests : BunitContext
         Assert.Equal("false", Chip(graph, "Inputs").GetAttribute("aria-pressed"));
         Assert.Equal("false", Chip(graph, "Gates").GetAttribute("aria-pressed"));
 
-        Chip(graph, "Inputs").Click();
+        await graph.PressAsync(() => Chip(graph, "Inputs"));
 
         graph.WaitForAssertion(() => Assert.Equal("true", Chip(graph, "Inputs").GetAttribute("aria-pressed")));
     }

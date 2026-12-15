@@ -28,7 +28,7 @@ public class DataOutputPanelTests : BunitContext
     }
 
     [Fact]
-    public void SendAsData_NamesTheOutputAfterTheTag_AndASecondClickTurnsItOff()
+    public async Task SendAsData_NamesTheOutputAfterTheTag_AndASecondClickTurnsItOff()
     {
         Block block = AiQuery("facilities_json", OutputFormatType.Json);
         int toggles = 0;
@@ -38,11 +38,11 @@ public class DataOutputPanelTests : BunitContext
             .Add(p => p.OnRemove, () => { })
             .Add(p => p.OnOutputToggled, () => toggles++));
 
-        header.FindAll("button").Single(button => button.TextContent.Contains(SEND_AS_DATA, StringComparison.Ordinal)).Click();
+        await header.PressAsync(() => header.FindAll("button").Single(button => button.TextContent.Contains(SEND_AS_DATA, StringComparison.Ordinal)));
 
         Assert.Equal("facilities_json", block.DataOutputName);
 
-        header.FindAll("button").Single(button => button.TextContent.Contains(SEND_AS_DATA, StringComparison.Ordinal)).Click();
+        await header.PressAsync(() => header.FindAll("button").Single(button => button.TextContent.Contains(SEND_AS_DATA, StringComparison.Ordinal)));
 
         Assert.Null(block.DataOutputName);
         Assert.Equal(2, toggles);

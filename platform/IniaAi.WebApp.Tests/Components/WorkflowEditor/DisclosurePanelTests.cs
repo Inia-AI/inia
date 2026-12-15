@@ -23,7 +23,7 @@ public class DisclosurePanelTests : BunitContext
     }
 
     [Fact]
-    public void AHeaderAction_SitsBesideTheToggle_AndPressingItLeavesThePanelAsItWas()
+    public async Task AHeaderAction_SitsBesideTheToggle_AndPressingItLeavesThePanelAsItWas()
     {
         int actionPresses = 0;
         IRenderedComponent<DisclosurePanel> panel = Render<DisclosurePanel>(parameters => parameters
@@ -42,7 +42,7 @@ public class DisclosurePanelTests : BunitContext
         Assert.Equal(TITLE, toggle.TextContent.Trim());
         Assert.Empty(toggle.QuerySelectorAll("button"));
 
-        Action(panel).Click();
+        await panel.PressAsync(() => Action(panel));
 
         Assert.Equal(1, actionPresses);
         Assert.Equal("false", panel.Find("button[aria-expanded]").GetAttribute("aria-expanded"));
@@ -50,7 +50,7 @@ public class DisclosurePanelTests : BunitContext
     }
 
     [Fact]
-    public void AnOpenStateGivenByThePage_OpensThePanel_AndAToggleReportsTheNewState()
+    public async Task AnOpenStateGivenByThePage_OpensThePanel_AndAToggleReportsTheNewState()
     {
         bool? reported = null;
         IRenderedComponent<DisclosurePanel> panel = Render<DisclosurePanel>(parameters => parameters
@@ -62,7 +62,7 @@ public class DisclosurePanelTests : BunitContext
         Assert.Equal("true", panel.Find("button[aria-expanded]").GetAttribute("aria-expanded"));
         Assert.Contains(CONTENT, panel.Markup, StringComparison.Ordinal);
 
-        panel.Find("button[aria-expanded]").Click();
+        await panel.PressAsync(() => panel.Find("button[aria-expanded]"));
 
         Assert.False(reported);
         Assert.Equal("false", panel.Find("button[aria-expanded]").GetAttribute("aria-expanded"));

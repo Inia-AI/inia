@@ -48,11 +48,15 @@ declare module 'vue-router' {
 }
 ```
 
-- `layout: 'blank'` selects a chrome-less layout (used by login, forgot-password, reset-password, 2FA, health and cookies).
+- `layout: 'blank'` selects a chrome-less layout (used by login, forgot-password, reset-password, 2FA and cookies).
 - `isPublic` bypasses the auth guard entirely.
 - `allowedRoles` drives role gating (see [Auth model](#authorization-roles-and-route-gating)).
 - `capability` names what the organization must be allowed to use (see [Capabilities](#capabilities-what-the-organization-may-use)).
 - `title` is the i18n key of the page's name in the browser tab.
+
+### Where a new page opens
+
+The layout scrolls its `<main>`, not the window, and the router's own `scrollBehavior` positions move only the window. `pageScroll` (`src/plugins/router/pageScroll.ts`) does the work for `<main>`: its `remember` guard (`router.beforeEach`) keeps the place of the history entry being left, keyed by the entry's `history.state.position`, and `track` (`router.afterEach`) notes the entry now shown. Its `scrollBehavior` then scrolls to the element a link's hash names (`to.hash`, which the router has already decoded), keeps the place when only the query of the same page changes (a filter, a page number, the report's open workspace, which is a query parameter), puts `<main>` and the window at the top on any other change of page, and on Back or Forward returns `<main>` to the place the user left that entry. It tries for up to a second while the page grows tall enough, and stops at once when the user scrolls with the wheel, a touch or a key. `pageScroll.test.ts` drives a real router through each case.
 
 ### Browser tab title
 
@@ -68,7 +72,6 @@ Routes flagged `meta.isPublic` skip authentication:
 | `/forgot-password` | `ForgotPassword` | blank layout |
 | `/reset-password` | `ResetPassword` | blank layout |
 | `/2fa-verify` | `TwoFactorVerify` | blank layout |
-| `/health` | `Health` | blank layout |
 | `/cookies` | `Cookies` | blank layout; what the app keeps in the browser, and the analytics choice where the deployment names a Google Analytics ID |
 
 No other route of the open build is public. A router test (`src/plugins/router/index.test.ts`) pins this list of six.
@@ -271,7 +274,7 @@ Each route maps to a lazy-loaded view under `src/views/`. The principal routes:
 | `/forgot-password` | `ForgotPassword` | public |
 | `/reset-password` | `ResetPassword` | public |
 | `/2fa-verify` | `TwoFactorVerifyView` | public |
-| `/health` | `HealthView` | public |
+| `/system-health` | `HealthView` | `allowedRoles: ADMIN_ROLES`; the deployment's health checks ([API layer](api-layer.md#module-inventory)). Not at `/health`, which the web image's nginx answers itself |
 | `/no-organization` | `NoOrganizationView` (blank layout) | authenticated, and only while the token names no organization |
 | `/profile` | `ProfileView` | authenticated |
 | `/workflow-reports` | `WorkflowReports` | authenticated |

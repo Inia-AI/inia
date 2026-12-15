@@ -24,12 +24,12 @@ public class WorkflowVariablesPanelTests : SignedInRenderTest
         string controls = header.GetAttribute("aria-controls")!;
         Assert.NotNull(manager.Find($"#{controls}"));
 
-        header.Click();
+        await manager.PressAsync(() => Header(manager));
 
         Assert.Equal("true", Header(manager).GetAttribute("aria-expanded"));
         Assert.Contains(VARIABLE_TAG, manager.Find($"#{controls}").TextContent, StringComparison.Ordinal);
 
-        Header(manager).Click();
+        await manager.PressAsync(() => Header(manager));
 
         Assert.Equal("false", Header(manager).GetAttribute("aria-expanded"));
     }

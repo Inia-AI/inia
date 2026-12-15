@@ -55,7 +55,7 @@ public class WorkflowTypeManagementTests : SignedInRenderTest
         _counterpartyTypesQuery.Release();
         page.WaitForAssertion(() => Assert.False(AddButton(page).HasAttribute("disabled")));
 
-        await page.InvokeAsync(() => AddButton(page).Click());
+        await page.PressAsync(() => AddButton(page));
         dialogs.WaitForAssertion(() => Assert.Equal(2, dialogs.FindAll(".mud-select .mud-input-control").Count));
         Assert.Contains(CATEGORY, await OptionsAsync(dialogs, 0));
         Assert.Contains(COUNTERPARTY_TYPE, await OptionsAsync(dialogs, 1));

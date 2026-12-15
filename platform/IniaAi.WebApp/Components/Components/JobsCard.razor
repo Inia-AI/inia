@@ -4,6 +4,7 @@
 @using IniaAi.Services.Jobs;
 @using IniaAi.Services.Models.Jobs
 @using IniaAi.Services.Models.Jobs.Enums
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 @inject NavigationManager Navigation
 @inject IDialogService DialogService
@@ -25,6 +26,7 @@
 					 ReadOnly="true"
 					 RowsPerPage="@PAGE_ITEM_COUNT"
 					 SortMode="SortMode.Single"
+					 PagerContent="@(SortedJobs.Count > 0 ? Pager : null)"
 					 Class="w-100">
 
 			<Columns>
@@ -79,7 +81,7 @@
 							{
 								<MudTooltip Text="Cancel">
 									<MudIconButton Size="Size.Small"
-												   aria-label="Cancel job"
+												   aria-label="@JobAction(CANCEL_JOB, ctx.Item)"
 												   Icon="@Icons.Material.Outlined.Cancel"
 												   Color="Color.Warning"
 												   OnClick="@(() => CancelJobAsync(ctx.Item))" />
@@ -89,7 +91,7 @@
 							{
 								<MudTooltip Text="Delete">
 									<MudIconButton Size="Size.Small"
-												   aria-label="Delete job"
+												   aria-label="@JobAction(DELETE_JOB, ctx.Item)"
 												   Icon="@Icons.Material.Outlined.Delete"
 												   Color="Color.Error"
 												   OnClick="@(() => DeleteJobAsync(ctx.Item))" />
@@ -100,18 +102,21 @@
 				</TemplateColumn>
 			</Columns>
 
-			<PagerContent>
-				<MudDataGridPager T="Job"
-								  PageSizeSelector="false"
-								  InfoFormat="" />
-			</PagerContent>
+			<NoRecordsContent>
+				<MudText Typo="Typo.body2">@NO_JOBS</MudText>
+			</NoRecordsContent>
 		</MudDataGrid>
 
     </MudCardContent>
 </MudCard>
 
 @code {
+    public const string CANCEL_JOB = "Cancel job";
+    public const string KEEP_RUNNING = "Keep running";
+    public const string DELETE_JOB = "Delete job";
+
     private const int PAGE_ITEM_COUNT = 5;
+    private const string NO_JOBS = "No active jobs. Reports run for this organization, from a workflow editor or from emailed documents, are listed here with their status.";
 
     [CascadingParameter]
     public List<Job> Jobs { get; set; } = [];
@@ -133,14 +138,22 @@
         }
     }
 
+    private static RenderFragment Pager => @<MudDataGridPager T="Job"
+                                                             PageSizeSelector="false"
+                                                             InfoFormat="" />;
+
+    private static string JobAction(string action, Job job)
+    {
+        return string.IsNullOrWhiteSpace(job.Name) ? action : ActionName.For(action, job.Name);
+    }
+
     private async Task CancelJobAsync(Job job)
     {
-        bool shouldProceed = await DialogService.ShowMessageBoxAsync(
-                "Cancel Job",
-                "Are you sure you want to cancel this job?",
-                yesText: "Yes",
-                noText: "No")
-            ?? false;
+        bool shouldProceed = await DialogService.ConfirmsAsync(
+            "Cancel Job",
+            "Are you sure you want to cancel this job?",
+            actionText: CANCEL_JOB,
+            safeText: KEEP_RUNNING);
 
         if (shouldProceed)
         {
@@ -159,12 +172,10 @@
             return;
         }
 
-        bool shouldProceed = await DialogService.ShowMessageBoxAsync(
-                "Delete Job",
-                "Are you sure you want to delete this job?",
-                yesText: "Yes",
-                noText: "No")
-            ?? false;
+        bool shouldProceed = await DialogService.ConfirmsAsync(
+            "Delete Job",
+            "Are you sure you want to delete this job?",
+            actionText: DELETE_JOB);
 
         if (shouldProceed)
         {

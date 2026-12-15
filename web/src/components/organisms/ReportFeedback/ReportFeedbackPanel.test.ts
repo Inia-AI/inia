@@ -7,7 +7,7 @@ import {
   type ReportFeedbackItem,
 } from '@/api/workflowReports/schema'
 import { clearAuthToken, setAuthToken } from '@/test/helpers/jwt'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, formatDateTimeSeconds } from '@/lib/utils'
 
 const { feedbackRef, createMock, updateMock, deleteMock, toastMock } = vi.hoisted(() => ({
   feedbackRef: { value: null as unknown },
@@ -38,7 +38,9 @@ vi.mock('vue-i18n', async importOriginal => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string) => key }),
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
+    }),
   }
 })
 
@@ -160,6 +162,20 @@ describe('ReportFeedbackPanel', () => {
     expect(wrapper.find('[data-testid="feedback-status-fb-1"]').exists()).toBe(false)
   })
 
+  it('names each status control after the feedback it sets, for an editor', () => {
+    setAuthToken({ role: 'WorkflowEditor' })
+    feedbackRef.value = ref<ReportFeedbackItem[]>([
+      item(),
+      item({ id: 'fb-2', authorDisplayName: 'Ada Lovelace' }),
+    ])
+    const wrapper = mountPanel()
+
+    const nameOf = (id: string) => wrapper.get(`[data-testid="feedback-status-${id}"]`).attributes('aria-label')
+    expect(nameOf('fb-1')).toContain('page.workflowDetails.feedback.statusOfItem')
+    expect(nameOf('fb-1')).toContain('Grace Hopper')
+    expect(nameOf('fb-2')).toContain('Ada Lovelace')
+  })
+
   it('lets an editor send feedback as themselves and change the status', async () => {
 
     setAuthToken({ role: 'WorkflowEditor' })
@@ -258,6 +274,34 @@ describe('ReportFeedbackPanel', () => {
         expect.objectContaining({ description: 'page.workflowDetails.feedback.deleted' }),
       )
       expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    })
+
+    it('names on each Delete the feedback it deletes, by its author and time', async () => {
+      feedbackRef.value = ref<ReportFeedbackItem[]>([
+        item(),
+        item({ id: 'fb-2', authorDisplayName: 'Ada Lovelace', createdAt: '2026-09-09T10:05:00Z' }),
+      ])
+      const wrapper = mountAttached()
+
+      const nameOf = (id: string) => wrapper.get(`[data-testid="feedback-delete-${id}"]`).attributes('aria-label')
+      expect(nameOf('fb-1')).toBe(
+        `page.workflowDetails.feedback.deleteItem:${JSON.stringify({ item: `page.workflowDetails.feedback.itemBy:${JSON.stringify({ author: 'Grace Hopper', when: formatDateTime('2026-09-09T10:00:00Z') })}` })}`,
+      )
+      expect(nameOf('fb-2')).toContain('Ada Lovelace')
+      expect(nameOf('fb-2')).toContain(formatDateTime('2026-09-09T10:05:00Z'))
+      expect(wrapper.get('[data-testid="feedback-delete-fb-1"]').text()).toBe('page.workflowDetails.feedback.delete')
+    })
+
+    it('tells apart two pieces of feedback one author left in the same minute', async () => {
+      feedbackRef.value = ref<ReportFeedbackItem[]>([
+        item({ createdAt: '2026-09-09T10:00:05Z' }),
+        item({ id: 'fb-2', createdAt: '2026-09-09T10:00:41Z' }),
+      ])
+      const wrapper = mountAttached()
+
+      const names = ['fb-1', 'fb-2'].map(id => wrapper.get(`[data-testid="feedback-delete-${id}"]`).attributes('aria-label'))
+      expect(names[0]).toContain(formatDateTimeSeconds('2026-09-09T10:00:05Z'))
+      expect(names[1]).toContain(formatDateTimeSeconds('2026-09-09T10:00:41Z'))
     })
 
     it('deletes nothing when the reader cancels', async () => {

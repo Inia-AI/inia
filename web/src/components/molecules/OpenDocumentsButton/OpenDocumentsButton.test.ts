@@ -1,76 +1,67 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-
-const { resolveMock, openMock } = vi.hoisted(() => ({
-  resolveMock: vi.fn((to: unknown) => ({
-    href: `/documents?jobId=${(to as { query: { jobId: string } }).query.jobId}`,
-  })),
-  openMock: vi.fn(),
-}))
-
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
-  }),
-}))
-
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ resolve: resolveMock }),
-}))
+import { createI18n } from 'vue-i18n'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { EN } from '@/test/helpers/messages'
 
 import OpenDocumentsButton from './OpenDocumentsButton.vue'
 
+const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false, fallbackWarn: false })
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [{ path: '/documents', name: 'Documents', component: { template: '<div />' } }],
+})
+
+const NEW_TAB = '(opens in a new tab)'
+
+const mountButton = (props: Record<string, unknown> = {}) =>
+  mount(OpenDocumentsButton, { props, global: { plugins: [i18n, router] } })
+
 describe('OpenDocumentsButton', () => {
+  const openMock = vi.fn()
+
   beforeEach(() => {
-    resolveMock.mockClear()
     openMock.mockReset()
     vi.stubGlobal('open', openMock)
   })
 
   it('renders nothing when jobId is null', () => {
-    const wrapper = mount(OpenDocumentsButton, { props: { jobId: null } })
+    const wrapper = mountButton({ jobId: null })
     expect(wrapper.find('button').exists()).toBe(false)
   })
 
   it('renders nothing when jobId is an empty string', () => {
-    const wrapper = mount(OpenDocumentsButton, { props: { jobId: '' } })
+    const wrapper = mountButton({ jobId: '' })
     expect(wrapper.find('button').exists()).toBe(false)
   })
 
   it('renders nothing when jobId is undefined', () => {
-    const wrapper = mount(OpenDocumentsButton)
+    const wrapper = mountButton()
     expect(wrapper.find('button').exists()).toBe(false)
   })
 
-  it('renders a button when jobId is a non-empty string', () => {
-    const wrapper = mount(OpenDocumentsButton, { props: { jobId: 'abc' } })
-    expect(wrapper.find('button').exists()).toBe(true)
+  it('names the row it opens documents for and says the documents open in a new tab', () => {
+    const button = mountButton({ jobId: 'job-1', subject: 'Alpha Fund, Aug 2026' }).get('button')
+
+    expect(button.attributes('aria-label')).toBe(`Open documents for Alpha Fund, Aug 2026 ${NEW_TAB}`)
+    expect(button.attributes('title')).toBe(button.attributes('aria-label'))
   })
 
-  it('icon variant (default) does not render the label text', () => {
-    const wrapper = mount(OpenDocumentsButton, { props: { jobId: 'abc' } })
-    expect(wrapper.text()).not.toContain('shared.openDocuments.label')
+  it('says the documents open in a new tab when it has no row to name', () => {
+    const button = mountButton({ jobId: 'job-1' }).get('button')
+
+    expect(button.attributes('aria-label')).toBe(`Open documents for this job ${NEW_TAB}`)
+    expect(button.attributes('title')).toBe(button.attributes('aria-label'))
   })
 
-  it('default variant renders the label text', () => {
-    const wrapper = mount(OpenDocumentsButton, {
-      props: { jobId: 'abc', variant: 'default' },
-    })
-    expect(wrapper.text()).toContain('shared.openDocuments.label')
-  })
+  it.each(['Alpha Fund, Aug 2026', undefined])('says a new tab opens whenever a click opens one (subject %s)', async subject => {
+    const button = mountButton({ jobId: 'job-123', subject }).get('button')
 
-  it('click opens the Documents route for the jobId in a new tab', async () => {
-    const wrapper = mount(OpenDocumentsButton, { props: { jobId: 'job-123' } })
-    await wrapper.find('button').trigger('click')
-    expect(resolveMock).toHaveBeenCalledWith({
-      name: 'Documents',
-      query: { jobId: 'job-123' },
-    })
-    expect(openMock).toHaveBeenCalledWith(
-      '/documents?jobId=job-123',
-      '_blank',
-      'noopener,noreferrer',
-    )
+    await button.trigger('click')
+
+    expect(openMock).toHaveBeenCalledWith('/documents?jobId=job-123', '_blank', 'noopener,noreferrer')
+    expect(button.attributes('aria-label')?.endsWith(NEW_TAB)).toBe(true)
+    expect(button.attributes('title')).toBe(button.attributes('aria-label'))
   })
 
   it('stops click propagation so parent row-click handlers do not fire', async () => {
@@ -82,15 +73,8 @@ describe('OpenDocumentsButton', () => {
         return { onParentClick: parentHandler }
       },
     }
-    const wrapper = mount(Parent)
+    const wrapper = mount(Parent, { global: { plugins: [i18n, router] } })
     await wrapper.find('button').trigger('click')
     expect(parentHandler).not.toHaveBeenCalled()
-  })
-
-  it('names the row it opens documents for when given one', () => {
-    const button = mount(OpenDocumentsButton, { props: { jobId: 'job-1', subject: 'Alpha Fund, Aug 2026' } }).get('button')
-
-    expect(button.attributes('aria-label')).toBe('shared.openDocuments.openFor:{"subject":"Alpha Fund, Aug 2026"}')
-    expect(button.attributes('title')).toBe(button.attributes('aria-label'))
   })
 })

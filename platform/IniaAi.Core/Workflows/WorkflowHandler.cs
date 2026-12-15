@@ -79,6 +79,12 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     private const string PARAMETERIZED_CONFIG_NO_VARIANTS_SKIP_REASON =
         "Parameterized section config has no variants; the section was not expanded";
 
+    internal const string EMPTY_LOOP_SKIP_REASON =
+        "The loop's List Values Template gave no items, so none of the loop's blocks ran.";
+
+    internal const string UNTITLED_LOOP_SKIP_REASON =
+        "The loop has no List Title, so none of the loop's blocks ran. Enter a List Title on the Loop Start block.";
+
     private const int PERSISTENCE_BREAKER_THRESHOLD = 3;
 
     #endregion
@@ -553,10 +559,11 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            await ProcessLoopsAndUpdateDatabaseAsync(section, userDataUnitOfWork);
+            IReadOnlyList<Block> blocksToDispatch = await ProcessLoopsAndUpdateDatabaseAsync(section, userDataUnitOfWork);
 
             await DispatchSectionBlocksAsync(
                 section,
+                blocksToDispatch,
                 anonymisationMap,
                 userDataUnitOfWork,
                 workflowOutputContext,
@@ -898,7 +905,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
                 continue;
             }
 
-            await ProcessLoopsAndUpdateDatabaseAsync(section, userDataUnitOfWork);
+            _ = await ProcessLoopsAndUpdateDatabaseAsync(section, userDataUnitOfWork);
 
             blocksBySectionOrder[section.Order] = [.. section.Blocks];
 
@@ -1032,6 +1039,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     /// </summary>
     private async Task DispatchSectionBlocksAsync(
         Section section,
+        IReadOnlyList<Block> blocks,
         ConcurrentDictionary<string, string> anonymisationMap,
         IUserDataUnitOfWork userDataUnitOfWork,
         WorkflowOutputContext? workflowOutputContext,
@@ -1039,7 +1047,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     {
         Dictionary<int, List<Block>> sectionBlocks = new()
         {
-            [section.Order] = [.. section.Blocks],
+            [section.Order] = [.. blocks],
         };
 
         WorkflowGraph graph = _graphBuilder.Build(
@@ -1050,13 +1058,13 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
         SchedulingView view = BuildSchedulingView(graph);
 
         Dictionary<string, Block> blocksByKey = new(StringComparer.Ordinal);
-        foreach (Block b in section.Blocks)
+        foreach (Block b in blocks)
         {
             blocksByKey[b.Id] = b;
         }
 
         List<(Section Section, Block Block, WorkflowOutputContext? Context)> dispatchedBlocks =
-            [.. section.Blocks.Select(b => (section, b, workflowOutputContext))];
+            [.. blocks.Select(b => (section, b, workflowOutputContext))];
 
         await RunSchedulerAsync(
             view,
@@ -1439,7 +1447,22 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     {
         Logger.LogInformation("{Section} skipped: {Reason}", section.Title, reason);
 
-        foreach (Block block in section.Blocks)
+        await SkipBlocksAsync(section, section.Blocks, reason, cancellationToken);
+
+        await LogSkippedSectionAsync(section, reason, userDataUnitOfWork);
+    }
+
+    /// <summary>
+    /// Marks each block Skipped with <paramref name="reason"/> and persists it with its own skip
+    /// log row when an execution row exists.
+    /// </summary>
+    private async Task SkipBlocksAsync(
+        Section section,
+        IEnumerable<Block> blocks,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        foreach (Block block in blocks)
         {
             block.ExecutionState ??= new BlockExecutionState(block);
             block.ExecutionState.MarkAsSkipped(reason);
@@ -1450,8 +1473,6 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
                     block, null, BuildSkippedLog(section, reason, block), cancellationToken);
             }
         }
-
-        await LogSkippedSectionAsync(section, reason, userDataUnitOfWork);
     }
 
     private async Task LogSkippedSectionAsync(
@@ -2748,7 +2769,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (output.Documents.Count == 0)
+        if (output.Documents.Count == 0 && output.DownloadOnlyDocuments.Count == 0)
         {
             Logger.LogInformation(
                 "No documents to process for block {BlockId}, skipping document processing",
@@ -2771,12 +2792,27 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
         _ = SharedInputs.TryGetValue(SharedInputKeys.ORGANIZATION_ID, out string? organizationId);
         _ = SharedInputs.TryGetValue(SharedInputKeys.JOB_ID, out string? jobId);
 
+        // LoadContextToWorkflowAsync stamps the class on the documents it loads; a download-only
+        // document is never loaded, so it gets its class here.
+        foreach (DocumentInfo downloadOnly in output.DownloadOnlyDocuments)
+        {
+            if (downloadOnly.Document is not null)
+            {
+                downloadOnly.Document.Class = downloadOnly.DocumentClass;
+            }
+        }
+
         await StoreDocumentsForJob(
-            output,
+            [.. output.Documents, .. output.DownloadOnlyDocuments],
             userDataUnitOfWork,
             organizationId,
             jobId,
             cancellationToken);
+
+        if (output.Documents.Count == 0)
+        {
+            return;
+        }
 
         await _documentProcessingService.ProcessDocumentsAsync(
             output.Documents,
@@ -2796,7 +2832,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     }
 
     private async Task StoreDocumentsForJob(
-        BlockStrategyOutput output,
+        IReadOnlyList<DocumentInfo> documentInfos,
         IUserDataUnitOfWork userDataUnitOfWork,
         string? organizationId,
         string? jobId,
@@ -2814,7 +2850,7 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
             throw new InvalidOperationException("OrganizationId cannot be null when saving document info with a job");
         }
 
-        foreach (DocumentInfo documentInfo in output.Documents)
+        foreach (DocumentInfo documentInfo in documentInfos)
         {
             if (documentInfo.Document is null)
             {
@@ -3560,33 +3596,45 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
             rows.Count);
     }
 
-    private async Task ProcessLoopsAndUpdateDatabaseAsync(
+    /// <summary>
+    /// Expands the section's loop and returns the section's blocks to dispatch. A loop that cannot
+    /// expand, because its list has no items or it has no list title, runs none of its blocks: they
+    /// are marked Skipped with the reason and left out of the returned blocks.
+    /// </summary>
+    private async Task<IReadOnlyList<Block>> ProcessLoopsAndUpdateDatabaseAsync(
         Section section,
         IUserDataUnitOfWork userDataUnitOfWork)
     {
         if (!HasUnprocessedLoops(section))
         {
-            return;
+            return [.. section.Blocks];
         }
 
         List<string> blocksToRemoveFromDb = GetLoopTemplateBlockIds(section);
         var existingBlockIds = section.Blocks.Select(b => b.Id).ToHashSet();
-        int blockCountBefore = section.Blocks.Count;
         // Snapshot for ProcessLoops, which takes a plain Dictionary and only reads it.
-        section.ProcessLoops(new Dictionary<string, string>(SharedInputs), items => ThrowIfLoopExceedsItemCap(section, items));
-        bool loopWasProcessed = section.Blocks.Count != blockCountBefore;
+        LoopExpansion expansion = section.ProcessLoops(
+            new Dictionary<string, string>(SharedInputs),
+            items => ThrowIfLoopExceedsItemCap(section, items));
 
-        if (loopWasProcessed)
+        switch (expansion)
         {
-            ThrowIfLoopExceedsAgentCopyCap(section, existingBlockIds);
+            case LoopExpansion.NoItems:
+                return await SkipUnexpandedLoopAsync(section, EMPTY_LOOP_SKIP_REASON);
+            case LoopExpansion.NoListTitle:
+                return await SkipUnexpandedLoopAsync(section, UNTITLED_LOOP_SKIP_REASON);
+            case LoopExpansion.NoLoop:
+                return [.. section.Blocks];
         }
 
-        if (loopWasProcessed && _isReplayRun)
+        ThrowIfLoopExceedsAgentCopyCap(section, existingBlockIds);
+
+        if (_isReplayRun)
         {
             InjectPendingReplayOutputsForSection(section);
         }
 
-        if (loopWasProcessed && RootOutput?.Id is not null)
+        if (RootOutput?.Id is not null)
         {
             await UpdateWorkflowWithNewLoopBlocksAsync(
                 section,
@@ -3594,6 +3642,27 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
                 blocksToRemoveFromDb,
                 userDataUnitOfWork);
         }
+
+        return [.. section.Blocks];
+    }
+
+    private async Task<IReadOnlyList<Block>> SkipUnexpandedLoopAsync(Section section, string reason)
+    {
+        IReadOnlySet<string> loopBlockIds = section.GetLoopBodyBlockIds();
+
+        Logger.LogInformation(
+            "The loop in section {SectionId} runs none of its {BlockCount} blocks: {Reason}",
+            section.Id,
+            loopBlockIds.Count,
+            reason);
+
+        await SkipBlocksAsync(
+            section,
+            [.. section.Blocks.Where(block => loopBlockIds.Contains(block.Id))],
+            reason,
+            CancellationToken.None);
+
+        return [.. section.Blocks.Where(block => !loopBlockIds.Contains(block.Id))];
     }
 
     private void ThrowIfLoopExceedsItemCap(Section section, int items)
@@ -3661,22 +3730,11 @@ public class WorkflowHandler : IWorkflowHandler, IBlockGroupHost
     /// </summary>
     private async Task SkipUnexpandableParameterizedSectionAsync(Section section, string reason)
     {
-        foreach (Block block in section.Blocks)
-        {
-            if (block.ExecutionState?.Status is ExecutionStatus.Skipped)
-            {
-                continue;
-            }
-
-            block.ExecutionState ??= new BlockExecutionState(block);
-            block.ExecutionState.MarkAsSkipped(reason);
-
-            if (RootOutput?.Id is not null)
-            {
-                await PersistBlockResultGuardedAsync(
-                    block, null, BuildSkippedLog(section, reason, block), CancellationToken.None);
-            }
-        }
+        await SkipBlocksAsync(
+            section,
+            [.. section.Blocks.Where(static block => block.ExecutionState?.Status is not ExecutionStatus.Skipped)],
+            reason,
+            CancellationToken.None);
     }
 
     /// <summary>

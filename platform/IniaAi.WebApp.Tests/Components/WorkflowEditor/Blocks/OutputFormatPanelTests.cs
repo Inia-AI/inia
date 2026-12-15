@@ -49,11 +49,11 @@ public class OutputFormatPanelTests : BunitContext
     }
 
     [Fact]
-    public void AnOpenedPanel_SaysSo_AndShowsItsFormatChoiceInTheRegionItPointsAt()
+    public async Task AnOpenedPanel_SaysSo_AndShowsItsFormatChoiceInTheRegionItPointsAt()
     {
         IRenderedComponent<OutputFormatPanel> panel = RenderPanel(OutputFormatType.None, BLOCK_NAME);
 
-        panel.Find("button[aria-expanded]").Click();
+        await panel.PressAsync(() => panel.Find("button[aria-expanded]"));
 
         IElement header = panel.Find("button[aria-expanded]");
         Assert.Equal("true", header.GetAttribute("aria-expanded"));

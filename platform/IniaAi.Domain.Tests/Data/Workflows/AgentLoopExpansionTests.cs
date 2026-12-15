@@ -17,7 +17,7 @@ public class AgentLoopExpansionTests
         (Workflow workflow, _) = BuildLoopWorkflow();
 
         Section looped = workflow.Sections.First();
-        looped.ProcessLoops([]);
+        _ = looped.ProcessLoops([]);
 
         AgentProperties first = AgentProps(looped, $"{LIST_TITLE}_echo_0");
         AgentProperties second = AgentProps(looped, $"{LIST_TITLE}_echo_1");
@@ -38,7 +38,7 @@ public class AgentLoopExpansionTests
         (Workflow workflow, _) = BuildLoopWorkflow();
 
         Section looped = workflow.Sections.First();
-        looped.ProcessLoops([]);
+        _ = looped.ProcessLoops([]);
 
         string content = AgentProps(looped, $"{LIST_TITLE}_echo_0").WorkerSkills[0].Content;
         Assert.Contains(JSON_LITERAL, content);
@@ -53,7 +53,7 @@ public class AgentLoopExpansionTests
         (Workflow workflow, Section later) = BuildLoopWorkflow();
 
         Section looped = workflow.Sections.First();
-        looped.ProcessLoops([]);
+        _ = looped.ProcessLoops([]);
 
         AgentProperties sameSection = AgentProps(looped, "collector");
         AgentProperties laterSection = AgentProps(later, "later_collector");
@@ -68,7 +68,7 @@ public class AgentLoopExpansionTests
         (Workflow workflow, _) = BuildLoopWorkflow();
 
         Section looped = workflow.Sections.First();
-        looped.ProcessLoops([]);
+        _ = looped.ProcessLoops([]);
 
         Block first = looped.Blocks.Single(b => b.ReplacementTag == $"{LIST_TITLE}_echo_0");
         Block second = looped.Blocks.Single(b => b.ReplacementTag == $"{LIST_TITLE}_echo_1");
@@ -84,7 +84,7 @@ public class AgentLoopExpansionTests
         (Workflow workflow, _) = BuildLoopWorkflow();
 
         Section looped = workflow.Sections.First();
-        looped.ProcessLoops([]);
+        _ = looped.ProcessLoops([]);
 
         List<string> dependencies = looped.Blocks
             .Single(b => b.ReplacementTag == $"{LIST_TITLE}_echo_1")

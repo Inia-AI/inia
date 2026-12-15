@@ -54,6 +54,18 @@ public class VersionStampAgeTests : BunitContext
         history.WaitForAssertion(() => Assert.Contains("21 minutes ago", history.Find(".mud-typography").TextContent));
     }
 
+    [Fact]
+    public void AnAgeAlone_CarriesTheMomentItCounts_AsItsTitleAndMachineReadableTime()
+    {
+        IRenderedComponent<VersionStamp> stamp = RenderStamp(new DateTime(2026, 11, 27, 19, 27, 0, DateTimeKind.Utc));
+
+        AngleSharp.Dom.IElement time = stamp.Find("time");
+        Assert.Equal("20 minutes ago", time.TextContent);
+        Assert.Equal("27 Nov 2026 19:27 UTC", time.GetAttribute("title"));
+        Assert.Equal("2026-11-27T19:27:00Z", time.GetAttribute("datetime"));
+        Assert.Equal("Last saved 20 minutes ago by QA Editor 1", stamp.Find(".mud-typography").TextContent);
+    }
+
     private IRenderedComponent<VersionStamp> RenderStamp(DateTime savedUtc)
     {
         return Render<VersionStamp>(parameters => parameters

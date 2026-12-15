@@ -25,6 +25,27 @@ public class FileMetadataNameTests
         Assert.Equal(NAME_ON_ONE_LINE, fileMetadata.Name);
     }
 
+    [Theory]
+    [InlineData("Report.pdf", "Report", ".pdf")]
+    [InlineData("Report.pdf.pdf", "Report", ".pdf")]
+    [InlineData("Report.PDF.pdf", "Report", ".pdf")]
+    [InlineData("archive.tar.gz", "archive.tar", ".gz")]
+    [InlineData("Annual Report 2024.xlsx", "Annual Report 2024", ".xlsx")]
+    public void AnUploadedName_IsStoredAsItsStem(string uploadedName, string expectedName, string expectedExtension)
+    {
+        var fileMetadata = new FileMetadata("org", uploadedName, 128, StorageProvider.Database);
+
+        Assert.Equal((expectedName, expectedExtension), (fileMetadata.Name, fileMetadata.Extension));
+    }
+
+    [Fact]
+    public void AnUploadedName_IsStoredAsItsStem_WhenTheBytesArriveWithIt()
+    {
+        var fileMetadata = new FileMetadata("org", "Report.pdf.pdf", [1, 2, 3]);
+
+        Assert.Equal(("Report", ".pdf"), (fileMetadata.Name, fileMetadata.Extension));
+    }
+
     [Fact]
     public void ANameWithoutControlCharacters_IsStoredAsItArrived()
     {

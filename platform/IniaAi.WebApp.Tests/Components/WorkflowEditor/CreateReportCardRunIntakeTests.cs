@@ -45,7 +45,7 @@ public sealed class CreateReportCardRunIntakeTests : SignedInRenderTest
         IRenderedComponent<CreateReportCard> card = RenderInApp<CreateReportCard>(parameters => parameters
             .Add(component => component.Job, new Job(ORGANIZATION_ID, "Corp"))
             .AddCascadingValue("EditorContext", new WorkflowEditorContext("Corp", new Workflow("root"), null!)));
-        Button(card, "Generate Report").Click();
+        await card.PressAsync(() => Button(card, "Generate Report"));
 
         card.WaitForAssertion(() => Assert.Contains(RunIntake.PAUSED_MESSAGE, Warnings()));
         Assert.Empty(_jobs.ExecutedJobs);
@@ -66,10 +66,10 @@ public sealed class CreateReportCardRunIntakeTests : SignedInRenderTest
             .Add(component => component.Job, new Job(ORGANIZATION_ID, "Corp"))
             .AddCascadingValue("EditorContext", new WorkflowEditorContext("Corp", workflow, null!)));
 
-        Button(card, "Generate Report").Click();
+        await card.PressAsync(() => Button(card, "Generate Report"));
         dialogs.WaitForAssertion(() => Assert.Contains(dialogs.FindAll("button"), button => button.TextContent.Trim() == "Proceed Anyway"));
         Services.GetRequiredService<RunIntake>().Pause(TimeSpan.FromMinutes(30));
-        dialogs.FindAll("button").Single(button => button.TextContent.Trim() == "Proceed Anyway").Click();
+        await dialogs.PressAsync(() => dialogs.FindAll("button").Single(button => button.TextContent.Trim() == "Proceed Anyway"));
 
         card.WaitForAssertion(() => Assert.Contains(RunIntake.PAUSED_MESSAGE, Warnings()));
         Assert.Empty(_jobs.ExecutedJobs);

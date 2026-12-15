@@ -322,6 +322,7 @@ There is **no** `/block-templates` or `/template-categories` endpoint. Both were
 |--------|----------|-------------|
 | `GET` | `/diagnostics/logs/download` | Download diagnostic logs (Operator, SuperAdmin) |
 | `POST` | `/diagnostics/model-check` | One real model call through the active connector; answers the connector, model id, token counts and time. The post-deploy smoke test (Operator, SuperAdmin) |
+| `GET` | `/system-health` | Runs every health check of the deployment and answers the overall status and each check's name, status, description and error; the report `/readiness` writes only on the API's host, for the Vue app's Health screen. Answers 200 whatever the status (Admin, SuperAdmin) |
 | `GET` | `/meta/version` | API version information (anonymous) |
 | `GET` | `/meta/build` | Build metadata (anonymous) |
 | `GET` | `/meta/uptime` | Process uptime (anonymous) |

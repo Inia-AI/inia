@@ -23,6 +23,12 @@ public static class SharedComponentDefinitionMount
         return new Workflow(SCRATCH_WORKFLOW_NAME) { Title = SCRATCH_WORKFLOW_TITLE };
     }
 
+    /// <summary>Whether a workflow is the Library's scratch workflow, which no user can open or edit.</summary>
+    public static bool IsScratch(Workflow? workflow)
+    {
+        return string.Equals(workflow?.Name, SCRATCH_WORKFLOW_NAME, StringComparison.Ordinal);
+    }
+
     public static Section BuildNewSectionHost(string componentName)
     {
         Workflow scratch = CreateScratchWorkflow();

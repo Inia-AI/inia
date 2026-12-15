@@ -1,6 +1,7 @@
 @using IniaAi.Application.Workflows.EditorAgent
 @using IniaAi.Configuration.Platform
 @using IniaAi.Domain.Entities.UserManagement
+@using IniaAi.WebApp.Components.Components
 @using Microsoft.Extensions.Options
 
 @inject IOptions<EditorAgentSettings> EditorAgentSettings
@@ -9,19 +10,24 @@
     <DialogContent>
         @if (_isNew)
         {
-            <MudTextField @bind-Value="@_id"
+            <MudTextField @ref="_idField"
+                          @bind-Value="@_id"
                           Label="ID"
                           Variant="Variant.Outlined"
                           Required="true"
+                          RequiredError="@RequiredFields.ENTER_AN_ID"
+                          Validation="@(new Func<string?, string?>(IdProblem))"
                           Immediate="true"
-                          MaxLength="450"
+                          MaxLength="@MAX_ID_LENGTH"
                           HelperText="Unique identifier for the tenant (e.g. 'example-bank', 'inia-ai')" />
         }
 
-        <MudTextField @bind-Value="@_name"
+        <MudTextField @ref="_nameField"
+                      @bind-Value="@_name"
                       Label="Name"
                       Variant="Variant.Outlined"
                       Required="true"
+                      RequiredError="@RequiredFields.ENTER_A_NAME"
                       Immediate="true" />
 
         <MudNumericField T="int"
@@ -55,7 +61,7 @@
 
         @if (!string.IsNullOrEmpty(_errorMessage))
         {
-            <MudAlert Severity="Severity.Error" Class="my-2">
+            <MudAlert Severity="Severity.Error" Class="my-2" role="alert">
                 @_errorMessage
             </MudAlert>
         }
@@ -85,10 +91,13 @@
     public bool IsNew { get; set; } = true;
 
     private const string EDITOR_AGENT_DAILY_BATCH_LABEL = "Workflow agent daily spend (USD)";
+    private const int MAX_ID_LENGTH = 450;
     private const int MIN_SIGNATURE_REVIEW_THRESHOLD = 2;
     private const decimal MIN_EDITOR_AGENT_DAILY_BATCH_USD = 0.01m;
     private const decimal MAX_EDITOR_AGENT_DAILY_BATCH_USD = 100000m;
 
+    private MudTextField<string>? _idField;
+    private MudTextField<string> _nameField = default!;
     private string _id = string.Empty;
     private string _name = string.Empty;
     private int _signatureReviewThreshold = MIN_SIGNATURE_REVIEW_THRESHOLD;
@@ -113,31 +122,29 @@
         MudDialog.Cancel();
     }
 
-    private void Submit()
+    private static string? IdProblem(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        if (id.Trim().Length > MAX_ID_LENGTH)
+        {
+            return $"ID must be {MAX_ID_LENGTH} characters or less.";
+        }
+
+        return System.Text.RegularExpressions.Regex.IsMatch(id.Trim(), @"^[a-zA-Z0-9\-_]+$")
+            ? null
+            : "ID must contain only letters, numbers, hyphens, and underscores.";
+    }
+
+    private async Task Submit()
     {
         _errorMessage = string.Empty;
 
-        if (_isNew && string.IsNullOrWhiteSpace(_id))
+        if (!await RequiredFields.AreValidAsync(_idField, _nameField))
         {
-            _errorMessage = "ID is required";
-            return;
-        }
-
-        if (_isNew && _id.Trim().Length > 450)
-        {
-            _errorMessage = "ID must be 450 characters or less";
-            return;
-        }
-
-        if (_isNew && !System.Text.RegularExpressions.Regex.IsMatch(_id.Trim(), @"^[a-zA-Z0-9\-_]+$"))
-        {
-            _errorMessage = "ID must contain only letters, numbers, hyphens, and underscores";
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(_name))
-        {
-            _errorMessage = "Name is required";
             return;
         }
 

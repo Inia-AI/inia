@@ -29,7 +29,7 @@
             return;
         }
 
-        if (!await DialogService.ConfirmsDiscardAsync(TITLE, MESSAGE, keepText: STAY, discardText: LEAVE))
+        if (!await DialogService.ConfirmsAsync(TITLE, MESSAGE, actionText: LEAVE, safeText: STAY))
         {
             context.PreventNavigation();
         }

@@ -5,9 +5,9 @@ export interface NamedFile {
 
 /**
  * Mirrors the server's own composition (`Document.FileName` — `Name.TrimEnd().WithExtension(...)`,
- * `IniaAi.Common/Extensions/StringExtensions.cs`). `FileMetadata.Name` is meant to hold the stem,
- * but some write path stores the whole file name in it, so any consumer that concatenates name and
- * extension doubles it — about 6% of stored files.
+ * `IniaAi.Common/Extensions/StringExtensions.cs`). `FileMetadata.Name` holds the stem, but files
+ * stored before the platform split every uploaded name into stem and extension still hold the whole
+ * file name, so any consumer that concatenates name and extension doubles it.
  */
 export function fullFileName(file: NamedFile): string {
   const name = file.name.trimEnd()

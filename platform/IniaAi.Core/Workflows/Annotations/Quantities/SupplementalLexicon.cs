@@ -20,8 +20,9 @@ namespace IniaAi.Core.Workflows.Annotations.Quantities;
 ///    <c>mass-megatonne</c> or <c>mass-kilotonne</c>; common in
 ///    sustainability / climate reporting.
 ///
-/// Plus a couple of magnitude-scalar shorthand forms not in CLDR's currencies
-/// section (e.g. <c>"MM"</c> for million, common in US finance).
+/// Plus the magnitude-scalar shorthand forms finance writes that CLDR's currencies
+/// section lacks: <c>"MM"</c> for million in US finance, <c>"Mio"</c> in German and Swiss
+/// reports, and the Indian <c>"lakh"</c> and <c>"crore"</c>; and <c>"pct"</c> for percent.
 /// </summary>
 internal static class SupplementalLexicon
 {
@@ -38,6 +39,7 @@ internal static class SupplementalLexicon
         new UnitEntry("bp", UnitKind.Concentration, "concentr-basis-point", UnitPosition.Suffix, RequiresWordBoundary: true),
 
         new UnitEntry("per cent", UnitKind.Concentration, "concentr-percent", UnitPosition.Suffix, RequiresWordBoundary: true),
+        new UnitEntry("pct", UnitKind.Concentration, "concentr-percent", UnitPosition.Suffix, RequiresWordBoundary: true),
 
         new UnitEntry("percentage points", UnitKind.Concentration, "concentr-percentage-point", UnitPosition.Suffix, RequiresWordBoundary: true),
         new UnitEntry("percentage point", UnitKind.Concentration, "concentr-percentage-point", UnitPosition.Suffix, RequiresWordBoundary: true),
@@ -56,5 +58,10 @@ internal static class SupplementalLexicon
 
         new UnitEntry("MM", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e6),
         new UnitEntry("BB", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e9),
+        new UnitEntry("Mio", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e6),
+        new UnitEntry("lakh", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e5),
+        new UnitEntry("lakhs", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e5),
+        new UnitEntry("crore", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e7),
+        new UnitEntry("crores", UnitKind.Magnitude, null, UnitPosition.Either, RequiresWordBoundary: true, MagnitudeFactor: 1e7),
     ];
 }

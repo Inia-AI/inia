@@ -196,6 +196,15 @@ scope element, so a paragraph that leaves edit mode gets its facts decorated aga
 saves each `<fact>` as stored ([Rich text editor](rich-text-editor.md)), so the
 same facts come back decorated.
 
+A paragraph's own sources (`sources` on the report element) show under it as a round counter, a
+button named "{n} sources" (`shared.components.workflowElement.sources`). It is a reka-ui
+`Popover` trigger in `WorkflowContent.vue`: a click, Enter or Space opens a dialog with the same
+name, "Sources", that lists the paragraph's sources, capped to the room the viewport leaves so a
+long list scrolls. Escape closes it and returns focus to the counter. The paragraph's action strip
+(`WorkflowElementWrapper.vue`) sits over the start of the paragraph while it is hidden, so it takes
+no pointer events until the paragraph is hovered or holds focus, and the pointer reaches the
+counter.
+
 Block sources are shown to **every** user; no role check filters the popup or the empty-fact
 count, so a fact whose only sources are upstream blocks keeps its marker for everyone.
 
@@ -210,7 +219,7 @@ Source rows wire up three interactions:
 | Source kind | Click action |
 | --- | --- |
 | Document | A page button (`<button type="button" aria-haspopup="dialog">`) dispatches `PAGE_PREVIEW_EVENT`, which opens the [page preview dialog](../../features/document-management/page-image-api-integration-on-frontend.md#the-page-preview-dialog). An unverified source is plain text with an **Unverified** badge, whose tooltip says the quoted text could not be located in the document's pages, and opens no preview |
-| URL | Anchor opens in a new tab (`target="_blank" rel="noopener noreferrer"`); `isWebUrl` lets only an `http(s)` address become a link, and anything else renders as plain text with the address as its title |
+| URL | Anchor opens in a new tab (`target="_blank" rel="noopener noreferrer"`), and its text ends with a screen-reader-only "(opens in a new tab)" (`common.opensInNewTab`); `isWebUrl` lets only an `http(s)` address become a link, and anything else renders as plain text with the address as its title |
 | Block | Its pages and links behave as the rows above; the "Trace sources / View" button dispatches the source-chain open event |
 
 Hovering a source that carries a cited snippet shows a secondary `data-cited-text` tooltip,
@@ -248,7 +257,7 @@ The panel keeps a `sourceChainStack` of `BlockCitationSource` and renders the **
 - The current block's **cited text**, with show-more/show-less when it overflows.
 - A **sources list** built from `aggregateSources(currentBlock.upstreamSources)`, titled
   "Text above was synthesized with". Document and URL rows behave as in the tooltip (image modal /
-  new tab, `http(s)` links only); clicking another **Block** source pushes it onto the stack to trace one level deeper.
+  new tab, `http(s)` links only, and a URL row's name ends with "(opens in a new tab)"); clicking another **Block** source pushes it onto the stack to trace one level deeper.
   A block with no upstream sources but a Drawn from list skips this section.
 - A **Drawn from** list built from
   `drawnFromSources(currentBlock, citedSourcesOf(currentBlock, citedSourcesByBlock))`, with the

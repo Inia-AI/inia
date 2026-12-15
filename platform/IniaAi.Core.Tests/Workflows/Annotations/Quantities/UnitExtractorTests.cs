@@ -409,4 +409,35 @@ public class UnitExtractorTests
     {
         Assert.Empty(UnitExtractor.Extract(text));
     }
+
+    [Theory]
+    [InlineData("70.52 Mio.", 70.52e6)]
+    [InlineData("70.52 mio", 70.52e6)]
+    [InlineData("70.52 mn", 70.52e6)]
+    [InlineData("5 crore", 5e7)]
+    [InlineData("5 lakh", 5e5)]
+    public void Extract_FinanceScaleWords_ScaleTheFigure(string text, double expected)
+    {
+        Quantity written = Assert.Single(UnitExtractor.Extract(text));
+
+        Assert.Equal(expected, written.BaseValue, 0.001);
+    }
+
+    [Fact]
+    public void Extract_Pct_ReadsAsPercent()
+    {
+        Quantity written = Assert.Single(UnitExtractor.Extract("16 pct"));
+
+        Assert.Equal("concentr-percent", written.Subtype);
+    }
+
+    [Theory]
+    [InlineData("a coupon of 5 pa")]
+    [InlineData("a coupon of 5 PA")]
+    public void Extract_PerAnnum_IsNotPascals(string text)
+    {
+        Quantity written = Assert.Single(UnitExtractor.Extract(text));
+
+        Assert.NotEqual(UnitKind.Pressure, written.Kind);
+    }
 }

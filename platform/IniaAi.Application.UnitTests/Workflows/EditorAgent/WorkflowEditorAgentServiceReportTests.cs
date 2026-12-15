@@ -76,6 +76,19 @@ public sealed partial class WorkflowEditorAgentServiceTests
     }
 
     [Fact]
+    public async Task ListReportsAsync_AFileStoredWithItsExtensionInItsName_IsNamedWithTheExtensionOnce()
+    {
+        _ = await SeedReportAsync(ORG_ID, EditorAgentWorkflows.TYPE, ACME, WorkflowState.Draft, daysAgo: 1, "legacy-invoice.pdf", "annual-report.pdf");
+        await StoreTheWholeFileNameAsync("legacy-invoice", ".pdf");
+
+        EditorAgentReportPage page = (await Service.ListReportsAsync(
+            ORG_ID, USER_ID, EditorAgentWorkflows.TYPE, cancellationToken: TestContext.Current.CancellationToken)).Value;
+
+        EditorAgentReportSummary report = Assert.Single(page.Reports);
+        Assert.Equal(["annual-report.pdf", "legacy-invoice.pdf"], report.DocumentNames);
+    }
+
+    [Fact]
     public async Task ListReportsAsync_FiltersBySearchStatusAndDate_AndPages()
     {
         string oldAcme = await SeedReportAsync(ORG_ID, EditorAgentWorkflows.TYPE, ACME, WorkflowState.Draft, daysAgo: 10, "acme-annual.pdf");
@@ -354,6 +367,17 @@ public sealed partial class WorkflowEditorAgentServiceTests
     {
         AgentRunDocument document = Assert.Single(run.Documents, document => document.Name == name);
         return Encoding.UTF8.GetString(document.Content.Span);
+    }
+
+    /// <summary>Stores a file's whole name, extension included, the way older uploads were stored.</summary>
+    private async Task StoreTheWholeFileNameAsync(string stem, string extension)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+
+        FileMetadata file = await context.FileMetadata.SingleAsync(row => row.Name == stem, TestContext.Current.CancellationToken);
+        file.Name = stem + extension;
+        _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
     /// <summary>

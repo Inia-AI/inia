@@ -20,18 +20,12 @@ public abstract class BaseChatConnector
     /// </summary>
     protected readonly SemaphoreSlim ConcurrencySemaphore;
 
-    ///// <summary>
-    ///// Shared HttpClient instance for LLM API calls.
-    ///// </summary>
-    //protected readonly HttpClient HttpClient;
-
     /// <summary>
     /// Initializes the <see cref="BaseChatConnector"/> with a token rate limit and concurrency limit.
     /// </summary>
-    /// <param name="maxTokensPerWindow">Maximum allowed input tokens in the window.</param>
-    /// <param name="window">Time window for token budget (e.g., 1 minute).</param>
+    /// <param name="logger">Logger for this connector.</param>
     /// <param name="maxConcurrency">Maximum allowed parallel API calls.</param>
-    /// <param name="httpClient">HttpClient to use for HTTP calls.</param>
+    /// <param name="limiter">The input token window shared by every call on the server.</param>
     protected BaseChatConnector(
         ILogger logger,
         int maxConcurrency,
@@ -44,28 +38,35 @@ public abstract class BaseChatConnector
     /// <summary>
     /// Sends a request to the LLM provider after enforcing token rate limit and concurrency.
     /// </summary>
-    /// <param name="requestBody">The request payload to send.</param>
     /// <param name="estimatedTokens">Estimated input tokens for this request.</param>
     /// <param name="sendAsync">A delegate that sends the actual HTTP request.</param>
     /// <param name="cancellationToken">A cancellation token to cancel the operation.</param>
-    /// <returns>Returns the raw response string from the LLM provider.</returns>
+    /// <returns>The response from the LLM provider.</returns>
     /// <remarks>
-    /// Child classes should call this helper to enforce global limits.
+    /// Child classes should call this helper to enforce global limits. A call waits for room in the
+    /// token window before it takes a concurrency slot, so a slot is held only while a call sends and
+    /// receives, never while it waits for tokens.
     /// </remarks>
     protected async Task<ResponseContentSequence> SendRequestWithGuardsAsync(
         int estimatedTokens,
         Func<Task<ResponseContentSequence>> sendAsync,
         CancellationToken cancellationToken = default)
     {
-        // Wait for concurrency slot
-        await ConcurrencySemaphore.WaitAsync(cancellationToken);
+        TokenReservation reservation = await TokenRateLimiter.WaitForPermissionAsync(estimatedTokens, cancellationToken);
 
         try
         {
-            // Wait for enough available tokens in the rolling window
-            await TokenRateLimiter.WaitForPermissionAsync(estimatedTokens, cancellationToken);
+            await ConcurrencySemaphore.WaitAsync(cancellationToken);
+        }
+        catch
+        {
+            TokenRateLimiter.ReleaseUnsent(reservation);
+            throw;
+        }
 
-            // Call the actual HTTP request delegate
+        try
+        {
+            TokenRateLimiter.RecordSent(reservation);
             return await sendAsync();
         }
         finally

@@ -61,7 +61,7 @@ public class BlockPanelHeaderNameTests : DesignerPageOpeningTest
     {
         IRenderedComponent<BlockInteraction> card = await RenderCardAsync(type);
 
-        await card.InvokeAsync(() => Header(card, panel).Click());
+        await card.PressAsync(() => Header(card, panel));
 
         List<IElement> sections = [.. card.Find($"#{Header(card, panel).GetAttribute("aria-controls")}").QuerySelectorAll("button[aria-expanded]")];
         Assert.NotEmpty(sections);
@@ -73,7 +73,7 @@ public class BlockPanelHeaderNameTests : DesignerPageOpeningTest
     {
         IRenderedComponent<BlockInteraction> card = await RenderCardAsync();
 
-        await card.InvokeAsync(() => Header(card, "Advanced settings").Click());
+        await card.PressAsync(() => Header(card, "Advanced settings"));
 
         IElement header = Header(card, "Advanced settings");
         Assert.Equal("true", header.GetAttribute("aria-expanded"));

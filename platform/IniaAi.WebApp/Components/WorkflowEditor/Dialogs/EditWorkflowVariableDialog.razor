@@ -19,16 +19,19 @@
                                   @bind-Value="@_replacementTag"
                                   Validation="@(new Func<string?, string?>(ReplacementTagProblem))"
                                   For="@(() => _replacementTag)"
-                                  Required="true" />
+                                  Required="true"
+                                  RequiredError="Enter a replacement tag." />
                 </MudItem>
 
                 <MudItem xs="12" md="6">
-                    <MudTextField Label="Display Name"
+                    <MudTextField @ref="_displayNameField"
+                                  Label="Display Name"
                                   Variant="Variant.Outlined"
                                   HelperText="User-friendly name for this variable"
                                   @bind-Value="@_displayName"
                                   For="@(() => _displayName)"
-                                  Required="true" />
+                                  Required="true"
+                                  RequiredError="Enter a display name." />
                 </MudItem>
             </MudGrid>
 
@@ -203,7 +206,7 @@
 
             @if (!string.IsNullOrEmpty(_errorMessage))
             {
-                <MudAlert Severity="Severity.Error">
+                <MudAlert Severity="Severity.Error" role="alert">
                     @_errorMessage
                 </MudAlert>
             }
@@ -231,6 +234,7 @@
         ? "Create"
         : "Save";
     private MudTextField<string> _replacementTagField = default!;
+    private MudTextField<string> _displayNameField = default!;
     private string _replacementTag = string.Empty;
     private string _displayName = string.Empty;
     private string _description = string.Empty;
@@ -298,22 +302,8 @@
     {
         _errorMessage = string.Empty;
 
-        // Validation
-        if (string.IsNullOrWhiteSpace(_replacementTag))
+        if (!await RequiredFields.AreValidAsync(_replacementTagField, _displayNameField))
         {
-            _errorMessage = "Replacement tag is required";
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(_displayName))
-        {
-            _errorMessage = "Display name is required";
-            return;
-        }
-
-        if (ReplacementTagProblem(_replacementTag) is not null)
-        {
-            await _replacementTagField.ValidateAsync();
             return;
         }
 

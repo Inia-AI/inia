@@ -37,4 +37,11 @@ public class AgeWordsTests
     {
         Assert.Equal("26 Oct 2026 UTC", AgeWords.Of(_now.AddDays(-7), _now));
     }
+
+    [Fact]
+    public void ASavedMoment_ReadsAsItsDateAndMinuteInUtc_InTheStyleAnAgeFallsBackTo()
+    {
+        Assert.Equal("7 Dec 2026 18:45 UTC", AgeWords.MomentOf(new DateTime(2026, 12, 7, 18, 45, 59, DateTimeKind.Utc)));
+        Assert.Equal("26 Oct 2026 20:26 UTC", AgeWords.MomentOf(_now.AddDays(-7)));
+    }
 }

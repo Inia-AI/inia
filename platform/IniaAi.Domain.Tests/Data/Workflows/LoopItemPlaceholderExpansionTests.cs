@@ -104,7 +104,7 @@ public class LoopItemPlaceholderExpansionTests
         };
         Assert.NotNull(afterLoop);
 
-        section.ProcessLoops([]);
+        _ = section.ProcessLoops([]);
 
         return section;
     }

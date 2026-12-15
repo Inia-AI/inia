@@ -63,6 +63,27 @@ public class DocumentClassManagerTests : SignedInRenderTest
         Assert.Contains("Is for output documents", headers);
     }
 
+    [Fact]
+    public async Task EachRowAction_NamesTheDocumentClassItActsOn()
+    {
+        _ = await SignInAsync("editor@inia.ai", Roles.ADMIN);
+        Workflow workflow = WorkflowWithASearch();
+        _ = new DocumentClass(workflow, "required") { DisplayName = "QA required document" };
+        _ = new DocumentClass(workflow, "scanned") { DisplayName = "QA scanned document" };
+
+        _ = Render<MudPopoverProvider>();
+        IRenderedComponent<DocumentClassManager> manager = Render<DocumentClassManager>(p => p.Add(c => c.Workflow, workflow));
+
+        manager.WaitForAssertion(() => Assert.Equal(
+            [
+                "Edit document class: QA required document",
+                "Remove document class: QA required document",
+                "Edit document class: QA scanned document",
+                "Remove document class: QA scanned document",
+            ],
+            manager.FindAll("tbody button[aria-label*='document class']").Select(button => button.GetAttribute("aria-label"))));
+    }
+
     private static Workflow WorkflowWithASearch()
     {
         var workflow = new Workflow("root");

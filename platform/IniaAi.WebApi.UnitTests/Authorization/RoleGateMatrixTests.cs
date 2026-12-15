@@ -23,6 +23,7 @@ public class RoleGateMatrixTests
         { typeof(CounterpartyTypesController), nameof(CounterpartyTypesController.DeleteCounterpartyType), [Roles.WORKFLOW_EDITOR, Roles.SUPER_ADMIN] },
         { typeof(DiagnosticsController), nameof(DiagnosticsController.DownloadLog), [Roles.OPERATOR, Roles.SUPER_ADMIN] },
         { typeof(DiagnosticsController), nameof(DiagnosticsController.CheckModel), [Roles.OPERATOR, Roles.SUPER_ADMIN] },
+        { typeof(SystemHealthController), nameof(SystemHealthController.GetSystemHealth), [Roles.ADMIN, Roles.SUPER_ADMIN] },
         { typeof(ModelPricingController), nameof(ModelPricingController.GetModelPricings), [Roles.OPERATOR, Roles.SUPER_ADMIN] },
         { typeof(ModelPricingController), nameof(ModelPricingController.Update), [Roles.OPERATOR, Roles.SUPER_ADMIN] },
         { typeof(TenantModelSettingsController), nameof(TenantModelSettingsController.GetTenantModelSettings), [Roles.OPERATOR, Roles.SUPER_ADMIN] },

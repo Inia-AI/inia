@@ -1,0 +1,100 @@
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
+@inject IJSRuntime JsRuntime
+
+@* MudChip draws its own close button out of the tab order, so a keyboard cannot remove a chip that is
+   not itself a button, and a chip that is a button holds its close button inside it. This chip is never
+   a button: its text is a button of its own when it does something, and its remove button takes the
+   focus. Each names what it acts on. *@
+<MudChip T="string"
+         Size="Size.Small"
+         Variant="@Variant"
+         Color="@Color"
+         Icon="@Icon"
+         Class="@Class"
+         @attributes="Attributes">
+    @if (OnSelect.HasDelegate)
+    {
+        <button type="button"
+                class="editor-plain-button removable-chip__select"
+                title="@Title"
+                aria-label="@ActionName.For(SelectAction, Text)"
+                @onclick="OnSelect">@Text</button>
+        <span class="removable-chip__divider" aria-hidden="true"></span>
+    }
+    else
+    {
+        @Text
+    }
+    <MudIconButton Class="mud-chip-close-button removable-chip__remove"
+                   Icon="@Icons.Material.Filled.Cancel"
+                   Size="Size.Small"
+                   id="@_removeId"
+                   aria-label="@ActionName.For(RemoveAction, Text)"
+                   OnClick="RemoveAsync" />
+</MudChip>
+
+@code {
+    public const string FOCUS_AFTER_REMOVAL_JS = "removableChip.focusAfterRemoval";
+
+    private readonly string _removeId = $"removable-chip-{Guid.NewGuid():N}";
+
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>What the remove button does, such as "Remove filter"; its name goes on with the chip's text.</summary>
+    [Parameter, EditorRequired]
+    public string RemoveAction { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public EventCallback OnRemove { get; set; }
+
+    /// <summary>Makes the chip's text a button of its own, beside the remove button.</summary>
+    [Parameter]
+    public EventCallback OnSelect { get; set; }
+
+    /// <summary>What the text button does, such as "Choose feedback"; its name goes on with the chip's text.</summary>
+    [Parameter]
+    public string SelectAction { get; set; } = string.Empty;
+
+    /// <summary>The text button's tooltip.</summary>
+    [Parameter]
+    public string? Title { get; set; }
+
+    /// <summary>
+    /// A selector for the control that takes the focus when the last chip of its row is removed. Removing
+    /// any other chip moves the focus to the next chip's remove button.
+    /// </summary>
+    [Parameter]
+    public string? FocusWhenLast { get; set; }
+
+    [Parameter]
+    public string? Icon { get; set; }
+
+    [Parameter]
+    public Color Color { get; set; } = Color.Default;
+
+    [Parameter]
+    public Variant Variant { get; set; } = Variant.Outlined;
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public IReadOnlyDictionary<string, object>? Attributes { get; set; }
+
+    private async Task RemoveAsync()
+    {
+        try
+        {
+            await JsRuntime.InvokeVoidAsync(FOCUS_AFTER_REMOVAL_JS, _removeId, FocusWhenLast);
+        }
+        catch (JSException)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+
+        await OnRemove.InvokeAsync();
+    }
+}

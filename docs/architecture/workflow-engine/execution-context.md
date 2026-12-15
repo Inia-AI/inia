@@ -18,7 +18,7 @@ The `WorkflowHandler` class (`platform/IniaAi.Core/Workflows/WorkflowHandler.cs`
 ### Core Responsibilities
 
 **Strategy registry**
-- The `WorkflowHandler` constructor takes its strategies from `BlockStrategies`: the platform's own `IBlockStrategy` for each built-in `BlockTypes` value, and each strategy a closed module or an extension registers through `BlockStrategyRegistration`. A block of a platform type with no strategy, such as a loop block left unexpanded, fails with `No strategy found for block type: …`. A block of a closed module's type, an extension's type or a type the build does not know fails with `UnavailableBlockTypes.RunMessage`. The catalog is on [Block Strategies](block-strategy-pattern.md).
+- The `WorkflowHandler` constructor takes its strategies from `BlockStrategies`: the platform's own `IBlockStrategy` for each built-in `BlockTypes` value, and each strategy a closed module or an extension registers through `BlockStrategyRegistration`. A block of a platform type with no strategy, such as a loop block of a second loop in one section or a loop block run on its own from the editor, fails with `No strategy found for block type: …`. A block of a closed module's type, an extension's type or a type the build does not know fails with `UnavailableBlockTypes.RunMessage`. The catalog is on [Block Strategies](block-strategy-pattern.md).
 
 **State**
 - The `SharedInputs` `ConcurrentDictionary<string, string>` holds the run's system values and variable values (see [Shared Inputs](#shared-inputs--context-management)).

@@ -240,13 +240,16 @@ describe('HomeView.vue idle states', () => {
     find: (selector: string) => { text: () => string }
   }) => wrapper.find('.brief-status').text()
 
-  it('invites the next report even when reports wait for review', async () => {
+  it('points at the review pile, never at an empty desk, while reports wait for review', async () => {
     state().reviewDocket.value = odata([DRAFT_ROW], 5)
     const wrapper = await mountView()
 
-    expect(EN.shared.agentActivity.premiseIdleInvites).toContain(
-      premiseOf(wrapper),
-    )
+    expect(premiseOf(wrapper)).toBe('shared.agentActivity.premiseReview:5')
+    expect(EN.shared.agentActivity.premiseIdleInvites).not.toContain(premiseOf(wrapper))
+
+    await wrapper.findAll('.view-pill')[1].trigger('click')
+
+    expect(premiseOf(wrapper)).toBe('shared.agentActivity.premiseReview:5')
 
     const idleCard = wrapper.find('.strata-idle-card')
     expect(idleCard.exists()).toBe(true)

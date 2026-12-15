@@ -745,11 +745,12 @@ The report agent's runs call back to the platform's MCP server at `/mcp/report-a
 address in `AgentRuntimeSettings:McpServerUrl`. Both the platform's startup check
 (`McpServerAddress`) and the runtime's `parseMcpServerUrl` take https to any host, and plain http
 only to loopback (`localhost`, 127.0.0.0/8, `::1`), a name without a dot (such as `api`), a name
-ending `.svc`, `.svc.cluster.local` or `.cluster.local`, or an RFC 1918 or IPv6 ULA address. Both
-refuse plain http to a name with an internationalised (`xn--`) label and to an IPv4-mapped IPv6
-address such as `[::ffff:127.0.0.1]`, and both test the same addresses. There
-is no setting to widen it (decided 11 December 2026). The routes, decided on 7 December 2026 and
-widened to cluster addresses on 8 December 2026:
+ending `.svc`, `.svc.cluster.local` or `.cluster.local`, an RFC 1918 or IPv6 ULA address, or
+exactly `host.docker.internal`. Both refuse plain http to a name with an internationalised (`xn--`)
+label and to an IPv4-mapped IPv6 address such as `[::ffff:127.0.0.1]`, and both test the same
+addresses. There is no setting to widen it (decided 11 December 2026). The routes, decided on
+7 December 2026, widened to cluster addresses on 8 December 2026 and to `host.docker.internal` on
+14 December 2026:
 
 - **The same host: plain HTTP on the private container network.** When the runtime and the API
   run on the same host, the runtime calls the API by its container name on the network they
@@ -758,6 +759,12 @@ widened to cluster addresses on 8 December 2026:
 - **The same cluster: plain HTTP to a private cluster address.** When the runtime and the API
   run in one cluster, the runtime calls the API at its cluster-internal service address, also
   when the two run on different nodes. The traffic stays on the cluster's private network.
+- **Local development: plain HTTP to `host.docker.internal`.** When the platform runs on the
+  machine outside Docker and the runtime runs in Docker, the runtime calls the API at
+  `http://host.docker.internal:<port>/mcp/report-agent`. It is the name Docker gives the machine
+  it runs on, so, as with loopback, the traffic never leaves the machine. Only that exact name:
+  `foo.host.docker.internal` and every other name that ends with it are refused. Deployments keep
+  the container or cluster name.
 - **Any other route: HTTPS.** A runtime that reaches the API by any other address uses HTTPS.
 
 The one-command stack, the open repository's `compose.yaml`, runs both containers on its compose network,

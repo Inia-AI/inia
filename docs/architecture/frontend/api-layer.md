@@ -284,7 +284,7 @@ The shared `API` object (`src/api/index.ts`) registers **29 service modules**, o
 | `executedWorkflows` | `executed-workflows/download` | Downloading executed-workflow artifacts. |
 | `files` | `files` | Multipart upload + blob download, and `uploadEndpoint`, the absolute upload URL the uploader prints in its diagnostics. |
 | `graphRag` | `workflow-executions/{runId}/graph/query` | Graph-RAG provenance queries over an execution (`queryProvenance`, Zod), which the AI panel's Explore tab sends. The app has no client for `graph/validate/{targetTag}`. |
-| `health` | `health` (no prefix — see note) | Backend health probe. |
+| `health` | `system-health` | The deployment's health checks for the Health screen (Admin, SuperAdmin). |
 | `iniaSpend` | `token-usage/inia-spend`, `token-usage/inia-spend/monthly-cap` | The organization's Inia spend this month, its monthly cap with who set it and the daily cap, validated with `IniaSpendSchema`; `useSetMonthlyCap` sets or clears the cap and puts the answer in the read's cache. The token usage page's **Inia spending** section, for `ADMIN_ROLES` where the organization has `inia`. |
 | `jobs` | `jobs` | Background job listing/status (OData). |
 | `meta` | `meta/version` | Build/version metadata. |
@@ -305,9 +305,4 @@ The shared `API` object (`src/api/index.ts`) registers **29 service modules**, o
 | `workflows` | `workflow-templates/{workflowTypeId}/summary` | Workflow type options derived from the category summaries (`useGetWorkflowTypeOptions`, which shares the summaries query described above and fetches through `WorkflowCategories`) and the per-type workflow summary (`getWorkflowSummaryByType`). |
 
 
-> [!TIP]
-> **One documented exception**
->
-> `health/service.ts` calls `this.instance.get('health')` **directly, without `getApiPath(...)`**, so it hits `health` rather than `api/v1/health`. This is the single intentional deviation from the version-prefix convention; every other service routes through `getApiPath`.
-
-The Health screen (`HealthView`, route `/health`) is the only reader of `getHealth`, and it does not show the API's health on a deployment. The API maps `/health` with `MapHealthChecks` in `Program.cs`, which answers the plain text `Healthy`, not the `HealthResponse` JSON that `src/api/health/schema.ts` declares. Behind the web image, `VITE_API_URL` is `/` and the image's nginx answers `location = /health` itself with the plain text `ok`: a direct visit to `/health` shows that text instead of the SPA's screen, and the screen's probe reads nginx's answer, never the API's. [Build and deploy](build-and-deploy.md) owns the nginx routes.
+The Health screen (`HealthView`, route `/system-health`, `allowedRoles: ADMIN_ROLES`) is the only reader of `getSystemHealth`, through `useSystemHealth`. It reads `GET api/v1/system-health`, which runs every health check of the deployment for a signed-in `Admin` or `SuperAdmin` and answers the overall status and each check's name, status, description and error (`SystemHealthReport` in `src/api/health/schema.ts`). The screen shows them in a table. A refusal does not read as an outage: a 403 says only an administrator can read the deployment's health, a 401 asks for a new sign-in, and only a request that gets no other answer says "The API did not answer". The screen cannot read the API's own `/readiness`: that endpoint writes its checks only for a caller on the API's host, and the AWS and Azure firewalls in front of a deployment block every path that names readiness, so the new path does not. It is not at `/health` either, which the web image's nginx answers itself for the container `HEALTHCHECK`; [Build and deploy](build-and-deploy.md) owns the nginx routes.

@@ -216,7 +216,8 @@ public class AgentRuntimeSettings : IValidatableObject
             yield return new ValidationResult(
                 $"{SectionName}:{nameof(McpServerUrl)} must be an absolute https address, or http only to loopback, "
                 + "a host name with no dot such as 'api', a cluster service name ending '.svc', '.svc.cluster.local' "
-                + "or '.cluster.local', or a private IP address. Use https for any other host.",
+                + "or '.cluster.local', a private IP address, or exactly 'host.docker.internal' for local development. "
+                + "Use https for any other host.",
                 [nameof(McpServerUrl)]);
         }
 

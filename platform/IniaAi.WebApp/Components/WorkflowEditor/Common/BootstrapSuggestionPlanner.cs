@@ -127,6 +127,37 @@ public static class BootstrapSuggestionPlanner
         return (checkedNodes[0], [.. checkedNodes.Skip(1)]);
     }
 
+    /// <summary>
+    /// The name of a suggestion's action button: its visible label, then the suggestion it acts on, so a
+    /// screen-reader user who lists the page's buttons can tell one suggestion's button from another's.
+    /// </summary>
+    public static string ActionNameOf(
+        SharedComponentBootstrapSuggestion suggestion,
+        int checkedCount,
+        IReadOnlyCollection<SharedComponentBootstrapSuggestion> shown)
+    {
+        return ActionName.For(ActionLabel(suggestion, checkedCount), Subject(suggestion, shown));
+    }
+
+    /// <summary>
+    /// A suggestion by its name, or, when another shown suggestion has the same name, by its name and where
+    /// its first copy sits, which no other suggestion shares.
+    /// </summary>
+    public static string Subject(
+        SharedComponentBootstrapSuggestion suggestion,
+        IReadOnlyCollection<SharedComponentBootstrapSuggestion> shown)
+    {
+        bool nameIsShared = shown.Count(other =>
+            string.Equals(other.SuggestedName, suggestion.SuggestedName, StringComparison.Ordinal)) > 1;
+        if (!nameIsShared || suggestion.Nodes.Count == 0)
+        {
+            return suggestion.SuggestedName;
+        }
+
+        SharedComponentBootstrapNode first = suggestion.Nodes[0];
+        return $"{suggestion.SuggestedName} ({first.WorkflowTypeName}, {DescribeLocation(first)})";
+    }
+
     public static string ActionLabel(SharedComponentBootstrapSuggestion suggestion, int checkedCount)
     {
         if (checkedCount == 0)

@@ -140,6 +140,7 @@ public class SomeCardTests : SignedInRenderTest
 - Register extra services in the derived class's constructor. bUnit refuses a registration after the first render or the first database read.
 - Find controls by accessible name or button text (`Shows`), not by MudBlazor CSS classes, which change between MudBlazor releases.
 - Wait for anything a component loads in `OnInitializedAsync` (`WaitForAssertion`, `WaitForElement`); never sleep.
+- Find a control and press it in one step on the renderer's thread, with `PressAsync` (`platform/IniaAi.WebApp.Tests/Presses.cs`): `await card.PressAsync(() => Button(card, "Save"))`. Never press an element found earlier, and never call `Click()` on one outside `PressAsync`. A control found first and pressed later can carry an event handler that a render in between has replaced, and the press then fails with `UnknownEventHandlerIdException`, often only on a loaded CI machine. A `MudMenu`, for one, renders its button again after it first draws and again when it opens.
 - Rendering a page directly ignores its `[Authorize]` attribute, which the router enforces. Page gates are attribute tests (`PageRoleGatesTests`); render tests cover what shows inside a page.
 - Use the bUnit 2 API (`BunitContext`, `Render<T>`). Most examples online are bUnit 1 (`TestContext`, `RenderComponent<T>`). In a file that imports both `Bunit` and `Xunit`, write `Xunit.TestContext.Current`.
 

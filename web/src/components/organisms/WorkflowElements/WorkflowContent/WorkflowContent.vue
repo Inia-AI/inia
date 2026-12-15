@@ -5,6 +5,7 @@ import AiPanel from '@/components/organisms/AiPanel/AiPanel.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Tooltip,
   TooltipContent,
@@ -475,25 +476,27 @@ const onTerminalSubmit = () => {
             </Tooltip>
           </TooltipProvider>
 
-          <TooltipProvider v-if="sources && sources.length > 0">
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <button type="button" class="source-counter-target button-reset hit-target" :aria-label="sourcesLabel">
-                  <span class="source-counter">{{ sources.length }}</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>
-                <ul class="m-0 pl-5 list-disc">
-                  <li
-                    v-for="(source, idx) in sources"
-                    :key="idx"
-                  >
-                    {{ source }}
-                  </li>
-                </ul>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          <Popover v-if="sources && sources.length > 0">
+            <PopoverTrigger as-child>
+              <button type="button" class="source-counter-target button-reset hit-target" :aria-label="sourcesLabel">
+                <span class="source-counter">{{ sources.length }}</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              :aria-label="$t('shared.citations.marker.popupLabel')"
+              align="start"
+              class="w-auto max-w-sm max-h-(--reka-popover-content-available-height) overflow-y-auto px-3 py-1.5 text-sm wrap-anywhere"
+            >
+              <ul class="m-0 pl-5 list-disc">
+                <li
+                  v-for="(source, idx) in sources"
+                  :key="idx"
+                >
+                  {{ source }}
+                </li>
+              </ul>
+            </PopoverContent>
+          </Popover>
         </div>
       </template>
     </template>
@@ -996,7 +999,9 @@ const onTerminalSubmit = () => {
    SOURCE COUNTER BADGE
    ======================================== */
 
+/* Positioned, so it paints over the paragraph's action strip, which slides across it as the paragraph is hovered. */
 .source-counter-target {
+  position: relative;
   margin-top: 0.375rem;
 }
 

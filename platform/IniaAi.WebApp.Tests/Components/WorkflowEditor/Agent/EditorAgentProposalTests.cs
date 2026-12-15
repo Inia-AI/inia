@@ -405,7 +405,7 @@ public sealed class EditorAgentProposalTests : EditorAgentRenderTest
         _ = panel.WaitForElement("textarea:not([disabled])");
 
         await panel.InvokeAsync(() => panel.Find("textarea").Input(QUESTION));
-        await panel.InvokeAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send").Click());
+        await panel.PressAsync(() => panel.FindAll("button").Single(button => button.TextContent.Trim() == "Send"));
         _ = panel.WaitForElement("[data-testid=editor-agent-proposal]", TimeSpan.FromSeconds(30));
 
         return panel;
@@ -424,7 +424,7 @@ public sealed class EditorAgentProposalTests : EditorAgentRenderTest
     private static void Click(IRenderedComponent<EditorAgentPanel> panel, Func<IElement> scope, string accessibleName)
     {
         // Live progress re-renders the panel at any moment: find and act inside one dispatch.
-        panel.InvokeAsync(() => scope().QuerySelectorAll("button").Single(button => button.GetAttribute("aria-label") == accessibleName).Click())
+        panel.PressAsync(() => scope().QuerySelectorAll("button").Single(button => button.GetAttribute("aria-label") == accessibleName))
             .GetAwaiter().GetResult();
     }
 

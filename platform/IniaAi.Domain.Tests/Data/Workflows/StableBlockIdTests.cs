@@ -87,7 +87,7 @@ public class StableBlockIdTests
     {
         Section section = BuildLoopSection();
 
-        section.ProcessLoops([]);
+        _ = section.ProcessLoops([]);
 
         int nullStableCount = section.Blocks.Count(b => string.IsNullOrEmpty(b.StableBlockId));
 
@@ -101,7 +101,7 @@ public class StableBlockIdTests
         Section section = BuildLoopSection();
         section.Blocks.Single(block => block.ReplacementTag == "body").DataOutputName = "facility";
 
-        section.ProcessLoops([]);
+        _ = section.ProcessLoops([]);
 
         Assert.Equal(
             ["facility_0", "facility_1"],
@@ -114,7 +114,7 @@ public class StableBlockIdTests
         Section section = BuildLoopSection();
         section.Blocks.Single(block => block.ReplacementTag == "body").DataOutputName = new string('n', Block.MAX_REPLACEMENT_TAG_LENGTH);
 
-        section.ProcessLoops([]);
+        _ = section.ProcessLoops([]);
 
         Assert.All(
             section.Blocks.Where(block => block.IsDataOutput),
@@ -155,7 +155,7 @@ public class StableBlockIdTests
     {
         Section section = BuildLoopSection();
 
-        section.ProcessLoops([]);
+        _ = section.ProcessLoops([]);
 
         return [.. section.Blocks
             .Where(b => !string.IsNullOrEmpty(b.StableBlockId))

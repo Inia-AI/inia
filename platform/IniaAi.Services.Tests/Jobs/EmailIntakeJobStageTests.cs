@@ -326,6 +326,26 @@ public class EmailIntakeJobStageTests
     }
 
     [Fact]
+    public async Task ProcessAsync_BodyConversionFails_NamesAFileStoredWithItsExtensionInItsNameOnce()
+    {
+        Job job = EmailIntakeJobStageFixture.CreateJob(EmailIntakeModes.PDF_ONLY);
+        DocumentInfo emailInfo = _fixture.CreateEmailDocumentInfo(job.Id);
+        emailInfo.Document!.FileMetadata!.Name = "monitoring.eml";
+        _fixture.SetupJobDocuments(job, emailInfo);
+        _ = _fixture.EmailExpansionService.RenderBodyAsync(EmailIntakeJobStageFixture.EmailBytes, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new EmailConversionException("render failed", new InvalidDataException("bad bytes")));
+
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _stage.ProcessAsync(job, EXECUTION_ID, _fixture.UnitOfWork, TestContext.Current.CancellationToken));
+
+        Assert.Contains("'monitoring.eml' could not", failure.Message, StringComparison.Ordinal);
+        await _fixture.WorkflowOutputService.Received(1).AppendDocumentIntakeErrorLogAsync(
+            EXECUTION_ID,
+            "monitoring.eml",
+            Arg.Any<string>());
+    }
+
+    [Fact]
     public async Task ProcessAsync_DedupedDocumentWithStoragePath_DoesNotStoreAgain()
     {
         Job job = EmailIntakeJobStageFixture.CreateJob(EmailIntakeModes.PDF_ONLY);

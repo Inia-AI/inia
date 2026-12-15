@@ -5,7 +5,9 @@ using IniaAi.Domain.Entities.WorkflowExecutions;
 using IniaAi.Domain.Entities.Workflows;
 using IniaAi.Domain.Entities.Workflows.Blocks.Properties;
 using IniaAi.Domain.Entities.Workflows.Enums;
+using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.Samples.WordCount;
+using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
 using System.Runtime.Loader;
 using Block = IniaAi.Domain.Entities.Workflows.Blocks.Block;
@@ -59,7 +61,7 @@ public class BlockExtensionTests : IClassFixture<WorkflowsFixture<BlockExtension
     }
 
     [Fact]
-    public async Task ALoopLeftUnexpanded_DoesNotSendTheReaderToAnExtension()
+    public async Task ALoopBlockRunOnItsOwn_DoesNotSendTheReaderToAnExtension()
     {
         Workflow root = new() { Id = $"{ID_PREFIX}-loop-root", Title = ID_PREFIX };
         Section section = new("S", root) { Id = $"{ID_PREFIX}-loop-sec", Order = 0 };
@@ -69,20 +71,17 @@ public class BlockExtensionTests : IClassFixture<WorkflowsFixture<BlockExtension
             Name = "Loop",
             Properties = new LoopStartProperties(),
         };
-        _ = new Block(BlockTypes.Merge, section, replacementTag: "bext_loop_body")
-        {
-            Id = $"{ID_PREFIX}-loop-body",
-            Name = "Body",
-            Properties = new MergeProperties { TextTemplate = "body" },
-        };
-        _ = new Block(BlockTypes.LoopEnd, section, replacementTag: "bext_loop_end") { Id = $"{ID_PREFIX}-loop-end", Name = "Loop end" };
         WorkflowHandler handler = TestWorkflowHandlers.BuildWithScheduler(_sp, maxBlockParallelism: 1);
+        using IServiceScope scope = _sp.GetRequiredService<IServiceScopeFactory>().CreateScope();
 
-        await TestWorkflowRuns.RunWithOutputAsync(_sp, handler, root, TestContext.Current.CancellationToken);
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => handler.ExecuteBlockAsync(
+            section,
+            index: 0,
+            anonymisationMap: new(),
+            scope.ServiceProvider.GetRequiredService<IUserDataUnitOfWork>(),
+            cancellationToken: TestContext.Current.CancellationToken));
 
-        WorkflowExecutionLog log = Assert.Single(ReadLogs(_sp, handler.WorkflowExecutionId!, "Loop"));
-        Assert.Equal(BlockExecutionStatus.Failed, log.Status);
-        Assert.Equal("No strategy found for block type: LoopStart", log.Error);
+        Assert.Equal("No strategy found for block type: LoopStart", failure.Message);
     }
 
     [Fact]

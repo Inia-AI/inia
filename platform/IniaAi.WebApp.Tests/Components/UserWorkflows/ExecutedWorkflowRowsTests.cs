@@ -175,7 +175,7 @@ public class ExecutedWorkflowRowsTests
 
         Assert.Equal("w1", Assert.Single(ExecutedWorkflowRowFilter.Apply(rows, "greenvolt")).Workflow?.Id);
         Assert.Equal("w1", Assert.Single(ExecutedWorkflowRowFilter.Apply(rows, "quarterly")).Workflow?.Id);
-        Assert.Equal("w1", Assert.Single(ExecutedWorkflowRowFilter.Apply(rows, "2026-08-19")).Workflow?.Id);
+        Assert.Equal("w1", Assert.Single(ExecutedWorkflowRowFilter.Apply(rows, "19 Aug 2026")).Workflow?.Id);
     }
 
     [Fact]

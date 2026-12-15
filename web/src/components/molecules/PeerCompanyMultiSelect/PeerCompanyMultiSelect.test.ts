@@ -125,7 +125,7 @@ describe('PeerCompanyMultiSelect peer availability', () => {
     const badge = wrapper
       .findAllComponents(Badge)
       .find(el => el.text().includes('Globex'))
-    await badge!.trigger('click')
+    await badge!.findComponent({ name: 'XStub' }).trigger('click')
 
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[]])
   })

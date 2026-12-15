@@ -102,7 +102,7 @@
     public const string DELETE_LABEL = "Delete feedback";
     public const string DELETE_CONFIRM_TITLE = "Delete this feedback?";
     public const string DELETE_CONFIRM_TEXT = "It is deleted for good, for everyone. Messages already sent with it keep their copy.";
-    public const string DELETE_CONFIRM_YES = "Delete";
+    public const string DELETE_CONFIRM_ACTION = "Delete";
 
     private const string CANCEL = "Cancel";
     private const string ROW_CLASS = "editor-agent-report-row";
@@ -179,12 +179,12 @@
 
     private async Task DeleteAsync(EditorAgentFeedbackOption item)
     {
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             DELETE_CONFIRM_TITLE,
             DELETE_CONFIRM_TEXT,
-            yesText: DELETE_CONFIRM_YES,
-            cancelText: CANCEL);
-        if (confirmed != true)
+            actionText: DELETE_CONFIRM_ACTION,
+            safeText: CANCEL);
+        if (!confirmed)
         {
             return;
         }

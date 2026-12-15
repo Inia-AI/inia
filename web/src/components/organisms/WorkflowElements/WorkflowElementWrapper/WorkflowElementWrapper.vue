@@ -119,7 +119,7 @@ defineExpose({ focusAction })
     <div
       v-if="showActions"
       ref="actionStrip"
-      class="icons-container flex flex-col gap-2 opacity-0 absolute -left-[32px] md:-left-[38px] group-hover:opacity-100 group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:translate-x-0 translate-x-full transition-all duration-500 ease-out"
+      class="icons-container flex flex-col gap-2 opacity-0 pointer-events-none absolute -left-[32px] md:-left-[38px] group-hover:opacity-100 group-hover:translate-x-0 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:translate-x-0 group-focus-within:pointer-events-auto translate-x-full transition-all duration-500 ease-out"
     >
       <button
         v-for="act in wrapperActions"

@@ -176,7 +176,7 @@ All tunables live in strongly-typed settings under `platform/IniaAi.Configuratio
 | `AdvancedModelMaxTokens` / `BasicModelMaxTokens` | `64000` / `8192` | output cap for a model whose `AiModel` entry has no `[MaxTokens]`; every current entry has one, so the entry's cap applies. `AwsBedrockChatProvider` uses `AdvancedModelMaxTokens` for a model id it cannot parse |
 | `MaxRateLimitRetryAttempts` | `10` | retries on HTTP 429 |
 | `MaxServiceUnavailableRetryAttempts` | `10` | retries on HTTP 503 |
-| `MaxParallelCalls` | `5` | concurrent-call ceiling (concurrency semaphore) |
+| `MaxParallelCalls` | `5` | ceiling on calls sending and receiving at once (concurrency semaphore); a call waiting for token budget holds no slot |
 | `MaxInputTokensPerWindow` | `1000000` | token budget for the sliding-window limiter |
 | `ApiUrl` / `ApiVersion` | `https://api.anthropic.com/v1/messages` / `2023-06-01` | endpoint and `anthropic-version` |
 | `HttpTimeoutMinutes` | `10` | HTTP timeout of the Bedrock client. `AnthropicChatConnector` uses a fixed 10-minute timeout and does not read it |
@@ -348,12 +348,16 @@ Behavioural rules enforced in code:
 
 Across every Claude connector, calls pass through `BaseChatConnector.SendRequestWithGuardsAsync` (`Abstractions/BaseChatConnector.cs`), which enforces two guards in order:
 
-1. A **concurrency semaphore** sized to `Anthropic.MaxParallelCalls`, one per connector instance.
-2. A **token sliding-window limiter** (`TokenSlidingWindowRateLimiter`).
+1. A **token sliding-window limiter** (`TokenSlidingWindowRateLimiter`). The call waits until the window has room for its estimated input tokens, and reserves them.
+2. A **concurrency semaphore** sized to `Anthropic.MaxParallelCalls`, one per connector instance. The call takes a slot only after it has its tokens and holds it only while it sends and receives. Its tokens stay counted while it waits for a slot, however long that takes, and count for a full window from the moment it takes the slot (`RecordSent`). A call cancelled while it waits for a slot gives its tokens back (`ReleaseUnsent`).
 
-The limiter is a singleton built with `MaxInputTokensPerWindow` over a **1-minute window** (registered at the end of `ApplicationServicesConfiguration.AddSingletonServices`). Each request estimates its input tokens (BPE encode plus structural/image/fudge overhead, `EstimateTokensCore` in `AnthropicChatConnector.cs`), and `WaitForPermissionAsync` blocks until the rolling sum fits the budget — throwing `TokenBudgetExhaustedException` if the server reports the budget exhausted with a reset more than 120 s out, or `TimeoutException` (`WaitForPermissionAsync timed out after 5 minutes waiting for available tokens.`) after 5 minutes of waiting (`WaitForPermissionAsync` in `Common/TokenSlidingWindowRateLimiter.cs`).
+A call that waits for room in the window holds no slot, so small calls that fit keep running while a large call waits.
 
-The estimate is corrected from reality: after each Anthropic response the connector reads the `anthropic-ratelimit-input-tokens-remaining`, `-reset`, and `-limit` headers and calls `UpdateServerLimits`, which hard-syncs the local window to the server's actual usage (the internal `GetResponseAsync` in `AnthropicChatConnector.cs`, `UpdateServerLimits` in `TokenSlidingWindowRateLimiter.cs`). Stale server state (older than 5 minutes) is discarded and the limiter falls back to the local window.
+The limiter is a singleton built with `MaxInputTokensPerWindow` over a **1-minute window** (registered at the end of `ApplicationServicesConfiguration.AddSingletonServices`). Each request estimates its input tokens (BPE encode plus structural/image/fudge overhead, `EstimateTokensCore` in `AnthropicChatConnector.cs`). An estimate above the limit counts as the limit, so a call larger than the whole window runs once the window is empty. `WaitForPermissionAsync` throws `TokenBudgetExhaustedException` if the server reports the budget exhausted with a reset more than 120 s out, or `TimeoutException` (`WaitForPermissionAsync timed out after 5 minutes waiting for available tokens.`) after 5 minutes of waiting (`WaitForPermissionAsync` in `Common/TokenSlidingWindowRateLimiter.cs`).
+
+Calls that do not fit wait in arrival order. A later call goes ahead of the first waiting call only when the window has room for it now and still has room for the first waiting call at the moment enough sent calls leave the window to let that call in (`RoomBesideFirstWaiter`). A stream of small calls therefore never pushes a waiting large call back, and a large call that waits does not hold back a small call that leaves its start time unchanged. Only a server report of more usage than the window counts can move that start later, because the server has spent that budget already. The limiter lets waiting calls in when a sent call leaves the window, when a call gives its tokens back, and when the server reports its budget, on a timer from the `TimeProvider` it is built with.
+
+The estimate is corrected from reality: after each Anthropic response the connector reads the `anthropic-ratelimit-input-tokens-remaining`, `-reset`, and `-limit` headers and calls `UpdateServerLimits`, which brings the sent calls in the window to the server's figure and lets in any waiting call that now fits (the internal `GetResponseAsync` in `AnthropicChatConnector.cs`, `UpdateServerLimits` and `SyncServerUsage` in `TokenSlidingWindowRateLimiter.cs`). Each sent call keeps its own send time, so the window still knows when room comes back: a higher server figure adds the difference as one call sent at that moment, and a lower one takes the difference off the oldest sent calls. A call granted but not yet sent stays counted, because the server has not seen it. Bedrock sends no such headers, so on Bedrock the window counts estimates only.
 
 ## Model refusals
 

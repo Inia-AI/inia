@@ -1,3 +1,5 @@
+using IniaAi.WebApp.Components.WorkflowEditor.Common;
+
 namespace IniaAi.WebApp.Components.UserWorkflows.Common;
 
 /// <summary>
@@ -7,8 +9,6 @@ namespace IniaAi.WebApp.Components.UserWorkflows.Common;
 /// </summary>
 public static class ExecutedWorkflowRowFilter
 {
-    private const string CREATED_AT_FORMAT = "yyyy-MM-dd HH:mm";
-
     /// <summary>Rows matching <paramref name="searchTerm"/>; every row when it is blank.</summary>
     public static IEnumerable<ExecutedWorkflowRow> Apply(
         IEnumerable<ExecutedWorkflowRow> rows,
@@ -26,7 +26,7 @@ public static class ExecutedWorkflowRowFilter
 
     private static bool Matches(ExecutedWorkflowRow row, string term)
     {
-        return Contains(row.CreatedAt.ToString(CREATED_AT_FORMAT), term)
+        return Contains(AgeWords.MomentOf(row.CreatedAt), term)
             || Contains(row.Name, term)
             || Contains(row.TypeName, term)
             || Contains(row.Description, term)

@@ -52,6 +52,32 @@ public class BootstrapSuggestionPlannerTests
     }
 
     [Fact]
+    public void EachActionName_SaysWhichSuggestionItActsOn_AfterTheVisibleLabel()
+    {
+        SharedComponentBootstrapSuggestion promote = Suggestion(existingComponentId: null);
+        SharedComponentBootstrapSuggestion attach = Suggestion(existingComponentId: "c-kyc") with { SuggestedName = "KYC Check copy" };
+        List<SharedComponentBootstrapSuggestion> shown = [promote, attach, SectionSuggestion()];
+
+        Assert.Equal("Promote + attach 1 more: KYC Check", BootstrapSuggestionPlanner.ActionNameOf(promote, 2, shown));
+        Assert.Equal("Attach 2 to 'KYC Check': KYC Check copy", BootstrapSuggestionPlanner.ActionNameOf(attach, 2, shown));
+        Assert.Equal("Onboarding", BootstrapSuggestionPlanner.Subject(SectionSuggestion(), shown));
+    }
+
+    [Fact]
+    public void TwoSuggestionsOfOneName_AreToldApartByWhereTheirFirstCopySits()
+    {
+        SharedComponentBootstrapSuggestion block = Suggestion(existingComponentId: null) with { SuggestedName = "Onboarding" };
+        SharedComponentBootstrapSuggestion section = SectionSuggestion();
+        List<SharedComponentBootstrapSuggestion> shown = [block, section];
+
+        List<string> subjects = [.. shown.Select(suggestion => BootstrapSuggestionPlanner.Subject(suggestion, shown))];
+
+        Assert.Equal(
+            ["Onboarding (Report A, section 0 “Onboarding”, block 0 “KYC Check”)", "Onboarding (Report A, section 0 “Onboarding”)"],
+            subjects);
+    }
+
+    [Fact]
     public void ActionLabel_CoversAllArms()
     {
         SharedComponentBootstrapSuggestion promote = Suggestion(existingComponentId: null);

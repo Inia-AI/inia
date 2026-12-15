@@ -73,7 +73,7 @@ Resolved value: "Fund A\nFund B\nFund C"
 Loop list:      ["Fund A", "Fund B", "Fund C"]
 ```
 
-If the template is empty, contains no items after splitting, or `ListTitle` is null, the loop is not expanded; see [Validation and Edge Cases](#validation-and-edge-cases) for what the run does then.
+If the template is empty, contains no items after splitting, or `ListTitle` is null or blank, the loop is not expanded and none of its blocks runs; `ProcessLoops` returns `LoopExpansion.NoItems` or `LoopExpansion.NoListTitle`, and [Validation and Edge Cases](#validation-and-edge-cases) says what the run records.
 
 ### Step 2: Add a Loop Item Block per Item
 
@@ -187,7 +187,10 @@ flowchart TD
     E --> F["section.ProcessLoops(SharedInputs)"]
     F --> G[Resolve LoopedListTemplate]
     G --> H[Split into list items]
-    H --> I[Remove LoopStart + LoopEnd blocks]
+    H --> L{Items and a list title?}
+    L -->|No| S[Mark the loop's blocks Skipped, log the reason]
+    S --> D
+    L -->|Yes| I[Remove LoopStart + LoopEnd blocks]
     I --> J[Per item: add loop item block, clone loop body]
     J --> K[Update placeholder references]
 
@@ -256,7 +259,8 @@ The LoopEnd block has no configuration UI.
 | No LoopStart or LoopEnd | No loop processing; blocks execute normally |
 | LoopStart without LoopEnd | `InvalidOperationException` thrown |
 | LoopEnd without LoopStart | `InvalidOperationException` thrown |
-| Empty `LoopedListTemplate`, a template that resolves to no lines, or a null `ListTitle` | The loop is not expanded. LoopStart and LoopEnd stay in the section and have no strategy, so each fails with `No strategy found for block type: LoopStart` (or `LoopEnd`); the body blocks run once, and `{ListTitle}` resolves to the no-data text. The run continues, because neither block is critical. |
+| Empty `LoopedListTemplate`, or a template that resolves to no lines | The loop is not expanded and runs none of its blocks. `ProcessLoopsAndUpdateDatabaseAsync` marks LoopStart, every body block and LoopEnd Skipped with the reason "The loop's List Values Template gave no items, so none of the loop's blocks ran.", writes a Skipped execution log row for each, and leaves them out of dispatch. No block fails. A later block that reads a body block's tag gets the no-data text, as it does for any skipped block. |
+| A null or blank `ListTitle` | The same as an empty list, with the reason "The loop has no List Title, so none of the loop's blocks ran. Enter a List Title on the Loop Start block." |
 | The list holds more items than `MaxLoopItems` | The run fails before any block of the loop runs |
 | Expansion would start more Agent runs than `MaxLoopAgentCopies` | The run fails before any agent run starts |
 
@@ -264,7 +268,7 @@ The LoopEnd block has no configuration UI.
 
 ## Constraints and Limitations
 
-- **One loop per section**: `Section.FindLoopStartAndEnd` pairs the first LoopEnd in the section with the last LoopStart before it, and only that pair expands. A second loop in the same section is not supported; its LoopStart and LoopEnd stay and fail like an unexpanded loop.
+- **One loop per section**: `Section.FindLoopStartAndEnd` pairs the first LoopEnd in the section with the last LoopStart before it, and only that pair expands. A second loop in the same section is not supported; its LoopStart and LoopEnd stay, and each fails with `No strategy found for block type: LoopStart` (or `LoopEnd`).
 - **No nested loops**: A loop body cannot contain another LoopStart/LoopEnd pair.
 - **Static expansion**: The list is resolved once before execution. Items cannot be added or removed during execution.
 - **Block ordering**: Cloned blocks are emitted grouped by iteration (all blocks for item 0, then all blocks for item 1, etc.). This authored order is the scheduler's cap-`1` fallback; at higher concurrency caps the dependency graph — not the emission order — governs what runs when, so independent iterations overlap.

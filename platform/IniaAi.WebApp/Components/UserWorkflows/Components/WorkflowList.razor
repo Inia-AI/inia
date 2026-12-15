@@ -1,3 +1,4 @@
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 @using IniaAi.Domain.Entities.Workflows
 @using IniaAi.Domain.Entities.Workflows.Enums
 @using IniaAi.WebApp.Components.UserWorkflows.Common
@@ -23,10 +24,11 @@
                      SortMode="SortMode.Single"
                      Class="w-100">
             <Columns>
-                <PropertyColumn Property="x => x.CreatedAt"
-                                Title="Date Created"
-                                Format="yyyy-MM-dd HH:mm"
-                                SortBy="x => x.CreatedAt" />
+                <TemplateColumn Title="Date Created" SortBy="x => x.CreatedAt">
+                    <CellTemplate Context="ctx">
+                        <span style="white-space: nowrap;">@AgeWords.MomentOf(ctx.Item.CreatedAt)</span>
+                    </CellTemplate>
+                </TemplateColumn>
 
                 <PropertyColumn Property="x => x.Name"
                                 Title="Workflow Name"

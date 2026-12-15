@@ -1,168 +1,186 @@
 <template>
   <div class="page-view">
-    <div class="page-header-with-action">
-      <div class="header-left">
-        <Button variant="ghost" size="sm" as-child>
-          <RouterLink :to="reportRoute(id)">
-            <IniaIcon name="chevron-right" classes="back-icon" />
-            {{ $t('page.workflowExecutionLogs.backToReport') }}
+    <div v-if="isExecutionLoading" class="loading-container" role="status">
+      <h1 class="sr-only">{{ $t('page.workflowExecutionLogs.title') }}</h1>
+      <IniaLoader class="w-8" />
+      <span class="sr-only">{{ $t('page.workflowExecutionLogs.loadingLogs') }}</span>
+    </div>
+    <div v-else-if="isReportMissing" class="error-container">
+      <div class="error-message">
+        <h1>{{ $t('page.workflowDetails.loadError') }}</h1>
+        <p>{{ $t('page.workflowDetails.loadErrorHint') }}</p>
+        <Button variant="outline" as-child>
+          <RouterLink :to="{ name: 'WorkflowReports' }">
+            {{ $t('page.workflowDetails.backToReports') }}
           </RouterLink>
         </Button>
-        <div>
-          <h1 class="page-title">{{ $t('page.workflowExecutionLogs.title') }}</h1>
-          <p v-if="reportName" class="page-subtitle report-name">{{ reportName }}</p>
-        </div>
       </div>
-      <DownloadExecutedWorkflowButton
-        :execution-id="id"
-        variant="default"
-      />
     </div>
+    <template v-else>
+      <div class="page-header-with-action">
+        <div class="header-left">
+          <Button variant="ghost" size="sm" as-child>
+            <RouterLink :to="reportRoute(id)">
+              <IniaIcon name="chevron-right" classes="back-icon" />
+              {{ $t('page.workflowExecutionLogs.backToReport') }}
+            </RouterLink>
+          </Button>
+          <div>
+            <h1 class="page-title">{{ $t('page.workflowExecutionLogs.title') }}</h1>
+            <p v-if="reportName" class="page-subtitle report-name">{{ reportName }}</p>
+          </div>
+        </div>
+        <DownloadExecutedWorkflowButton
+          :execution-id="id"
+          variant="default"
+        />
+      </div>
 
-    <div class="logs-content">
-      <div class="logs-main">
-        <div v-if="!isExecutionLoading" class="execution-meta">
-          <div class="meta-pill">
-            <span class="meta-pill-label">{{ $t('page.workflowExecutionLogs.meta.counterparty') }}</span>
-            <span class="meta-pill-value">{{ counterpartyName }}</span>
+      <div class="logs-content">
+        <div class="logs-main">
+          <div class="execution-meta">
+            <div class="meta-pill">
+              <span class="meta-pill-label">{{ $t('page.workflowExecutionLogs.meta.counterparty') }}</span>
+              <span class="meta-pill-value">{{ counterpartyName }}</span>
+            </div>
+            <div v-if="startedAtFormatted" class="meta-pill">
+              <IniaIcon name="clock" class="meta-pill-icon" />
+              <span class="meta-pill-label">{{ $t('page.workflowExecutionLogs.meta.started') }}</span>
+              <span class="meta-pill-value">{{ startedAtFormatted }}</span>
+            </div>
+            <div v-if="liveDuration" class="meta-pill">
+              <IniaIcon name="clock" class="meta-pill-icon" />
+              <span class="meta-pill-label">{{ $t('page.workflowExecutionLogs.meta.duration') }}</span>
+              <span class="meta-pill-value duration-display">{{ liveDuration }}</span>
+            </div>
           </div>
-          <div v-if="startedAtFormatted" class="meta-pill">
-            <IniaIcon name="clock" class="meta-pill-icon" />
-            <span class="meta-pill-label">{{ $t('page.workflowExecutionLogs.meta.started') }}</span>
-            <span class="meta-pill-value">{{ startedAtFormatted }}</span>
+
+          <!-- Failed Blocks Summary -->
+          <div v-if="failedLogs.length" class="alert-failure">
+            <div class="alert-header">
+              <div class="alert-title">
+                <span class="alert-dot" />
+                {{ $t('page.workflowExecutionLogs.failedBlocks') }} ({{ failedLogs.length }})
+              </div>
+              <div class="alert-sub">{{ $t('page.workflowExecutionLogs.clickToJump') }}</div>
+            </div>
+            <p v-if="hasRefusal" class="refusal-explanation">{{ $t('shared.modelRefusal.explanation') }}</p>
+
+            <div class="failed-list">
+              <button
+                v-for="log in failedLogs"
+                :key="log.id || `${log.blockName}-${log.createdAt}`"
+                class="failure-row minimal"
+                @click="scrollToFailed(log)"
+                :title="log.blockName"
+                type="button"
+              >
+                <div class="kv-row">
+                  <span class="failure-label">{{ $t('page.workflowExecutionLogs.section') }}</span>
+                  <span class="failure-section" v-if="log.sectionName">{{ log.sectionName }}</span>
+                </div>
+                <div class="kv-row">
+                  <span class="failure-label">{{ $t('page.workflowExecutionLogs.block') }}</span>
+                  <span class="failure-row-name truncate">{{ log.blockName }}</span>
+                </div>
+                <div v-if="log.refusalCategory" class="kv-row failure-refusal">
+                  {{ $t('shared.modelRefusal.badge') }} {{ refusalReason($t, log.refusalCategory) }}
+                </div>
+              </button>
+            </div>
           </div>
-          <div v-if="liveDuration" class="meta-pill">
-            <IniaIcon name="clock" class="meta-pill-icon" />
-            <span class="meta-pill-label">{{ $t('page.workflowExecutionLogs.meta.duration') }}</span>
-            <span class="meta-pill-value duration-display">{{ liveDuration }}</span>
+
+          <div
+            v-if="Object.keys(variables).length"
+            class="card-panel variables-card"
+          >
+            <h2 class="variables-title">{{ $t('page.workflowExecutionLogs.variables') }}</h2>
+            <ul class="variables-list">
+              <li v-for="(val, key) in variables" :key="key">
+                <span class="variable-key">{{ key }}: </span>
+                <span v-if="Array.isArray(val)">
+                  {{ val.join(', ') }}
+                </span>
+                <span v-else>
+                  {{ val }}
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="isLogsLoading" class="loading-state">{{ $t('page.workflowExecutionLogs.loadingLogs') }}</div>
+          <div v-else-if="logs.length === 0" class="empty-state">
+            {{ $t('page.workflowExecutionLogs.noLogs') }}
+          </div>
+
+          <!-- Logs List - grouped by section -->
+          <div v-else class="logs-list">
+            <div
+              v-for="(sectionLogs, section, sectionIndex) in groupedLogs"
+              :key="section"
+              class="log-section"
+            >
+              <!-- Section Header -->
+              <div class="section-header" :id="`section-${slugify(section as string)}`">
+                {{ sectionIndex + 1 }}. {{ (section as string).toUpperCase() }}
+              </div>
+
+              <!-- Log Items in Section -->
+              <div class="section-content">
+                <div
+                  v-for="(log, logIndex) in sectionLogs"
+                  :key="log.id"
+                  :id="`log-${slugify(section as string)}-${logIndex}`"
+                  class="log-item-wrapper"
+                >
+                  <WorkflowExecutionLogItem
+                    :log="log"
+                    :log-detail="logDetails[log.id]"
+                    :is-loading-prompt="loadingPrompt.has(log.id)"
+                    :is-loading-output="loadingOutput.has(log.id)"
+                    :full-placeholders="fullPlaceholders[log.id]"
+                    :is-loading-placeholders="loadingPlaceholders.has(log.id)"
+                    :is-showing-full-values="showingFullValues.has(log.id)"
+                    @load-detail="(logId, contentType) => loadLogDetail(logId, contentType)"
+                    @fetch-placeholders="fetchFullPlaceholders"
+                    @toggle-full-values="toggleFullValues"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Failed Blocks Summary -->
-        <div v-if="failedLogs.length" class="alert-failure">
-          <div class="alert-header">
-            <div class="alert-title">
-              <span class="alert-dot" />
-              {{ $t('page.workflowExecutionLogs.failedBlocks') }} ({{ failedLogs.length }})
-            </div>
-            <div class="alert-sub">{{ $t('page.workflowExecutionLogs.clickToJump') }}</div>
-          </div>
-          <p v-if="hasRefusal" class="refusal-explanation">{{ $t('shared.modelRefusal.explanation') }}</p>
-
-          <div class="failed-list">
+        <nav class="logs-sidebar" :aria-label="$t('page.workflowExecutionLogs.navigationLabel')">
+          <h2 class="sidebar-title">{{ $t('page.workflowExecutionLogs.navigation') }}</h2>
+          <div
+            v-for="(sectionLogs, section, index) in groupedLogs"
+            :key="section"
+            class="sidebar-section"
+          >
             <button
-              v-for="log in failedLogs"
-              :key="log.id || `${log.blockName}-${log.createdAt}`"
-              class="failure-row minimal"
-              @click="scrollToFailed(log)"
-              :title="log.blockName"
               type="button"
+              class="sidebar-section-title"
+              @click="scrollToSection(slugify(section as string))"
             >
-              <div class="kv-row">
-                <span class="failure-label">{{ $t('page.workflowExecutionLogs.section') }}</span>
-                <span class="failure-section" v-if="log.sectionName">{{ log.sectionName }}</span>
-              </div>
-              <div class="kv-row">
-                <span class="failure-label">{{ $t('page.workflowExecutionLogs.block') }}</span>
-                <span class="failure-row-name truncate">{{ log.blockName }}</span>
-              </div>
-              <div v-if="log.refusalCategory" class="kv-row failure-refusal">
-                {{ $t('shared.modelRefusal.badge') }} {{ refusalReason($t, log.refusalCategory) }}
-              </div>
+              {{ index + 1 }}. {{ (section as string).toUpperCase() }}
+            </button>
+
+            <button
+              v-for="(log, logIndex) in sectionLogs"
+              :key="log.id"
+              type="button"
+              class="sidebar-log-item"
+              @click="scrollToLog(slugify(section as string), logIndex as number)"
+            >
+              <span class="sidebar-log-index">{{ logIndex + 1 }}.</span>
+              <span class="sidebar-log-name">{{ log.blockName }}</span>
+              <span class="sr-only">{{ $t('page.workflowExecutionLogs.inSection', { section }) }}</span>
             </button>
           </div>
-        </div>
-
-        <div
-          v-if="!isExecutionLoading && Object.keys(variables).length"
-          class="card-panel variables-card"
-        >
-          <h2 class="variables-title">{{ $t('page.workflowExecutionLogs.variables') }}</h2>
-          <ul class="variables-list">
-            <li v-for="(val, key) in variables" :key="key">
-              <span class="variable-key">{{ key }}: </span>
-              <span v-if="Array.isArray(val)">
-                {{ val.join(', ') }}
-              </span>
-              <span v-else>
-                {{ val }}
-              </span>
-            </li>
-          </ul>
-        </div>
-
-        <div v-if="isLogsLoading" class="loading-state">{{ $t('page.workflowExecutionLogs.loadingLogs') }}</div>
-        <div v-else-if="logs.length === 0" class="empty-state">
-          {{ $t('page.workflowExecutionLogs.noLogs') }}
-        </div>
-
-        <!-- Logs List - grouped by section -->
-        <div v-else class="logs-list">
-          <div
-            v-for="(sectionLogs, section, sectionIndex) in groupedLogs"
-            :key="section"
-            class="log-section"
-          >
-            <!-- Section Header -->
-            <div class="section-header" :id="`section-${slugify(section as string)}`">
-              {{ sectionIndex + 1 }}. {{ (section as string).toUpperCase() }}
-            </div>
-
-            <!-- Log Items in Section -->
-            <div class="section-content">
-              <div
-                v-for="(log, logIndex) in sectionLogs"
-                :key="log.id"
-                :id="`log-${slugify(section as string)}-${logIndex}`"
-                class="log-item-wrapper"
-              >
-                <WorkflowExecutionLogItem
-                  :log="log"
-                  :log-detail="logDetails[log.id]"
-                  :is-loading-prompt="loadingPrompt.has(log.id)"
-                  :is-loading-output="loadingOutput.has(log.id)"
-                  :full-placeholders="fullPlaceholders[log.id]"
-                  :is-loading-placeholders="loadingPlaceholders.has(log.id)"
-                  :is-showing-full-values="showingFullValues.has(log.id)"
-                  @load-detail="(logId, contentType) => loadLogDetail(logId, contentType)"
-                  @fetch-placeholders="fetchFullPlaceholders"
-                  @toggle-full-values="toggleFullValues"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
+        </nav>
       </div>
-
-      <nav class="logs-sidebar" :aria-label="$t('page.workflowExecutionLogs.navigationLabel')">
-        <h2 class="sidebar-title">{{ $t('page.workflowExecutionLogs.navigation') }}</h2>
-        <div
-          v-for="(sectionLogs, section, index) in groupedLogs"
-          :key="section"
-          class="sidebar-section"
-        >
-          <button
-            type="button"
-            class="sidebar-section-title"
-            @click="scrollToSection(slugify(section as string))"
-          >
-            {{ index + 1 }}. {{ (section as string).toUpperCase() }}
-          </button>
-
-          <button
-            v-for="(log, logIndex) in sectionLogs"
-            :key="log.id"
-            type="button"
-            class="sidebar-log-item"
-            @click="scrollToLog(slugify(section as string), logIndex as number)"
-          >
-            <span class="sidebar-log-index">{{ logIndex + 1 }}.</span>
-            <span class="sidebar-log-name">{{ log.blockName }}</span>
-            <span class="sr-only">{{ $t('page.workflowExecutionLogs.inSection', { section }) }}</span>
-          </button>
-        </div>
-      </nav>
-    </div>
+    </template>
   </div>
 </template>
 
@@ -173,7 +191,7 @@ import { useI18n } from 'vue-i18n'
 import { useItemTitle } from '@/composables/useDocumentTitle'
 import API from '@/api'
 import { WorkflowExecutionLogItem, DownloadExecutedWorkflowButton } from '@/components/molecules'
-import { IniaIcon } from '@/components/atoms'
+import { IniaIcon, IniaLoader } from '@/components/atoms'
 import { Button } from '@/components/ui/button'
 import { formatDateTime } from '@/lib/utils'
 import { reportTitle } from '@/lib/reportTitle'
@@ -193,10 +211,11 @@ const id = computed(() => route.params.id as string)
 
 const { data: logsData, isLoading: isLogsLoading, refetch: refetchLogs } =
   API.WorkflowExecutions.useGetWorkflowExecutionLogs(id.value)
-const { data: executionData, isLoading: isExecutionLoading } =
+const { data: executionData, isLoading: isExecutionLoading, isError: isExecutionError } =
   API.WorkflowReports.useGetWorkflowReportById(id.value, {
     refetchInterval: inFlightRefetchInterval(),
   })
+const isReportMissing = computed(() => isExecutionError.value && !executionData.value)
 watch(
   () => executionData.value?.workflowState,
   (state, previous) => {

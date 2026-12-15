@@ -198,7 +198,7 @@ const citedAddressHtml = (address: string): string => {
   const displayAddress = escapeHtml(truncateUrl(address))
   const safeAddress = escapeHtml(address)
   return isWebUrl(address)
-    ? `<a href="${safeAddress}" class="fact-source-link" target="_blank" rel="noopener noreferrer" title="${safeAddress}">${displayAddress}</a>`
+    ? `<a href="${safeAddress}" class="fact-source-link" target="_blank" rel="noopener noreferrer" title="${safeAddress}">${displayAddress}<span class="sr-only"> ${escapeHtml(t('common.opensInNewTab'))}</span></a>`
     : `<span class="fact-source-text" title="${safeAddress}">${displayAddress}</span>`
 }
 

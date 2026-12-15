@@ -4,6 +4,7 @@
 @using IniaAi.Common.Text
 @using IniaAi.Domain.Entities.Counterparties
 @using IniaAi.Domain.Entities.Workflows
+@using IniaAi.WebApp.Components.Components
 @using IniaAi.WebApp.Components.WorkflowEditor.Common
 @using System.ComponentModel.DataAnnotations
 
@@ -13,19 +14,23 @@
 
 <MudDialog>
     <DialogContent>
-        <MudTextField @bind-Value="@_id"
+        <MudTextField @ref="_idField"
+                      @bind-Value="@_id"
                       Label="ID"
                       Variant="Variant.Outlined"
                       For="@(() => _id)"
                       Required="true"
+                      RequiredError="@RequiredFields.ENTER_AN_ID"
                       Disabled="@(!_isNew)"
                       Immediate="true" />
 
-        <MudTextField @bind-Value="@_name"
+        <MudTextField @ref="_nameField"
+                      @bind-Value="@_name"
                       Label="Name"
                       Variant="Variant.Outlined"
                       For="@(() => _name)"
                       Required="true"
+                      RequiredError="@RequiredFields.ENTER_A_NAME"
                       Immediate="true" />
 
         <MudTextField @bind-Value="@_description"
@@ -72,7 +77,8 @@
         @if (!string.IsNullOrEmpty(_errorMessage))
         {
             <MudAlert Severity="Severity.Error"
-                      Class="my-2">
+                      Class="my-2"
+                      role="alert">
                 @_errorMessage
             </MudAlert>
         }
@@ -110,6 +116,8 @@
     [Parameter]
     public IEnumerable<CounterpartyType> CounterpartyTypes { get; set; } = [];
 
+    private MudTextField<string> _idField = default!;
+    private MudTextField<string> _nameField = default!;
     private string _id = string.Empty;
     private string _name = string.Empty;
     private string _description = string.Empty;
@@ -146,15 +154,8 @@
     {
         _errorMessage = string.Empty;
 
-        if (string.IsNullOrWhiteSpace(_id))
+        if (!await RequiredFields.AreValidAsync(_idField, _nameField))
         {
-            _errorMessage = "ID is required";
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(_name))
-        {
-            _errorMessage = "Name is required";
             return;
         }
 

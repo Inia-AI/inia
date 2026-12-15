@@ -24,14 +24,14 @@ public class UnsavedChangesGuardTests : BunitContext
     }
 
     [Fact]
-    public void ALinkWithUnsavedChanges_AsksFirst_AndStayKeepsThePage()
+    public async Task ALinkWithUnsavedChanges_AsksFirst_AndStayKeepsThePage()
     {
         IRenderedComponent<MudDialogProvider> dialogs = RenderGuard(isDirty: true);
         string start = Navigation.Uri;
 
         Navigation.NavigateTo(ELSEWHERE);
         dialogs.WaitForAssertion(() => Assert.Contains(UnsavedChangesGuard.MESSAGE, dialogs.Markup));
-        Button(dialogs, UnsavedChangesGuard.STAY).Click();
+        await dialogs.PressAsync(() => Button(dialogs, UnsavedChangesGuard.STAY));
 
         dialogs.WaitForAssertion(() => Assert.DoesNotContain(UnsavedChangesGuard.MESSAGE, dialogs.Markup));
         Assert.Equal(start, Navigation.Uri);
@@ -59,7 +59,7 @@ public class UnsavedChangesGuardTests : BunitContext
 
         Navigation.NavigateTo(ELSEWHERE);
         dialogs.WaitForAssertion(() => Assert.Contains(UnsavedChangesGuard.MESSAGE, dialogs.Markup));
-        Button(dialogs, UnsavedChangesGuard.LEAVE).Click();
+        await dialogs.PressAsync(() => Button(dialogs, UnsavedChangesGuard.LEAVE));
 
         await ArrivedElsewhereAsync();
     }
@@ -76,14 +76,14 @@ public class UnsavedChangesGuardTests : BunitContext
     }
 
     [Fact]
-    public void TheExactCheck_Asks_WhenTheDirtyFlagHasNotCaughtUp()
+    public async Task TheExactCheck_Asks_WhenTheDirtyFlagHasNotCaughtUp()
     {
         IRenderedComponent<MudDialogProvider> dialogs = RenderGuard(isDirty: false, isDirtyNow: () => true);
         string start = Navigation.Uri;
 
         Navigation.NavigateTo(ELSEWHERE);
         dialogs.WaitForAssertion(() => Assert.Contains(UnsavedChangesGuard.MESSAGE, dialogs.Markup));
-        Button(dialogs, UnsavedChangesGuard.STAY).Click();
+        await dialogs.PressAsync(() => Button(dialogs, UnsavedChangesGuard.STAY));
 
         dialogs.WaitForAssertion(() => Assert.DoesNotContain(UnsavedChangesGuard.MESSAGE, dialogs.Markup));
         Assert.Equal(start, Navigation.Uri);

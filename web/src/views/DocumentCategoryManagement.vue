@@ -7,6 +7,7 @@ import { DocumentCategoryForm } from '@/components/organisms'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -138,6 +139,19 @@ const dialogTitle = computed(() => {
       return ''
   }
 })
+
+const dialogDescription = computed(() => {
+  switch (dialogType.value) {
+    case DIALOG_TYPE.ADD:
+      return $t('page.documentCategoryManagement.dialog.createDescription')
+    case DIALOG_TYPE.EDIT:
+      return $t('page.documentCategoryManagement.dialog.editDescription')
+    case DIALOG_TYPE.DELETE:
+      return $t('page.documentCategoryManagement.dialog.deleteConfirmation', { name: selectedCategory.value?.name ?? '' })
+    default:
+      return ''
+  }
+})
 </script>
 
 <template>
@@ -206,14 +220,10 @@ const dialogTitle = computed(() => {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{{ dialogTitle }}</DialogTitle>
+          <DialogDescription>{{ dialogDescription }}</DialogDescription>
         </DialogHeader>
 
         <div v-if="dialogType === DIALOG_TYPE.DELETE">
-          <p>
-            {{ $t('page.documentCategoryManagement.dialog.deleteConfirmation') }}
-            <strong>{{ selectedCategory?.name }}</strong>?
-          </p>
-
           <div class="flex justify-end gap-4 mt-4">
             <Button variant="outline" @click="resetState">
               {{ $t('page.documentCategoryManagement.form.cancelLabel') }}

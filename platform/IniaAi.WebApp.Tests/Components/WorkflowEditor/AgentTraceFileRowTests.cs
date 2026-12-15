@@ -18,14 +18,14 @@ public class AgentTraceFileRowTests : BunitContext
     }
 
     [Fact]
-    public void EachTraceFile_OpensFromItsOwnButton_AndItsDownloadButtonSitsBesideIt()
+    public async Task EachTraceFile_OpensFromItsOwnButton_AndItsDownloadButtonSitsBesideIt()
     {
         var file = new AgentRunTraceFile { Path = TRACE_PATH, SizeBytes = 2, Content = "{}"u8.ToArray(), RunExecutionId = "run-1" };
         IRenderedComponent<AgentTraceInteraction> trace = Render<AgentTraceInteraction>(parameters => parameters
             .Add(p => p.Files, [file])
             .Add(p => p.Subject, BLOCK_NAME));
 
-        trace.Find($"button[aria-label='Agent run trace: {BLOCK_NAME}']").Click();
+        await trace.PressAsync(() => trace.Find($"button[aria-label='Agent run trace: {BLOCK_NAME}']"));
 
         IElement toggle = trace.FindAll("button[aria-expanded]").Single(button => button.TextContent.Contains(TRACE_PATH, StringComparison.Ordinal));
         Assert.Equal("false", toggle.GetAttribute("aria-expanded"));

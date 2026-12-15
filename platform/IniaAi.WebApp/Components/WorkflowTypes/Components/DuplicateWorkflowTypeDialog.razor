@@ -1,5 +1,6 @@
 @using IniaAi.Application.Commands.WorkflowTemplates.DuplicateWorkflowType
 @using IniaAi.Domain.Entities.Workflows
+@using IniaAi.WebApp.Components.Components
 @using IniaAi.WebApp.Components.WorkflowEditor.Common
 @using IniaAi.WebApp.Components.WorkflowTypes.Common
 @using ErrorOr
@@ -15,17 +16,21 @@
             component updates still reach the copy.
         </MudText>
 
-        <MudTextField @bind-Value="@_newId"
+        <MudTextField @ref="_newIdField"
+                      @bind-Value="@_newId"
                       Label="New ID"
                       Variant="Variant.Outlined"
                       Required="true"
+                      RequiredError="@RequiredFields.ENTER_AN_ID"
                       Immediate="true"
                       Disabled="@_isRunning" />
 
-        <MudTextField @bind-Value="@_name"
+        <MudTextField @ref="_nameField"
+                      @bind-Value="@_name"
                       Label="Name"
                       Variant="Variant.Outlined"
                       Required="true"
+                      RequiredError="@RequiredFields.ENTER_A_NAME"
                       Immediate="true"
                       Disabled="@_isRunning" />
 
@@ -68,7 +73,7 @@
 
         @if (!string.IsNullOrEmpty(_errorMessage))
         {
-            <MudAlert Severity="Severity.Error" Class="my-2">
+            <MudAlert Severity="Severity.Error" Class="my-2" role="alert">
                 @_errorMessage
             </MudAlert>
         }
@@ -107,6 +112,8 @@
     [Parameter]
     public IReadOnlyCollection<string> TakenIds { get; set; } = [];
 
+    private MudTextField<string> _newIdField = default!;
+    private MudTextField<string> _nameField = default!;
     private string _newId = string.Empty;
     private string _name = string.Empty;
     private string _description = string.Empty;
@@ -131,6 +138,12 @@
 
     private async Task SubmitAsync()
     {
+        _errorMessage = string.Empty;
+        if (!await RequiredFields.AreValidAsync(_newIdField, _nameField))
+        {
+            return;
+        }
+
         _errorMessage = DuplicateWorkflowTypeFormRules.Validate(Source.Id, _newId, _name, TakenIds) ?? string.Empty;
         if (!string.IsNullOrEmpty(_errorMessage))
         {

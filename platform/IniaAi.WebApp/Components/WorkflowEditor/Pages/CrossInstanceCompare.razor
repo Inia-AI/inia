@@ -30,113 +30,150 @@
         newest of each workflow — and where deployments have diverged.
     </MudText>
 
-    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-6">
-        <MudButton Variant="Variant.Filled"
-                   Color="Color.Primary"
-                   StartIcon="@Icons.Material.Outlined.Download"
-                   OnClick="GenerateReportAsync">
-            Download this deployment's report
-        </MudButton>
+    <MudFileUpload T="IReadOnlyList<IBrowserFile>"
+                   FilesChanged="OnFilesChanged"
+                   Accept=".json"
+                   MaximumFileCount="50"
+                   DragAndDrop="true"
+                   @bind-Dragging="_dragging"
+                   @onpointerover="StopDrag"
+                   Class="compare-drop-area">
+        <CustomContent>
+            <div class="compare-drop-target" @ondragenter="StartDrag">
+                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-6">
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               StartIcon="@Icons.Material.Outlined.Download"
+                               OnClick="GenerateReportAsync">
+                        Download this deployment's report
+                    </MudButton>
 
-        <MudFileUpload T="IReadOnlyList<IBrowserFile>"
-                       FilesChanged="OnFilesChanged"
-                       Accept=".json"
-                       MaximumFileCount="50">
-            <CustomContent>
-                <MudButton Variant="Variant.Outlined"
-                           Color="Color.Primary"
-                           StartIcon="@Icons.Material.Outlined.UploadFile"
-                           OnClick="@(async () => await context.OpenFilePickerAsync())">
-                    Add reports from other deployments
-                </MudButton>
-            </CustomContent>
-            <SelectedTemplate />
-        </MudFileUpload>
-    </MudStack>
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Primary"
+                               StartIcon="@Icons.Material.Outlined.UploadFile"
+                               OnClick="@(async () => await context.OpenFilePickerAsync())">
+                        Add reports from other deployments
+                    </MudButton>
+                </MudStack>
 
-    @if (_cards.Count == 0)
-    {
-        <MudPaper Outlined="true" Class="pa-8 d-flex flex-column align-center">
-            <MudIcon Icon="@Icons.Material.Outlined.Difference"
-                     Size="Size.Large"
-                     Class="mud-text-disabled mb-2" />
-            <MudText Typo="Typo.body1" Class="mud-text-secondary">No deployment reports loaded yet.</MudText>
-            <MudText Typo="Typo.body2" Class="mud-text-disabled mt-1">
-                Add this deployment's report and at least one other to start comparing.
-            </MudText>
-        </MudPaper>
-    }
-    else if (_comparison is not null)
-    {
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
-            <MudText Typo="Typo.subtitle2">
-                Comparing @_comparison.InstanceNames.Count deployment(s) across @_comparison.Rows.Count workflow(s)
-            </MudText>
-        </MudStack>
-
-        <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap" Class="mb-3">
-            @foreach (CurrencyCellStatus status in new[] { CurrencyCellStatus.Match, CurrencyCellStatus.Behind, CurrencyCellStatus.Ahead, CurrencyCellStatus.Diverged, CurrencyCellStatus.Missing })
-            {
-                <div class="d-inline-flex align-center" style="gap: 6px; color: @StatusColorVar(status);">
-                    <MudIcon Icon="@StatusIcon(status)" Color="Color.Inherit" Size="Size.Small" />
-                    <span style="font-weight: 500;">@StatusLabel(status)</span>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">— @StatusHint(status)</MudText>
-                </div>
-            }
-        </MudStack>
-
-        <MudSimpleTable Dense="true" Bordered="true" Hover="true" Elevation="0" Class="border-solid mud-border-lines-default">
-            <thead>
-                <tr>
-                    <th>Workflow</th>
-                    @foreach (string instanceName in _comparison.InstanceNames)
-                    {
-                        <th style="text-align: center;">
-                            <div class="d-inline-flex align-center" style="gap: 6px;">
-                                <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" Color="Color.Primary" />
-                                <span>@instanceName</span>
-                            </div>
-                        </th>
-                    }
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (CurrencyComparisonRowDto row in _comparison.Rows)
+                @if (_comparison is null)
                 {
-                    <tr>
-                        <td style="font-weight: 600;" title="@row.WorkflowTypeId">@row.WorkflowTypeName</td>
-                        @foreach (CurrencyComparisonCellDto cell in row.Cells)
+                    <MudPaper Outlined="true" Class="@DropTargetClass">
+                        <MudIcon Icon="@Icons.Material.Outlined.Difference"
+                                 Size="Size.Large"
+                                 Class="mud-text-disabled mb-2" />
+                        @if (_cards.Count == 0)
                         {
-                            <td style="@CellTint(cell.Status)">
-                                <div class="d-flex flex-column align-center justify-center"
-                                     style="gap: 2px; min-width: 116px; color: @StatusColorVar(cell.Status);">
-                                    <div class="d-inline-flex align-center" style="gap: 4px;">
-                                        <MudIcon Icon="@StatusIcon(cell.Status)" Color="Color.Inherit" Size="Size.Small" />
-                                        <span style="font-weight: 500;">@StatusLabel(cell.Status)</span>
-                                    </div>
-                                    @if (cell.Status != CurrencyCellStatus.Missing && !string.IsNullOrEmpty(cell.ShortCode))
-                                    {
-                                        <MudTooltip Text="Version fingerprint — identical content shares this code across deployments.">
-                                            <span class="mud-text-secondary editor-mono-field" style="font-size: 0.72rem;">
-                                                @cell.ShortCode
-                                            </span>
-                                        </MudTooltip>
-                                    }
-                                </div>
-                            </td>
+                            <MudText Typo="Typo.body1" Class="mud-text-secondary">No deployment reports loaded yet.</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-disabled mt-1">
+                                Drop or add this deployment's report and at least one other to start comparing.
+                            </MudText>
                         }
-                    </tr>
+                        else
+                        {
+                            <MudText Typo="Typo.body1" Class="mud-text-secondary">The report from @_cards[0].InstanceName is loaded.</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-disabled mt-1">
+                                Drop or add the report of one more deployment to compare.
+                            </MudText>
+                        }
+                    </MudPaper>
                 }
-            </tbody>
-        </MudSimpleTable>
-    }
+                else
+                {
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-2">
+                        <MudText Typo="Typo.subtitle2">
+                            Comparing @_comparison.InstanceNames.Count deployment(s) across @_comparison.Rows.Count workflow(s)
+                        </MudText>
+                    </MudStack>
+
+                    <MudStack Row="true" Spacing="6" Wrap="Wrap.Wrap" Class="mb-3">
+                        @foreach (CurrencyCellStatus status in new[] { CurrencyCellStatus.Match, CurrencyCellStatus.Behind, CurrencyCellStatus.Ahead, CurrencyCellStatus.Diverged, CurrencyCellStatus.Missing })
+                        {
+                            <div class="d-inline-flex align-center" style="gap: 6px; color: @StatusColorVar(status);">
+                                <MudIcon Icon="@StatusIcon(status)" Color="Color.Inherit" Size="Size.Small" />
+                                <span style="font-weight: 500;">@StatusLabel(status)</span>
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary">— @StatusHint(status)</MudText>
+                            </div>
+                        }
+                    </MudStack>
+
+                    <MudSimpleTable Dense="true" Bordered="true" Hover="true" Elevation="0" Class="border-solid mud-border-lines-default">
+                        <thead>
+                            <tr>
+                                <th>Workflow</th>
+                                @foreach (string instanceName in _comparison.InstanceNames)
+                                {
+                                    <th style="text-align: center;">
+                                        <div class="d-inline-flex align-center" style="gap: 6px;">
+                                            <MudIcon Icon="@Icons.Material.Outlined.Dns" Size="Size.Small" Color="Color.Primary" />
+                                            <span>@instanceName</span>
+                                        </div>
+                                    </th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (CurrencyComparisonRowDto row in _comparison.Rows)
+                            {
+                                <tr>
+                                    <td style="font-weight: 600;" title="@row.WorkflowTypeId">@row.WorkflowTypeName</td>
+                                    @foreach (CurrencyComparisonCellDto cell in row.Cells)
+                                    {
+                                        <td style="@CellTint(cell.Status)">
+                                            <div class="d-flex flex-column align-center justify-center"
+                                                 style="gap: 2px; min-width: 116px; color: @StatusColorVar(cell.Status);">
+                                                <div class="d-inline-flex align-center" style="gap: 4px;">
+                                                    <MudIcon Icon="@StatusIcon(cell.Status)" Color="Color.Inherit" Size="Size.Small" />
+                                                    <span style="font-weight: 500;">@StatusLabel(cell.Status)</span>
+                                                </div>
+                                                @if (cell.Status != CurrencyCellStatus.Missing && !string.IsNullOrEmpty(cell.ShortCode))
+                                                {
+                                                    <MudTooltip Text="Version fingerprint — identical content shares this code across deployments.">
+                                                        <span class="mud-text-secondary editor-mono-field" style="font-size: 0.72rem;">
+                                                            @cell.ShortCode
+                                                        </span>
+                                                    </MudTooltip>
+                                                }
+                                            </div>
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            </div>
+        </CustomContent>
+        <SelectedTemplate />
+    </MudFileUpload>
 </MudContainer>
 
 @code {
+    private const int REPORTS_TO_COMPARE = 2;
+    private const string DROP_TARGET_CLASS = "pa-8 d-flex flex-column align-center border-dashed";
+    private const string DRAGGING_CLASS = "mud-border-primary";
+
     private static readonly JsonSerializerOptions _jsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     private readonly List<CurrencyCardDto> _cards = [];
+    private readonly HashSet<(string InstanceName, DateTime GeneratedUtc)> _loadedReports = [];
     private CurrencyComparisonDto? _comparison;
+    private bool _dragging;
+
+    private string DropTargetClass => _dragging ? $"{DROP_TARGET_CLASS} {DRAGGING_CLASS}" : DROP_TARGET_CLASS;
+
+    private void StartDrag()
+    {
+        _dragging = true;
+    }
+
+    // The file input spreads over the page only while a file is dragged, and the browser fires no
+    // pointer event during a drag. A pointer over it therefore means a drag left without a drop or a
+    // dragleave on the input, so it hides again instead of covering the buttons and the table.
+    private void StopDrag()
+    {
+        _dragging = false;
+    }
 
     private async Task GenerateReportAsync()
     {
@@ -165,6 +202,8 @@
 
     private async Task OnFilesChanged(IReadOnlyList<IBrowserFile> files)
     {
+        _dragging = false;
+
         foreach (IBrowserFile file in files)
         {
             try
@@ -182,7 +221,10 @@
                     continue;
                 }
 
-                AddCard(card);
+                if (!AddCard(card))
+                {
+                    AppState.Notify($"{file.Name} is already in the comparison, so nothing changed.", Severity.Info);
+                }
             }
             catch (Exception)
             {
@@ -190,23 +232,18 @@
             }
         }
 
-        _comparison = _cards.Count > 0 ? WorkflowCardComparer.Compare(_cards) : null;
+        _comparison = _cards.Count >= REPORTS_TO_COMPARE ? WorkflowCardComparer.Compare(_cards) : null;
     }
 
     // A deployment identifies itself by PlatformSettings:InstanceName, falling back to the machine
-    // name — so two deployments on one host arrive with the same label. Replacing on the label alone
-    // dropped a whole deployment out of the comparison; only an identical report (same label AND
-    // same generation time) is a genuine re-add.
-    private void AddCard(CurrencyCardDto card)
+    // name — so two deployments on one host arrive with the same label. Only an identical report
+    // (same label AND same generation time) is a re-add; another report under a taken label is shown
+    // under a distinct one.
+    private bool AddCard(CurrencyCardDto card)
     {
-        int replaced = _cards.RemoveAll(existing =>
-            string.Equals(existing.InstanceName, card.InstanceName, StringComparison.Ordinal)
-            && existing.GeneratedUtc == card.GeneratedUtc);
-        if (replaced > 0)
+        if (!_loadedReports.Add((card.InstanceName, card.GeneratedUtc)))
         {
-            _cards.Add(card);
-
-            return;
+            return false;
         }
 
         if (!_cards.Any(existing =>
@@ -214,7 +251,7 @@
         {
             _cards.Add(card);
 
-            return;
+            return true;
         }
 
         string distinctName = DistinctInstanceName(card.InstanceName);
@@ -223,6 +260,8 @@
             $"Another report already calls itself '{card.InstanceName}', so this one is shown as "
             + $"'{distinctName}'. Set PlatformSettings:InstanceName per deployment to give each its own name.",
             Severity.Warning);
+
+        return true;
     }
 
     private string DistinctInstanceName(string instanceName)

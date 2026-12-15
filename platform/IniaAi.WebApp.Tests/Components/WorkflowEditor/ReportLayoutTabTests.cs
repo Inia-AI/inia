@@ -37,7 +37,7 @@ public class ReportLayoutTabTests : DesignerPageOpeningTest
             parameters => parameters.Add(p => p.WorkflowTypeId, WORKFLOW_TYPE_ID));
         page.WaitForAssertion(() => Assert.NotNull(Tab(page)));
 
-        await page.InvokeAsync(() => Tab(page)!.Click());
+        await page.PressAsync(() => Tab(page)!);
 
         page.WaitForAssertion(() => Assert.Contains("Page Orientation", page.Markup, StringComparison.Ordinal));
         string tabText = page.Find(".mud-tabs-panels").TextContent;

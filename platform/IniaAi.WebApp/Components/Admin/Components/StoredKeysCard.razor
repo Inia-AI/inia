@@ -3,6 +3,7 @@
 @using IniaAi.Application.Commands.StoredKeys.DeleteStoredKey
 @using IniaAi.Application.Queries.StoredKeys.GetStoredKeys
 @using IniaAi.WebApp.Components.Admin.Dialogs
+@using IniaAi.WebApp.Components.Components
 @using IniaAi.WebApp.Components.WorkflowEditor.Common
 
 @inject IServiceScopeFactory ServiceScopeFactory
@@ -153,13 +154,12 @@
 
     private async Task DeleteAsync(string name)
     {
-        bool? confirmed = await DialogService.ShowMessageBoxAsync(
+        bool confirmed = await DialogService.ConfirmsAsync(
             $"Delete {name}?",
             "Workflows that use this key fail at their web API call until someone adds a key with the same name.",
-            yesText: "Delete",
-            cancelText: "Cancel");
+            actionText: "Delete");
 
-        if (confirmed != true || AppState.CurrentOrganizationId is not { } organizationId)
+        if (!confirmed || AppState.CurrentOrganizationId is not { } organizationId)
         {
             return;
         }

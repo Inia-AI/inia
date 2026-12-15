@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import router, { NO_ORGANIZATION, NOT_INCLUDED, UNKNOWN_ADDRESS } from './index'
+import nginxConfig from '../../../docker/nginx.conf?raw'
 import { queryClient } from '../queryClient'
 import API from '@/api'
 import { CAPABILITIES } from '@/constants/capabilities'
@@ -8,7 +9,7 @@ import { extensionPoints } from '@/modules/extensionPoints'
 import { answerService, type Sent } from '@/test/helpers/answerService'
 import { ACTIVE_ORGANIZATION, answerCapabilities, EVERY_CAPABILITY, resetCapabilities, without } from '@/test/helpers/capabilities'
 import { clearAuthToken, setAuthToken } from '@/test/helpers/jwt'
-import { ADMIN_AND_OPERATOR_ROLES, EDITOR_ROLES, OPERATOR_ROLES } from '@/constants/roles'
+import { ADMIN_AND_OPERATOR_ROLES, ADMIN_ROLES, EDITOR_ROLES, OPERATOR_ROLES } from '@/constants/roles'
 
 describe('router', () => {
   beforeEach(async () => {
@@ -24,7 +25,16 @@ describe('router', () => {
       .map(route => route.path)
       .sort()
 
-    expect(publicPaths).toEqual(['/2fa-verify', '/cookies', '/forgot-password', '/health', '/login', '/reset-password'])
+    expect(publicPaths).toEqual(['/2fa-verify', '/cookies', '/forgot-password', '/login', '/reset-password'])
+  })
+
+  it('serves no page at an address the web image\'s nginx answers itself, so a direct visit opens the page', () => {
+    const answeredByNginx = [...nginxConfig.matchAll(/^\s*location\s+=\s+(\S+)\s*\{/gm)].map(match => match[1])
+
+    expect(answeredByNginx).toContain('/health')
+    for (const address of answeredByNginx) {
+      expect(router.resolve(address!).name).toBe(UNKNOWN_ADDRESS)
+    }
   })
 
   it('shows the not-found page at an address no page serves, so a bookmark to a removed page does not open an empty screen', () => {
@@ -58,6 +68,7 @@ describe('router', () => {
       ['/counterparty-types', EDITOR_ROLES],
       ['/token-usage', ADMIN_AND_OPERATOR_ROLES],
       ['/model-pricing', OPERATOR_ROLES],
+      ['/system-health', ADMIN_ROLES],
     ]
 
     for (const [path, roles] of gated) {

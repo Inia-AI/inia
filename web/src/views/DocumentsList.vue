@@ -27,7 +27,10 @@ import { useCurrentUserRoles } from '@/composables/useCurrentUserRoles'
 import { useDebouncedRef } from '@/composables/useDebounce'
 import { useDocumentsQueryState } from '@/composables/useDocumentsQueryState'
 import { useWorkflowTypeNames } from '@/composables/useWorkflowTypeNames'
+import { useReportDescription } from '@/composables/useReportDescription'
 import { buildDocumentsQuery } from '@/lib/documentsQuery'
+import { downloadBlob } from '@/lib/downloadFile'
+import { fullFileName } from '@/lib/fileName'
 import { documentDetailsRoute } from '@/lib/routes'
 import { useDocumentsTable } from '@/tables'
 import type {
@@ -150,7 +153,26 @@ const queryParams = computed<DocumentsQueryParams>(() =>
 const { data: documentsData, isLoading } =
   API.Documents.useGetDocuments(queryParams)
 
-const { typeNames: workflowTypeNames } = useWorkflowTypeNames()
+const { typeNames: workflowTypeNames, withTypeName } = useWorkflowTypeNames()
+const describeReport = useReportDescription()
+
+const jobRunParams = computed(() => ({
+  $filter: `jobId eq '${state.value.jobId.replaceAll("'", "''")}'`,
+  $orderby: 'createdAt asc',
+  $top: 1,
+}))
+const { data: jobRuns } = API.WorkflowReports.useGetWorkflowReports(jobRunParams, {
+  enabled: computed(() => Boolean(state.value.jobId)),
+})
+const jobRun = computed(() => {
+  const run = jobRuns.value?.value?.[0]
+  return run?.jobId === state.value.jobId ? describeReport(withTypeName(run)) : undefined
+})
+const jobChipText = computed(() =>
+  jobRun.value
+    ? $t('page.documents.runChip', { run: jobRun.value })
+    : $t('page.documents.jobChip', { jobId: state.value.jobId }),
+)
 
 const rows = computed<DocumentRow[]>(() => {
   const me = ownEmail()
@@ -301,18 +323,7 @@ const onDownload = async (doc: DocumentRow) => {
       fileId: doc.id,
       disposition: 'download',
     })
-    const blob = new Blob([response.data])
-    const url = URL.createObjectURL(blob)
-    try {
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `${doc.name}${doc.extension ?? ''}`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-    } finally {
-      URL.revokeObjectURL(url)
-    }
+    downloadBlob(new Blob([response.data]), fullFileName(doc))
   } catch {
     toast({
       class: 'text-sm',
@@ -334,6 +345,7 @@ const uploadOpen = ref(false)
 
 // Columns
 const { columns } = useDocumentsTable({
+  rows,
   selection,
   allSelected: allSelectedState,
   onToggleRow: toggleRow,
@@ -396,10 +408,11 @@ const deleteDialogTitle = computed(() =>
       <button
         type="button"
         class="job-chip"
+        :aria-label="$t('page.documents.clearJobFilterOf', { filter: jobChipText })"
         :title="$t('page.documents.clearJobFilter')"
         @click="clearJobFilter"
       >
-        <span>{{ $t('page.documents.jobChip', { jobId: state.jobId }) }}</span>
+        <span>{{ jobChipText }}</span>
         <IniaIcon name="xmark" classes="job-chip-close" />
       </button>
     </div>

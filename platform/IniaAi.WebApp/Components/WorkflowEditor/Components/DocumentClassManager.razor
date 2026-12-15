@@ -8,6 +8,7 @@
 @using IniaAi.Domain.Specifications.DocumentCategories
 @using IniaAi.WebApp.Components.Dialogs
 @using Block = IniaAi.Domain.Entities.Workflows.Blocks.Block
+@using IniaAi.WebApp.Components.WorkflowEditor.Common
 @using IniaAi.WebApp.Components.WorkflowEditor.Dialogs
 @using Microsoft.AspNetCore.Authorization
 
@@ -196,14 +197,14 @@
                         <MudStack Row="true">
                             <MudIconButton Icon="@Icons.Material.Outlined.Edit"
                                            Size="Size.Small"
-                                           aria-label="Edit document class"
+                                           aria-label="@ActionName.For(EDIT_DOCUMENT_CLASS, SubjectOf(context))"
                                            OnClick="() => OpenEditDocumentClassDialog(context)" />
 
                             <MudIconButton Icon="@Icons.Material.Outlined.Delete"
                                            Size="Size.Small"
                                            Color="Color.Error"
                                            Class="editor-soft-button"
-                                           aria-label="Remove document class"
+                                           aria-label="@ActionName.For(REMOVE_DOCUMENT_CLASS, SubjectOf(context))"
                                            OnClick="() => DeleteDocumentClass(context)" />
                         </MudStack>
                     </MudTd>
@@ -214,6 +215,9 @@
 </MudCard>
 
 @code {
+    private const string EDIT_DOCUMENT_CLASS = "Edit document class";
+    private const string REMOVE_DOCUMENT_CLASS = "Remove document class";
+
     [Parameter, EditorRequired]
     public Workflow Workflow { get; set; } = default!;
 
@@ -368,5 +372,10 @@
                 AppState.Notify("Error deleting document class: " + ex.Message, Severity.Error);
             }
         }
+    }
+
+    private static string SubjectOf(DocumentClass documentClass)
+    {
+        return string.IsNullOrWhiteSpace(documentClass.DisplayName) ? documentClass.Key : documentClass.DisplayName;
     }
 }

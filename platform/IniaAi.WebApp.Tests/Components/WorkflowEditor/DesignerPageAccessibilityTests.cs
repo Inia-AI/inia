@@ -81,13 +81,13 @@ public class DesignerPageAccessibilityTests : DesignerPageOpeningTest
         IRenderedComponent<WorkflowDesignerPage> page = await OpenEditorAsync();
         Assert.Equal("false", Button(page, toggle).GetAttribute(ARIA_EXPANDED));
 
-        Button(page, toggle).Click();
+        await page.PressAsync(() => Button(page, toggle));
 
         page.WaitForAssertion(() => Assert.Equal("true", Button(page, toggle).GetAttribute(ARIA_EXPANDED)));
         string panelId = Button(page, toggle).GetAttribute(ARIA_CONTROLS)!;
         Assert.NotNull(page.Find($"#{panelId}"));
 
-        Button(page, toggle).Click();
+        await page.PressAsync(() => Button(page, toggle));
 
         page.WaitForAssertion(() => Assert.Equal("false", Button(page, toggle).GetAttribute(ARIA_EXPANDED)));
     }
@@ -96,12 +96,12 @@ public class DesignerPageAccessibilityTests : DesignerPageOpeningTest
     public async Task ASavedVersionsDayGroup_SaysTrueWhileOpen_AndFalseOncePressed()
     {
         IRenderedComponent<WorkflowDesignerPage> page = await OpenEditorAsync(savedAgo: TimeSpan.FromMinutes(20));
-        Button(page, VERSION_HISTORY).Click();
+        await page.PressAsync(() => Button(page, VERSION_HISTORY));
         page.WaitForAssertion(() => Assert.NotNull(DayGroup(page)));
         Assert.Equal("true", DayGroup(page).GetAttribute(ARIA_EXPANDED));
         Assert.NotNull(page.Find($"#{DayGroup(page).GetAttribute(ARIA_CONTROLS)}"));
 
-        DayGroup(page).Click();
+        await page.PressAsync(() => DayGroup(page));
 
         page.WaitForAssertion(() => Assert.Equal("false", DayGroup(page).GetAttribute(ARIA_EXPANDED)));
     }
@@ -114,11 +114,33 @@ public class DesignerPageAccessibilityTests : DesignerPageOpeningTest
 
         _clock.Advance(TimeSpan.FromSeconds(40));
         page.WaitForAssertion(() => Assert.StartsWith("Last saved 21 minutes ago", LastSavedCaption(page), StringComparison.Ordinal));
-        Button(page, VERSION_HISTORY).Click();
+        await page.PressAsync(() => Button(page, VERSION_HISTORY));
 
         page.WaitForAssertion(() => Assert.Contains(
             page.FindAll(".mud-typography-caption"),
             caption => caption.TextContent.StartsWith("Saved 21 minutes ago", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task AnOpenedEarlierVersion_SaysWhenItWasSaved_InTheOneSavedTimeStyle()
+    {
+        IRenderedComponent<WorkflowDesignerPage> page = await OpenAsync<WorkflowDesignerPage>(
+            WORKFLOW_TYPE_ID,
+            parameters => parameters.Add(p => p.WorkflowTypeId, WORKFLOW_TYPE_ID),
+            async () =>
+            {
+                await SeedSavedVersionAsync(_clock.GetUtcNow().UtcDateTime - new DateTime(2026, 11, 20, 18, 45, 12, DateTimeKind.Utc));
+                await SeedSavedVersionAsync(TimeSpan.FromMinutes(20));
+            });
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(SAVE_BUTTON)));
+        await page.PressAsync(() => Button(page, VERSION_HISTORY));
+        page.WaitForAssertion(() => Assert.NotNull(Button(page, "Open this version")));
+
+        await page.PressAsync(() => Button(page, "Open this version"));
+
+        page.WaitForAssertion(() => Assert.Matches(
+            @"Viewing saved version \w+ from 20 Nov 2026 18:45 UTC\.",
+            page.Find("[aria-label='Viewing an older saved version']").TextContent));
     }
 
     [Fact]
@@ -145,7 +167,7 @@ public class DesignerPageAccessibilityTests : DesignerPageOpeningTest
         IRenderedComponent<WorkflowDesignerPage> page = await OpenEditorAsync();
         Assert.NotNull(page.Find("button[aria-label='Add Section at the start']"));
 
-        page.Find("button[aria-label='Add Section at the start']").Click();
+        await page.PressAsync(() => page.Find("button[aria-label='Add Section at the start']"));
 
         page.WaitForAssertion(() => Assert.NotNull(page.Find("button[aria-label='Add Section before section 0']")));
         Assert.NotNull(page.Find("button[aria-label='Add Section after section 0']"));
@@ -156,9 +178,9 @@ public class DesignerPageAccessibilityTests : DesignerPageOpeningTest
     {
         IRenderedComponent<WorkflowDesignerPage> page = await OpenEditorAsync();
 
-        page.Find("button[aria-label='Add Separator at the start']").Click();
+        await page.PressAsync(() => page.Find("button[aria-label='Add Separator at the start']"));
         page.WaitForAssertion(() => Assert.NotNull(page.Find("button[aria-label='Add Separator after separator 0']")));
-        page.Find("button[aria-label='Add Separator after separator 0']").Click();
+        await page.PressAsync(() => page.Find("button[aria-label='Add Separator after separator 0']"));
 
         page.WaitForAssertion(() => Assert.NotNull(page.Find("button[aria-label='Remove: separator 1']")));
         Assert.NotNull(page.Find("button[aria-label='Remove: separator 0']"));
@@ -189,7 +211,7 @@ public class DesignerPageAccessibilityTests : DesignerPageOpeningTest
     private async Task SeedSavedVersionAsync(TimeSpan ago)
     {
         await RenameTypeAsync();
-        Workflow content = new(WORKFLOW_NAME) { WorkflowTypeId = WORKFLOW_TYPE_ID };
+        Workflow content = new(WORKFLOW_NAME) { WorkflowTypeId = WORKFLOW_TYPE_ID, Description = $"Saved {ago} ago" };
         using IServiceScope scope = Services.GetRequiredService<IServiceScopeFactory>().CreateScope();
         CoreDbContext core = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
         WorkflowCanonicalizer canonicalizer = new();
