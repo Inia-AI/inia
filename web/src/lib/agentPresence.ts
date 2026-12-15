@@ -1,4 +1,5 @@
 import type { AgentActivityBeat } from '@/api/agentActivity/schema'
+import { collapseRepeats } from '@/lib/collapseRepeats'
 
 export const FRESHNESS_WINDOW_MS = 5 * 60 * 1000
 
@@ -29,6 +30,11 @@ export type CollapsedBeat = {
   repeat: number
 }
 
+const sameBeat = (first: AgentActivityBeat, next: AgentActivityBeat) =>
+  first.label === next.label &&
+  first.kind === next.kind &&
+  (first.detail ?? null) === (next.detail ?? null)
+
 /**
  * A run that writes six working files in a row earns six beats carrying the
  * same static per-kind label, which reads as the feed stuttering rather than
@@ -43,19 +49,9 @@ export const collapseRepeatedBeats = (
   beats: AgentActivityBeat[],
 ): CollapsedBeat[] => {
   const keys = beatKeysOf(beats)
-  const collapsed: CollapsedBeat[] = []
-  for (const [index, beat] of beats.entries()) {
-    const previous = collapsed[collapsed.length - 1]
-    const sameAsPrevious =
-      previous !== undefined &&
-      previous.beat.label === beat.label &&
-      previous.beat.kind === beat.kind &&
-      (previous.beat.detail ?? null) === (beat.detail ?? null)
-    if (sameAsPrevious) {
-      previous.repeat += 1
-      continue
-    }
-    collapsed.push({ beat, key: keys[index] as string, repeat: 1 })
-  }
-  return collapsed
+  return collapseRepeats(beats, sameBeat).map(({ item, index, repeat }) => ({
+    beat: item,
+    key: keys[index] as string,
+    repeat,
+  }))
 }

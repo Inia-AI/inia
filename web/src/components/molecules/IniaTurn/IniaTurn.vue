@@ -9,6 +9,7 @@ import IniaProposalSet from '@/components/molecules/IniaProposalSet/IniaProposal
 import { Button } from '@/components/ui/button'
 import { isTurnInFlight, type ReportTurn, type ReportTurnStatus } from '@/api/reportConversation/schema'
 import { useFactTooltip } from '@/composables/useFactTooltip'
+import { collapseRepeats } from '@/lib/collapseRepeats'
 import { answerCitations } from '@/lib/iniaAnswer'
 import {
   describePlace,
@@ -51,10 +52,12 @@ const place = computed(() => (turn.place ? placeOfTurn(turn.place) : null))
 const placeText = computed(() => placeLabel ?? (turn.place ? describePlace(t, placeOfTurn(turn.place), whereOfTurn(turn.place)) : null))
 
 const steps = computed(() => turn.steps ?? [])
-const shownSteps = computed(() => (inFlight.value && steps.value.length === 0 ? [workingLineOf(t, turn.status, null)] : steps.value))
+const shownSteps = computed(() =>
+  collapseRepeats(inFlight.value && steps.value.length === 0 ? [workingLineOf(t, turn.status, null)] : steps.value, (first, next) => first === next),
+)
 const stepsOpen = ref(false)
 const showsSteps = computed(() => inFlight.value || stepsOpen.value)
-const isCurrent = (index: number) => inFlight.value && index === shownSteps.value.length - 1
+const isCurrent = (line: number) => inFlight.value && line === shownSteps.value.length - 1
 
 const now = ref(Date.now())
 const ticker = useIntervalFn(() => {
@@ -170,11 +173,17 @@ const openPlace = (event: MouseEvent) => {
         :aria-label="t('shared.inia.thread.stepsLabel')"
         data-testid="inia-turn-steps"
       >
-        <li v-for="(step, index) in shownSteps" :key="index" class="inia-steps__step">
-          <AgentPresenceDot v-if="isCurrent(index)" class="inia-steps__now" :fresh="1" />
+        <li v-for="({ item: step, index, repeat }, line) in shownSteps" :key="index" class="inia-steps__step">
+          <AgentPresenceDot v-if="isCurrent(line)" class="inia-steps__now" :fresh="1" />
           <Check v-else class="inia-steps__done" aria-hidden="true" />
-          <span v-if="isCurrent(index)" class="inia-steps__label inia-steps__shimmer" data-testid="inia-turn-line">{{ step }}</span>
-          <span v-else class="inia-steps__label">{{ step }}</span>
+          <span class="inia-steps__label">
+            <span v-if="isCurrent(line)" class="inia-steps__shimmer" data-testid="inia-turn-line">{{ step }}</span>
+            <template v-else>{{ step }}</template>
+            <template v-if="repeat > 1">
+              <span class="inia-steps__repeat" aria-hidden="true" data-testid="inia-turn-step-repeat">×{{ repeat }}</span>
+              <span class="sr-only">{{ ` ${t('shared.inia.thread.stepRepeat', { count: repeat }, repeat)}` }}</span>
+            </template>
+          </span>
         </li>
       </ol>
       <div
@@ -354,6 +363,13 @@ button.inia-turn__place:hover span {
 .inia-steps__label {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.inia-steps__repeat {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85em;
 }
 
 .inia-steps__done {

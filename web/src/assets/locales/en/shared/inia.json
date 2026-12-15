@@ -61,6 +61,7 @@
     "you": "You",
     "workingFor": "Working for {duration}",
     "stepsLabel": "What Inia did",
+    "stepRepeat": "{count} time | {count} times",
     "stepsCount": "{count} step | {count} steps",
     "stepsSummary": "{count} step · {duration} | {count} steps · {duration}"
   },

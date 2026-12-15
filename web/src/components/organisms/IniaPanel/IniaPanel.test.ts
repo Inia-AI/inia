@@ -804,6 +804,60 @@ describe('IniaPanel', () => {
     expect(steps.findAll('li').map(step => step.text())).toEqual(['Reading the report', 'Searching the documents'])
   })
 
+  it('shows a step repeated in a row once with how many times, and still counts every step', async () => {
+    thread = conversationOf(turn({ steps: ['Reading the report', 'Reading the report', 'Reading the report'], completedAt: '2026-12-09T10:00:28Z' }))
+    await mountPanel()
+
+    const toggle = wrapper!.get('[data-testid="inia-turn-steps-toggle"]')
+    expect(toggle.text()).toBe('3 steps · 28s')
+    await toggle.trigger('click')
+
+    const lines = wrapper!.get('[data-testid="inia-turn-steps"]').findAll('li')
+    expect(lines).toHaveLength(1)
+    expect(lines[0]!.get('[data-testid="inia-turn-step-repeat"]').text()).toBe('×3')
+    expect(lines[0]!.get('[data-testid="inia-turn-step-repeat"]').attributes('aria-hidden')).toBe('true')
+    expect(lines[0]!.get('.sr-only').element.textContent).toBe(' 3 times')
+  })
+
+  it('keeps a step repeated after different work on its own line', async () => {
+    thread = conversationOf(turn({ steps: ['Reading the report', 'Searching the documents', 'Reading the report'] }))
+    await mountPanel()
+    await wrapper!.get('[data-testid="inia-turn-steps-toggle"]').trigger('click')
+
+    const steps = wrapper!.get('[data-testid="inia-turn-steps"]')
+    expect(steps.findAll('li').map(step => step.text())).toEqual(['Reading the report', 'Searching the documents', 'Reading the report'])
+    expect(steps.find('[data-testid="inia-turn-step-repeat"]').exists()).toBe(false)
+  })
+
+  it('counts a repeat of the current step on its line, which stays marked as current', async () => {
+    vi.useFakeTimers()
+    thread = conversationOf(turn({ status: 'running', answer: null, completedAt: null, steps: ['Reading the report', 'Searching FOCUS Part II.pdf'] }))
+    await mountPanel()
+    thread = conversationOf(turn({ status: 'running', answer: null, completedAt: null, steps: ['Reading the report', 'Searching FOCUS Part II.pdf', 'Searching FOCUS Part II.pdf'] }))
+    await vi.advanceTimersByTimeAsync(TURN_POLL_INTERVAL_MS)
+    await flushPromises()
+
+    const lines = wrapper!.get('[data-testid="inia-turn-steps"]').findAll('li')
+    expect(lines).toHaveLength(2)
+    expect(lines[1]!.get('[data-testid="inia-turn-line"]').text()).toBe('Searching FOCUS Part II.pdf')
+    expect(lines[1]!.get('[data-testid="inia-turn-step-repeat"]').text()).toBe('×2')
+    expect(lines[0]!.find('[data-testid="inia-turn-line"]').exists()).toBe(false)
+  })
+
+  it('keeps the current line in place when a poll adds a repeat of its step', async () => {
+    vi.useFakeTimers()
+    thread = conversationOf(turn({ status: 'running', answer: null, completedAt: null, steps: ['Reading the report', 'Searching FOCUS Part II.pdf'] }))
+    await mountPanel()
+    const lineBefore = wrapper!.get('[data-testid="inia-turn-steps"]').findAll('li')[1]!.element
+    const labelBefore = wrapper!.get('[data-testid="inia-turn-line"]').element
+    thread = conversationOf(turn({ status: 'running', answer: null, completedAt: null, steps: ['Reading the report', 'Searching FOCUS Part II.pdf', 'Searching FOCUS Part II.pdf'] }))
+    await vi.advanceTimersByTimeAsync(TURN_POLL_INTERVAL_MS)
+    await flushPromises()
+
+    expect(wrapper!.get('[data-testid="inia-turn-steps"]').findAll('li')[1]!.element).toBe(lineBefore)
+    expect(wrapper!.get('[data-testid="inia-turn-line"]').element).toBe(labelBefore)
+  })
+
   const placeReply = (body: HTMLElement, replyTop: number) => {
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 3000 })
     body.getBoundingClientRect = () => ({ top: 100 }) as DOMRect
