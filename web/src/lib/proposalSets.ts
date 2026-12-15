@@ -7,6 +7,7 @@ import {
   type ReportTurnPlace,
 } from '@/api/reportConversation/schema'
 import type { ReportSection } from '@/api/workflowReports/schema'
+import type { ChangeView } from '@/lib/proposalChanges'
 
 export interface ProposalRequest {
   turnId: string
@@ -37,6 +38,8 @@ export interface IniaReview {
   goToParagraph: (paragraphId: string) => void
   draft: () => ProposalSetEntry | null
   reviewDraft: () => void
+  changeView: () => ChangeView
+  setChangeView: (view: ChangeView) => void
 }
 
 export const INIA_REVIEW_KEY = Symbol('iniaReview') as InjectionKey<IniaReview>

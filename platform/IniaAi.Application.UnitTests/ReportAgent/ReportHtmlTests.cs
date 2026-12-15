@@ -168,6 +168,11 @@ public class ReportHtmlTests
         { "See [the filing](/x).", "LINK_NOT_ALLOWED: new text has a Markdown link at character 5. Remove it and call again." },
         { "x ![chart](/a.png)", "LINK_NOT_ALLOWED: new text has a Markdown image at character 3. Remove it and call again." },
         { "See www.example.com for more.", "LINK_NOT_ALLOWED: new text has a web address at character 5. Remove it and call again." },
+        { "<p><span dir=\"rtl;color:red\">x</span></p>", "ATTRIBUTE_NOT_ALLOWED: new text has a dir attribute other than rtl, ltr or auto on <span> at character 4. Remove it and call again." },
+        { "<table><tr><td dir=\"up\">x</td></tr></table>", "ATTRIBUTE_NOT_ALLOWED: new text has a dir attribute other than rtl, ltr or auto on <td> at character 12. Remove it and call again." },
+        { "<p><span lang=\"ar x\">x</span></p>", "ATTRIBUTE_NOT_ALLOWED: new text has a lang attribute that is not a language tag such as ar or en-GB on <span> at character 4. Remove it and call again." },
+        { "<p><span dir=\"rtl\" onclick=\"x()\">x</span></p>", "ATTRIBUTE_NOT_ALLOWED: new text has an event attribute on <span> at character 4. Remove it and call again." },
+        { "<p><span dir=\"rtl\" style=\"color:red\">x</span></p>", "ATTRIBUTE_NOT_ALLOWED: new text has a style attribute on <span> at character 4. Remove it and call again." },
     };
 
     [Theory]
@@ -203,6 +208,15 @@ public class ReportHtmlTests
             + "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody><tfoot><tr><td>2</td></tr></tfoot></table>";
 
         Assert.Empty(ReportHtml.Problems(text));
+    }
+
+    [Theory]
+    [InlineData("<table><tbody><tr><td dir=\"rtl\"><span dir=\"rtl\">شركة المثال</span></td><td>12%</td></tr></tbody></table>")]
+    [InlineData("<p dir=\"auto\">Owner: <span dir=\"RTL\" lang=\"ar\">مثال</span>, <span dir=\"ltr\" lang=\"en-GB\">Example Ltd</span></p>")]
+    public void Problems_PassesDirectionAndLanguageMarks_AndCleanKeepsThem(string text)
+    {
+        Assert.Empty(ReportHtml.Problems(text));
+        Assert.Equal(text, ReportHtml.Clean(text));
     }
 
     [Fact]

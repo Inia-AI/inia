@@ -171,9 +171,22 @@ watch(contentOrigin, current => {
 })
 const proposedItem = computed(() => (change.value?.state === 'open' ? change.value.item : null))
 const markChanges = useChangeMarks()
-const markedHtml = computed(() =>
-  proposedItem.value ? markChanges(renderContent(proposedItem.value.oldText), renderContent(proposedItem.value.newText)) : null,
-)
+const changeView = computed(() => review?.changeView() ?? 'changes')
+// Each view is marked once per proposal, so the switch never compares the paragraph again.
+const marksOfProposal = computed(() => (proposedItem.value ? { item: proposedItem.value, byView: new Map<string, string>() } : null))
+const markedHtml = computed(() => {
+  const marks = marksOfProposal.value
+  if (!marks) {
+    return null
+  }
+  const known = marks.byView.get(changeView.value)
+  if (known !== undefined) {
+    return known
+  }
+  const html = markChanges(renderContent(marks.item.oldText), renderContent(marks.item.newText), changeView.value)
+  marks.byView.set(changeView.value, html)
+  return html
+})
 const shownHtml = computed(() => markedHtml.value ?? text.value)
 const terminalForm = ref({
   systemMessage: '',
@@ -445,7 +458,10 @@ const onTerminalSubmit = () => {
       </div>
     </template>
     <template v-else>
-      <div :class="{ 'inia-change change-marks': change?.state === 'open' }" :data-testid="change ? `inia-change-${change.state}` : undefined">
+      <div
+        :class="{ 'inia-change change-marks': change?.state === 'open', 'change-marks--new': change?.state === 'open' && changeView === 'new' }"
+        :data-testid="change ? `inia-change-${change.state}` : undefined"
+      >
         <div
           ref="contentRef"
           class="group overflow-x-auto max-w-full workflow-content-text"

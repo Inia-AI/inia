@@ -459,6 +459,38 @@ public sealed class ReportAgentTurnTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AfterADiscard_TheNextMessageTellsIniaWhatChanged_AndTheAnalystsMessageIsKeptAndShownAsTyped()
+    {
+        Run run = await SeedRunAsync();
+        ProposeInRounds(run.ExecutionId, (run.ParagraphId, "<p>The firm reported net capital of $412.6m.</p>"));
+        ReportAgentTurnDto first = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(first.Id);
+        Assert.Equal(MESSAGE, Assert.Single(_client.StartRequests).Prompt);
+        string set = Assert.Single((await ConversationAsync(run.ExecutionId)).Turns).ProposalSet!.Id;
+        ErrorOr<Success> discarded = await _provider.GetRequiredService<ISender>().Send(
+            new DiscardReportProposalSetCommand(ORG_ID, USER_ID, run.ExecutionId, set), TestContext.Current.CancellationToken);
+        Assert.False(discarded.IsError);
+        RuntimeAnswers();
+        _client.StartRequests.Clear();
+
+        ReportAgentTurnDto second = (await SendAsync(run.ExecutionId)).Value;
+        await SettledAsync(second.Id);
+
+        string prompt = Assert.Single(_client.StartRequests).Prompt;
+        Assert.Contains(MESSAGE + "\n\n" + ReportSinceLastAnswer.OPEN_TAG + "\nSince you read the files for your last answer (", prompt, StringComparison.Ordinal);
+        Assert.Contains($"- The analyst discarded your draft ({SECTION_TITLE} / {SUBHEADING}).\nNow: no draft is open.\n", prompt, StringComparison.Ordinal);
+        Assert.EndsWith(ReportSinceLastAnswer.CLOSE_TAG, prompt.TrimEnd(), StringComparison.Ordinal);
+        Assert.Single(prompt.Split(ReportSinceLastAnswer.OPEN_TAG)[1..]);
+        Assert.All((await ConversationAsync(run.ExecutionId)).Turns, static turn => Assert.Equal(MESSAGE, turn.Message));
+        using IServiceScope scope = _provider.CreateScope();
+        List<string> stored = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns
+            .AsNoTracking()
+            .Select(static row => row.UserMessage)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([MESSAGE, MESSAGE], stored);
+    }
+
+    [Fact]
     public async Task AMessageThatNamesASetThatIsNotOpen_IsRefused_AndStartsNoRun()
     {
         Run run = await SeedRunAsync();

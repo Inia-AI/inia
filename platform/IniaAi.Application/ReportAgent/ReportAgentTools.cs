@@ -40,7 +40,7 @@ public static partial class ReportAgentTools
 
         - paragraphId: the paragraph's id in report.json. Only a paragraph of kind Paragraph can be changed.
         - baseSha256: the paragraph's sha256 in report.json, the text your change starts from.
-        - newText: the whole new text of the paragraph. Use only <p>, <strong>, <em>, <ul>, <ol>, <li>, <br>, the table tags and the paragraph's own <fact id="..."> markers. No links, web addresses, images, styles or other attributes.
+        - newText: the whole new text of the paragraph. Use only <p>, <strong>, <em>, <ul>, <ol>, <li>, <br>, <span>, the table tags and the paragraph's own <fact id="..."> markers. Keep every dir="rtl", dir="ltr", dir="auto" and lang attribute the paragraph has, so right-to-left text keeps its direction. No links, web addresses, images, styles or other attributes.
         - explanation: one or two sentences for the analyst on what you changed and why.
         - sources: for each figure the change adds, where it comes from: a page of a run document, or the analyst's own figure from this conversation.
 

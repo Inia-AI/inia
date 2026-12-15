@@ -1311,6 +1311,43 @@ describe('WorkflowDetails changes Inia proposed', () => {
     wrapper.unmount()
   })
 
+  it('shows every change as Changes, New text or Original from the switch in the draft bar, and the stepper still goes to each change', async () => {
+    setConversation(BOTH)
+    route().query = { inia: 'open' }
+    const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: false } })
+    await flushPromises()
+    const view = (name: string) => document.querySelector<HTMLButtonElement>(`[data-testid="inia-set-view-${name}"]`)!
+    const shownText = (paragraphId: string) => document.querySelector(`#subsection-${paragraphId} .inia-change .workflow-content-text`)!.textContent!.trim()
+    expect(document.querySelector('[data-testid="inia-set-views"]')!.getAttribute('aria-label')).toBe('Show in the report')
+    expect(view('changes').getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('#subsection-p1 del')!.textContent).toBe('removed: $421.6m')
+
+    view('new').click()
+    await flushPromises()
+
+    expect(view('new').getAttribute('aria-pressed')).toBe('true')
+    expect(view('changes').getAttribute('aria-pressed')).toBe('false')
+    expect(document.querySelector('#subsection-p1 del')).toBeNull()
+    expect(document.querySelector('#subsection-p1 ins')!.textContent).toBe('added: $412.6m')
+
+    view('original').click()
+    await flushPromises()
+
+    expect(document.querySelectorAll('#subsection-p1 del, #subsection-p1 ins')).toHaveLength(0)
+    expect(shownText('p1')).toBe('Net capital was $421.6m.')
+
+    next().click()
+    await flushPromises()
+    next().click()
+    await flushPromises()
+
+    expect(count()).toBe('Change 2 of 2 in the text')
+    expect(shownSection(wrapper)).toBe('Liquidity')
+    expect(shownText('p2')).toBe('Funding was $90m.')
+    expect(view('original').getAttribute('aria-pressed')).toBe('true')
+    wrapper.unmount()
+  })
+
   it('steps through the changes across two sections, switching section, and stops at each end', async () => {
     setConversation(BOTH)
     route().query = { inia: 'open' }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { OPEN_INIA_KEY, type IniaEntry } from '@/lib/iniaWorkspace'
 import { INIA_REVIEW_KEY, type IniaReview, type ParagraphChange } from '@/lib/proposalSets'
+import type { ChangeView } from '@/lib/proposalChanges'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { EN } from '@/assets/locales/en'
@@ -574,7 +575,7 @@ describe('WorkflowContent changes Inia proposed', () => {
     },
   })
 
-  const mountWith = (change: ParagraphChange, content = CURRENT) =>
+  const mountWith = (change: ParagraphChange, content = CURRENT, view: ChangeView = 'changes') =>
     mount(WorkflowContent, {
       props: {
         elementId: 'p1',
@@ -597,6 +598,8 @@ describe('WorkflowContent changes Inia proposed', () => {
             goToParagraph: vi.fn(),
             draft: () => null,
             reviewDraft: vi.fn(),
+            changeView: () => view,
+            setChangeView: vi.fn(),
           } satisfies IniaReview,
         },
       },
@@ -618,6 +621,27 @@ describe('WorkflowContent changes Inia proposed', () => {
     expect(shown.get('ins .sr-only').text()).toBe('added:')
     expect(shown.get('ins fact').attributes('id')).toBe('c0')
     expect(shown.attributes('data-citations')).toContain('"c0"')
+    wrapper.unmount()
+  })
+
+  it('shows the paragraph as it reads once accepted in the new text view, with no removed words', async () => {
+    const wrapper = mountWith(changeOf('open'), CURRENT, 'new')
+    await flushPromises()
+
+    const shown = wrapper.get('.workflow-content-text')
+    expect(shown.find('del').exists()).toBe(false)
+    expect(shown.get('ins').text()).toBe('added: $412.6m')
+    expect(wrapper.get('[data-testid="inia-change-open"]').classes()).toContain('change-marks--new')
+    wrapper.unmount()
+  })
+
+  it('shows the report as it is today in the original view, with no marks', async () => {
+    const wrapper = mountWith(changeOf('open'), CURRENT, 'original')
+    await flushPromises()
+
+    const shown = wrapper.get('.workflow-content-text')
+    expect(shown.find('del, ins').exists()).toBe(false)
+    expect(shown.text()).toBe('Net capital was $421.6m at the year end.')
     wrapper.unmount()
   })
 

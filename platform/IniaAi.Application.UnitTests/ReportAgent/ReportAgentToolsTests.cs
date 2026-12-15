@@ -18,7 +18,7 @@ public sealed partial class ReportAgentToolsTests
     /// The hash of <c>propose_paragraph_edit</c>'s description, schema and annotations. A change to
     /// any of them changes what Inia is told: review the new text, then update this value.
     /// </summary>
-    private const string PROPOSE_PARAGRAPH_EDIT_SHA256 = "e94b7d60e1e30c2a7e6deba60d06b639fabd18f6f5d8e55698ba089e31ade74e";
+    private const string PROPOSE_PARAGRAPH_EDIT_SHA256 = "4882cb587e7f76fead93ede806faccdc08aafefcd1ca32258d675b390d7d318f";
 
     [Fact]
     public void ProposeParagraphEdit_MatchesItsSnapshot_AndItsLimits()
@@ -139,7 +139,10 @@ public sealed partial class ReportAgentToolsTests
         }
     }
 
-    /// <summary>A word of lower-case letters joined by underscores, the shape of a tool's name, in backticks or not.</summary>
-    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])([a-z]+(?:_[a-z]+)+)(?![A-Za-z0-9_])")]
+    /// <summary>
+    /// A word of lower-case letters joined by underscores, the shape of a tool's name, in backticks or
+    /// not. A word that opens a tag, such as the platform's block after a message, is not a tool.
+    /// </summary>
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.<-])([a-z]+(?:_[a-z]+)+)(?![A-Za-z0-9_])")]
     private static partial Regex ToolNameRegex();
 }

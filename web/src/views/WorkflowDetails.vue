@@ -90,6 +90,7 @@ import {
   proposalSetsOf,
   proposedTexts,
 } from '@/lib/proposalSets'
+import type { ChangeView } from '@/lib/proposalChanges'
 import { isTurnInFlight } from '@/api/reportConversation/schema'
 import { CAPABILITIES } from '@/constants/capabilities'
 import { useItemTitle } from '@/composables/useDocumentTitle'
@@ -626,6 +627,12 @@ watch(
   },
 )
 
+// How the report shows the changes: Changes, New text or Original. It holds while the conversation stays open.
+const changeView = ref<ChangeView>('changes')
+watch(openConversationId, () => {
+  changeView.value = 'changes'
+})
+
 const reviewDraft = () => {
   const first = openChanges.value[0] ?? draft.value?.set.items[0]?.paragraphId
   if (!first) {
@@ -644,6 +651,10 @@ provide(INIA_REVIEW_KEY, {
   goToParagraph: paragraphId => void goToIniaPlace(paragraphId),
   draft: () => draft.value,
   reviewDraft,
+  changeView: () => changeView.value,
+  setChangeView: view => {
+    changeView.value = view
+  },
 })
 
 const iniaPlaceLabel = computed(() => {

@@ -30,6 +30,7 @@
     {"name": "a Markdown quote keeps its text", "html": "> A quoted line", "keep": [], "drop": [], "keepText": ["A quoted line"]},
     {"name": "an image on the page's own origin stays", "html": "<p><img src=\"{origin}/api/v1/files/7\" alt=\"chart\"></p>", "keep": ["img[src=\"/api/v1/files/7\"]"], "drop": []},
     {"name": "a name in angle brackets that a script-like element uses shows as text", "html": "<p>Choose <Select one> from the list.</p>", "keep": ["p"], "drop": ["select"], "keepText": ["Choose <Select one> from the list."]},
-    {"name": "a lone < near the end shows as text", "html": "<p>Issuers rated <BBB- were excluded</p>", "keep": ["p"], "drop": [], "keepText": ["Issuers rated <BBB- were excluded"]}
+    {"name": "a lone < near the end shows as text", "html": "<p>Issuers rated <BBB- were excluded</p>", "keep": ["p"], "drop": [], "keepText": ["Issuers rated <BBB- were excluded"]},
+    {"name": "direction and language marks stay", "html": "<table><tbody><tr><td dir=\"rtl\"><span dir=\"rtl\" lang=\"ar\">شركة المثال</span></td></tr></tbody></table>", "keep": ["td[dir=\"rtl\"]", "span[dir=\"rtl\"][lang=\"ar\"]"], "drop": [], "keepText": ["شركة المثال"]}
   ]
 }

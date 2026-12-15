@@ -10,7 +10,7 @@ import type { SetDecision } from '@/api/reportConversation'
 import type { ReportProposalSet, ReportProposalSource } from '@/api/reportConversation/schema'
 import { extractApiErrorMessage } from '@/api/base/errors'
 import { shortQuote, whereOfTurn } from '@/lib/iniaWorkspace'
-import { changesAFigure, figureChangeOf, placeKindOf } from '@/lib/proposalChanges'
+import { CHANGE_VIEWS, changesAFigure, figureChangeOf, placeKindOf } from '@/lib/proposalChanges'
 import { hasMoved, INIA_REVIEW_KEY, isReviewable, paragraphItems, staleReasonKey } from '@/lib/proposalSets'
 
 const {
@@ -54,6 +54,8 @@ const stale = computed(() => set.state === 'stale')
 const deciding = computed(() => open.value || stale.value || incomplete.value)
 const request = computed(() => ({ request: shortQuote(entry.value?.request.message ?? '') }))
 const label = (cardKey: string, draftKey: string) => (pinned ? t(`shared.inia.changes.${draftKey}`) : t(`shared.inia.changes.${cardKey}`, request.value))
+const showsViews = computed(() => pinned && open.value)
+const changeView = computed(() => review?.changeView() ?? 'changes')
 const figureNotice = computed(() => ((open.value && !working.value) || set.state === 'accepted' || set.state === 'restored' ? set.figureNotice : null))
 
 const doneText = computed(() => {
@@ -174,6 +176,19 @@ const redo = async () => {
         >
           {{ t('shared.inia.changes.details') }}
           <ChevronDown class="inia-set__chevron" :class="{ 'inia-set__chevron--open': detailsOpen }" aria-hidden="true" />
+        </button>
+      </div>
+      <div v-if="showsViews" class="inia-set__views" role="group" :aria-label="t('shared.inia.changes.view.label')" data-testid="inia-set-views">
+        <button
+          v-for="view in CHANGE_VIEWS"
+          :key="view"
+          type="button"
+          class="inia-set__view focus-ring"
+          :aria-pressed="changeView === view"
+          :data-testid="`inia-set-view-${view}`"
+          @click="review?.setChangeView(view)"
+        >
+          {{ t(`shared.inia.changes.view.${view}`) }}
         </button>
       </div>
       <div v-if="detailsOpen" :id="detailsId" class="inia-set__details" data-testid="inia-set-details">
@@ -302,6 +317,27 @@ const redo = async () => {
 
 .inia-set__chevron--open {
   transform: rotate(180deg);
+}
+
+.inia-set__views {
+  display: inline-flex;
+  justify-self: start;
+  padding: 2px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-button);
+  background: var(--bg-1);
+}
+
+.inia-set__view {
+  padding: 2px 10px;
+  border-radius: var(--radius-small);
+  color: var(--text-secondary);
+}
+
+.inia-set__view[aria-pressed='true'] {
+  background: var(--bg-2);
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 .inia-set__details {

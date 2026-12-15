@@ -136,6 +136,12 @@
     "draftDetailsFor": "Details of Inia's changes",
     "acceptAll": "Accept all",
     "acceptAllFor": "Accept all of Inia's changes",
-    "discardDraftFor": "Discard all of Inia's changes"
+    "discardDraftFor": "Discard all of Inia's changes",
+    "view": {
+      "label": "Show in the report",
+      "changes": "Changes",
+      "new": "New text",
+      "original": "Original"
+    }
   }
 }

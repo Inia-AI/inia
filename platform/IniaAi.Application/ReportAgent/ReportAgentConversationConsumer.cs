@@ -20,7 +20,8 @@ namespace IniaAi.Application.ReportAgent;
 
 /// <summary>
 /// Inia's part of a report turn: the report's policy and billing, the run's files read only
-/// (<see cref="ReportTurnFiles"/>), the instructions, the place the message points at, and the
+/// (<see cref="ReportTurnFiles"/>), the instructions, the place the message points at, what changed
+/// since Inia's last answer (<see cref="ReportSinceLastAnswer"/>), and the
 /// answer made safe with its citations resolved when the turn completes. Each round ends at the
 /// figure check (<see cref="ReportFigureGate"/>), which may send Inia one more. The instructions tell Inia
 /// how to propose a change only when the turn is offered the tool (<see cref="ReportAgentTools.Offered"/>),
@@ -35,7 +36,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
 
     private const string PARAGRAPH_PLACE = "The analyst points at the paragraph \"{0}\" of the section \"{1}\" (paragraph id {2}) and selected: \"{3}\"";
     private const string DOCUMENT_PLACE = "The analyst points at {0}, page {1}, and selected: \"{2}\"";
-    private const string PLACE_SEPARATOR = "\n\n";
+    private const string PART_SEPARATOR = "\n\n";
 
     private static readonly Lazy<string> _systemPrompt = new(() => ReadResource(SYSTEM_PROMPT_RESOURCE));
     private static readonly Lazy<string> _proposals = new(() => ReadResource(PROPOSALS_RESOURCE));
@@ -48,6 +49,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     private readonly IReportAgentSpend _spend;
     private readonly IReadOnlyList<string> _offered;
     private readonly ReportFigureGate _gate;
+    private readonly ReportSinceLastAnswer _sinceLastAnswer;
 
     public ReportAgentConversationConsumer(
         IUserDataUnitOfWork userData,
@@ -56,7 +58,8 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         ReportTurnFiles files,
         ReportAgentCitations citations,
         IReportAgentSpend spend,
-        ReportFigureGate gate)
+        ReportFigureGate gate,
+        ReportSinceLastAnswer sinceLastAnswer)
     {
         _userData = userData;
         _settings = settings.Value;
@@ -65,6 +68,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         _citations = citations;
         _spend = spend;
         _gate = gate;
+        _sinceLastAnswer = sinceLastAnswer;
     }
 
     /// <summary>
@@ -122,8 +126,9 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
             .Select(static row => row.PlaceJson)
             .SingleOrDefaultAsync(cancellationToken);
         ReportAgentPlaceDto? place = placeJson is null ? null : JsonSerializer.Deserialize<ReportAgentPlaceDto>(placeJson, JsonSerializerOptions.Web);
+        string? sinceLastAnswer = await _sinceLastAnswer.NoteAsync(conversation.OrganizationId, executionId, conversation.Id, turn.Number, cancellationToken);
 
-        return new AgentConversationTurnRequest(turn.Id, Prompt(turn.UserMessage, place))
+        return new AgentConversationTurnRequest(turn.Id, Prompt(turn.UserMessage, place, sinceLastAnswer))
         {
             SystemPrompt = SystemPromptFor(_offered),
             PlatformTools = _offered.Count > 0,
@@ -145,18 +150,23 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         };
     }
 
-    /// <summary>The message as Inia reads it: the place it points at, then the analyst's words.</summary>
-    public static string Prompt(string message, ReportAgentPlaceDto? place)
+    /// <summary>
+    /// The message as Inia reads it: the place it points at, then the analyst's words, then the
+    /// platform's note of what changed since Inia's last answer (<see cref="ReportSinceLastAnswer"/>).
+    /// Only the runtime reads this; the turn keeps the analyst's words as typed.
+    /// </summary>
+    public static string Prompt(string message, ReportAgentPlaceDto? place, string? sinceLastAnswer = null)
     {
-        if (place is null)
+        string prompt = message;
+        if (place is not null)
         {
-            return message;
+            string where = place.ParagraphId is not null
+                ? string.Format(CultureInfo.InvariantCulture, PARAGRAPH_PLACE, place.Subheading, place.Section, place.ParagraphId, place.Quote)
+                : string.Format(CultureInfo.InvariantCulture, DOCUMENT_PLACE, place.Document, place.Page, place.Quote);
+            prompt = where + PART_SEPARATOR + prompt;
         }
 
-        string where = place.ParagraphId is not null
-            ? string.Format(CultureInfo.InvariantCulture, PARAGRAPH_PLACE, place.Subheading, place.Section, place.ParagraphId, place.Quote)
-            : string.Format(CultureInfo.InvariantCulture, DOCUMENT_PLACE, place.Document, place.Page, place.Quote);
-        return where + PLACE_SEPARATOR + message;
+        return sinceLastAnswer is null ? prompt : prompt + PART_SEPARATOR + sinceLastAnswer;
     }
 
     /// <summary>

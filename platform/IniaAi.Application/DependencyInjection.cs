@@ -59,6 +59,7 @@ public static class DependencyInjection
         _ = services.AddScoped<EditorAgentReportDocuments>();
         _ = services.AddScoped<RunDocumentStager>();
         _ = services.AddScoped<ReportTurnFiles>();
+        _ = services.AddScoped<ReportSinceLastAnswer>();
         _ = services.AddTransient<IAgentConversationConsumer, ReportAgentConversationConsumer>();
         _ = services.AddScoped<ReportAgentCitations>();
         _ = services.AddScoped<ReportAgentTurnViews>();

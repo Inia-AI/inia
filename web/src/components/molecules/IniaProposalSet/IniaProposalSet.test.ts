@@ -106,6 +106,8 @@ const Host = defineComponent({
       reviewDraft: () => {
         reviewed++
       },
+      changeView: () => 'changes',
+      setChangeView: () => {},
     })
     return () => {
       const turn = data.value?.turns[0]

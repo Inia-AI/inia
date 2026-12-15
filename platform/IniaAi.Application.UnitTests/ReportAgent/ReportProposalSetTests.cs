@@ -1,3 +1,4 @@
+using System.Globalization;
 using ErrorOr;
 using IniaAi.Application.Common.Services;
 using IniaAi.Application.ReportAgent;
@@ -36,6 +37,7 @@ public sealed class ReportProposalSetTests : IDisposable
     private const string NEW_REVENUE = "<p>Revenue rose to <fact id=\"c0\">$412m</fact> in 2025, up 8%.</p>";
     private const string NEW_MARGIN = "<p>Margin held at 12.4%.</p>";
     private const string EXPLANATION = "Added the growth rate the analyst asked for.";
+    private const string ARABIC_TABLE = "<table><tbody><tr><th>Owner</th><th>Share</th></tr><tr><td><span dir=\"rtl\">شركة المثال</span></td><td>{0}</td></tr></tbody></table>";
 
     private readonly Microsoft.Extensions.DependencyInjection.ServiceProvider _services;
     private readonly UserDataDbContext _context;
@@ -288,6 +290,29 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal(ANALYST, accepted.DecidedByUserId);
         Assert.Equal(set.Version, accepted.AcceptedVersion);
         Assert.NotEqual(set.Version, accepted.Version);
+    }
+
+    [Fact]
+    public async Task AnArabicNameInARightToLeftSpan_SurvivesAProposalAndItsAccept_Unchanged()
+    {
+        Seeded seeded = await SeedAsync();
+        string current = string.Format(CultureInfo.InvariantCulture, ARABIC_TABLE, "40%");
+        string proposed = string.Format(CultureInfo.InvariantCulture, ARABIC_TABLE, "45%");
+        await HandEditAsync(seeded.MarginId, current);
+
+        ErrorOr<ProposeParagraphEditResult> unchanged = await ProposeAsync(seeded.TurnId, seeded.MarginId, current);
+        ErrorOr<ProposeParagraphEditResult> recorded = await ProposeAsync(seeded.TurnId, seeded.MarginId, proposed);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet set = await SetAsync();
+        ErrorOr<Success> accepted = await AcceptAsync(set);
+
+        Assert.Equal(ReportProposalErrors.NO_CHANGE, unchanged.FirstError.Code);
+        Assert.False(recorded.IsError);
+        ReportProposalItem item = Assert.Single(set.Items);
+        Assert.Equal(current, item.OldContent);
+        Assert.Equal(proposed, item.NewContent);
+        Assert.False(accepted.IsError);
+        Assert.Equal(proposed, await ContentAsync(seeded.MarginId));
     }
 
     [Fact]

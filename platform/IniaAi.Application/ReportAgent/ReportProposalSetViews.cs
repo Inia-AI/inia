@@ -92,7 +92,18 @@ public sealed class ReportProposalSetViews
         IEnumerable<ReportProposalItem> items,
         CancellationToken cancellationToken)
     {
-        List<string> paragraphIds = [.. items.Select(static item => item.TargetId).Distinct(StringComparer.Ordinal)];
+        return PlacesAsync(userData, organizationId, executionId, items.Select(static item => item.TargetId), cancellationToken);
+    }
+
+    /// <summary>Where each paragraph of <paramref name="ids"/> sits in the report, removed paragraphs included.</summary>
+    public static Task<Dictionary<string, ProposalPlace>> PlacesAsync(
+        IUserDataUnitOfWork userData,
+        string organizationId,
+        string executionId,
+        IEnumerable<string> ids,
+        CancellationToken cancellationToken)
+    {
+        List<string> paragraphIds = [.. ids.Distinct(StringComparer.Ordinal)];
         return userData.Repository<ReportParagraph>()
             .GetAll()
             .IgnoreQueryFilters()

@@ -1190,6 +1190,27 @@ input[type='radio']:focus-visible {
   text-underline-offset: 3px;
 }
 
+.change-marks del.change-whole {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  unicode-bidi: plaintext;
+}
+
+.change-marks ins.change-whole,
+.change-marks--new ins {
+  color: inherit;
+  text-decoration: none;
+}
+
+.change-marks mark.change-figure {
+  background: none;
+  color: var(--accent-info);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .inia-change-flash {
   border-radius: 3px;
   animation: inia-change-flash 1.6s ease-out;

@@ -16,7 +16,8 @@ namespace IniaAi.Application.ReportAgent;
 /// character is lost (both apps test the allowlist against <c>report-html-allowlist.json</c>).
 /// <see cref="Problems"/>, for text Inia proposes, refuses rather than cleans: it names each link,
 /// image, style, other attribute, unknown tag, character reference, Markdown link, web address and
-/// invisible character with its position, and never quotes the text.
+/// invisible character with its position, and never quotes the text. A proposal keeps the
+/// direction (<c>dir</c>) and language (<c>lang</c>) marks of right-to-left text.
 /// </summary>
 public static partial class ReportHtml
 {
@@ -37,6 +38,8 @@ public static partial class ReportHtml
     private const string FACT_TAG = "fact";
     private const string LINK_TAG = "a";
     private const string ID_ATTRIBUTE = "id";
+    private const string DIR_ATTRIBUTE = "dir";
+    private const string LANG_ATTRIBUTE = "lang";
     private const string STYLE = "style";
     private const string ARIA_ATTRIBUTE_PREFIX = "aria-";
     private const string SRCSET_ATTRIBUTE = "srcset";
@@ -80,11 +83,14 @@ public static partial class ReportHtml
     /// <summary>The attributes the report renderer keeps beside HtmlSanitizer's defaults, with every <c>data-*</c> and <c>aria-*</c>.</summary>
     private static readonly string[] _reportAttributes = [ID_ATTRIBUTE, "class", "title", "role", "label", "type", "page-id", "block-id"];
 
-    /// <summary>The tags a proposal may carry.</summary>
+    /// <summary>The tags a proposal may carry; <c>span</c> carries a direction or language mark.</summary>
     private static readonly HashSet<string> _proposalTags = new(StringComparer.Ordinal)
     {
-        "p", "strong", "em", "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "br", FACT_TAG,
+        "p", "strong", "em", "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "br", "span", FACT_TAG,
     };
+
+    /// <summary>The values of <c>dir</c> a proposal may carry, as a browser reads them, in any case.</summary>
+    private static readonly HashSet<string> _directions = new(StringComparer.OrdinalIgnoreCase) { "rtl", "ltr", "auto" };
 
     private static readonly HashSet<string> _knownTags = new(
         [.. _reportTags, .. _droppedWithContent, "svg", "math", "form", "button", "input", "option", "link", "meta", "base", "html", "body", "head"],
@@ -342,9 +348,9 @@ public static partial class ReportHtml
 
             foreach (IAttr attribute in element.Attributes)
             {
-                if (name != FACT_TAG || attribute.LocalName != ID_ATTRIBUTE)
+                if (AttributeProblem(name, attribute) is string what)
                 {
-                    problems.Add(new ReportHtmlProblem(ATTRIBUTE_NOT_ALLOWED, $"{AttributeWord(attribute.LocalName)} on <{name}>", index + 1));
+                    problems.Add(new ReportHtmlProblem(ATTRIBUTE_NOT_ALLOWED, $"{what} on <{name}>", index + 1));
                 }
             }
         }
@@ -449,6 +455,21 @@ public static partial class ReportHtml
         return _knownTags.Contains(name) ? $"<{name}>" : "an unknown tag";
     }
 
+    /// <summary>
+    /// What is wrong with an attribute of a proposal tag, or null for a citation marker's id, a
+    /// <c>dir</c> of rtl, ltr or auto, or a <c>lang</c> holding a plain language tag.
+    /// </summary>
+    private static string? AttributeProblem(string tag, IAttr attribute)
+    {
+        return attribute.LocalName switch
+        {
+            ID_ATTRIBUTE when tag == FACT_TAG => null,
+            DIR_ATTRIBUTE => _directions.Contains(attribute.Value) ? null : "a dir attribute other than rtl, ltr or auto",
+            LANG_ATTRIBUTE => LanguageTagRegex().IsMatch(attribute.Value) ? null : "a lang attribute that is not a language tag such as ar or en-GB",
+            string name => AttributeWord(name),
+        };
+    }
+
     private static string AttributeWord(string name)
     {
         if (name.StartsWith(EVENT_ATTRIBUTE_PREFIX, StringComparison.Ordinal))
@@ -478,6 +499,10 @@ public static partial class ReportHtml
     /// <summary>A start or end tag read as the web app reads it, with at most 2,000 characters of attributes so a scan stays linear.</summary>
     [GeneratedRegex(@"<(/?)([a-zA-Z][a-zA-Z0-9_-]*)([^>]{0,2000})>")]
     private static partial Regex BoundedTagRegex();
+
+    /// <summary>A plain language tag: a language of two or three letters, then up to three subtags such as a script or a region.</summary>
+    [GeneratedRegex(@"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8}){0,3}\z")]
+    private static partial Regex LanguageTagRegex();
 
     [GeneratedRegex(@"!?\[[^\]\r\n]{0,1000}\]\(")]
     private static partial Regex MarkdownLinkRegex();
