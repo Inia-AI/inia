@@ -496,11 +496,27 @@ export const changesAFigure = (items: readonly Pick<ReportProposalItem, 'oldText
     return change.before.length > 0 || change.after.length > 0
   })
 
-export type PlaceKind = 'fromYou' | 'fromDocument' | 'reworded'
+export interface SourceReference {
+  fromYou: boolean
+  document: string | null
+  page: number | null
+  figures: string[]
+}
 
-export const placeKindOf = (item: Pick<ReportProposalItem, 'sources'>): PlaceKind => {
-  if (item.sources.some(source => source.fromYou)) {
-    return 'fromYou'
+export function sourceReferencesOf(item: Pick<ReportProposalItem, 'sources'>): SourceReference[] {
+  const references = new Map<string, SourceReference>()
+  for (const source of item.sources) {
+    const document = source.fromYou ? null : source.document || null
+    if (!source.fromYou && !document) {
+      continue
+    }
+    const page = document ? (source.page ?? null) : null
+    const key = document ? [document, page ?? ''].join(KEY_SEPARATOR) : KEY_SEPARATOR
+    const reference = references.get(key) ?? { fromYou: source.fromYou, document, page, figures: [] }
+    if (!reference.figures.includes(source.figure)) {
+      reference.figures.push(source.figure)
+    }
+    references.set(key, reference)
   }
-  return item.sources.some(source => source.document) ? 'fromDocument' : 'reworded'
+  return [...references.values()]
 }

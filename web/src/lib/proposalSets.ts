@@ -29,6 +29,12 @@ export interface ParagraphChange {
   state: 'open' | 'stale'
 }
 
+export interface ChangeStep {
+  number: number
+  count: number
+  visited: boolean
+}
+
 export interface IniaReview {
   executionId: string
   conversationId: () => string | null
@@ -38,6 +44,8 @@ export interface IniaReview {
   goToParagraph: (paragraphId: string) => void
   draft: () => ProposalSetEntry | null
   reviewDraft: () => void
+  changeStep: () => ChangeStep | null
+  stepChange: (by: number) => void
   changeView: () => ChangeView
   setChangeView: (view: ChangeView) => void
 }

@@ -598,6 +598,8 @@ describe('WorkflowContent changes Inia proposed', () => {
             goToParagraph: vi.fn(),
             draft: () => null,
             reviewDraft: vi.fn(),
+            changeStep: () => null,
+            stepChange: vi.fn(),
             changeView: () => view,
             setChangeView: vi.fn(),
           } satisfies IniaReview,

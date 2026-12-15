@@ -1383,6 +1383,76 @@ describe('WorkflowDetails changes Inia proposed', () => {
     wrapper.unmount()
   })
 
+  it('steps through the changes from the draft bar once Review is pressed, in step with the stepper at the top', async () => {
+    setConversation(BOTH)
+    route().query = { inia: 'open' }
+    const wrapper = factory({ attachTo: document.body })
+    await flushPromises()
+    const draftStep = () => document.querySelector('[data-testid="inia-set-count"]')?.textContent?.trim()
+    const draftNext = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-set-next"]')!
+    expect(draftStep()).toBeUndefined()
+
+    document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
+    await flushPromises()
+
+    expect(draftStep()).toBe('Change 1 of 2 in the text')
+    expect(document.querySelector('[data-testid="inia-set-previous"]')!.getAttribute('aria-disabled')).toBe('true')
+
+    draftNext().click()
+    await flushPromises()
+
+    expect(shownSection(wrapper)).toBe('Liquidity')
+    expect(draftStep()).toBe('Change 2 of 2 in the text')
+    expect(count()).toBe('Change 2 of 2 in the text')
+    expect(draftNext().getAttribute('aria-disabled')).toBe('true')
+
+    previous().click()
+    await flushPromises()
+
+    expect(shownSection(wrapper)).toBe('Capital Adequacy')
+    expect(draftStep()).toBe('Change 1 of 2 in the text')
+    wrapper.unmount()
+  })
+
+  it('on a narrow screen, closes the panel over the report on each step and hands focus to the Inia button, which opens the draft bar where it left off', async () => {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width: 767px'),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    try {
+      setConversation(BOTH)
+      route().query = { inia: 'open' }
+      const wrapper = factory({ attachTo: document.body })
+      await flushPromises()
+
+      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
+      await flushPromises()
+
+      expect(route().query.inia).toBeUndefined()
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      const button = wrapper.get('[data-testid="inia-button"]')
+      expect(document.activeElement).toBe(button.element)
+      expect(button.text()).toContain('Inia · change 1 of 2 to review')
+
+      await button.trigger('click')
+      await flushPromises()
+      expect(document.querySelector('[data-testid="inia-set-count"]')!.textContent!.trim()).toBe('Change 1 of 2 in the text')
+      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-next"]')!.click()
+      await flushPromises()
+
+      expect(route().query.inia).toBeUndefined()
+      expect(shownSection(wrapper)).toBe('Liquidity')
+      expect(document.activeElement).toBe(wrapper.get('[data-testid="inia-button"]').element)
+      expect(wrapper.get('[data-testid="inia-button"]').text()).toContain('Inia · change 2 of 2 to review')
+      wrapper.unmount()
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
   describe('when an answer arrives', () => {
     const P1 = item('p1', '<p>Net capital was $421.6m.</p>', '<p>Net capital was $412.6m.</p>')
     const P2 = item('p2', '<p>Funding was $90m.</p>', '<p>Funding was $91m.</p>')
@@ -1447,6 +1517,52 @@ describe('WorkflowDetails changes Inia proposed', () => {
 
     afterEach(() => {
       list([])
+    })
+
+    const reviewToLast = async () => {
+      read('completed', [P1, P2], [P1, P2], { fresh: false })
+      const wrapper = await mountOpen()
+      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
+      await flushPromises()
+      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-next"]')!.click()
+      await flushPromises()
+      expect(count()).toBe('Change 2 of 2 in the text')
+      return wrapper
+    }
+    const expectFreshStepper = () => {
+      expect(count()).toBe('Change 1 of 2 in the text')
+      expect(next().getAttribute('aria-disabled')).toBeNull()
+      expect(document.querySelector('[data-testid="inia-set-stepper"]')).toBeNull()
+    }
+
+    it('starts the stepper again in another conversation, after a review in this one', async () => {
+      const wrapper = await reviewToLast()
+
+      list(['c2', 'c1'])
+      read('completed', [P1, P2], [P1, P2], { conversation: 'c2', fresh: false })
+      await flushPromises()
+
+      expectFreshStepper()
+      next().click()
+      await flushPromises()
+      expect(count()).toBe('Change 1 of 2 in the text')
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      wrapper.unmount()
+    })
+
+    it('starts the stepper again on a new draft, after a review of the last one', async () => {
+      const wrapper = await reviewToLast()
+
+      ;(conversationRef.value as { value: unknown }).value = {
+        id: 'c1',
+        executionId: 'exec-1',
+        enabled: true,
+        turns: [turnOf('c1-turn-1', 'completed', 'c1-set', 'accepted', [P1, P2]), turnOf('c1-turn-2', 'completed', 'c1-next', 'open', [P1, P2])],
+      }
+      await flushPromises()
+
+      expectFreshStepper()
+      wrapper.unmount()
     })
 
     it('goes to the first change the answer made, switching section, and the stepper counts from it', async () => {

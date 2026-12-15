@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { computed, defineComponent, h, provide } from 'vue'
+import { computed, defineComponent, h, provide, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createI18n } from 'vue-i18n'
@@ -86,6 +86,8 @@ let sendFromPanel: (message: string) => Promise<unknown>
 const visited: string[] = []
 const decided: string[] = []
 const failed: string[] = []
+const stepped: number[] = []
+const changeAt = ref<number | null>(null)
 let reviewed = 0
 
 const Host = defineComponent({
@@ -105,6 +107,12 @@ const Host = defineComponent({
       draft: () => draft.value,
       reviewDraft: () => {
         reviewed++
+        changeAt.value = 0
+      },
+      changeStep: () => (changeAt.value === null ? null : { number: changeAt.value + 1, count: 3, visited: true }),
+      stepChange: by => {
+        stepped.push(by)
+        changeAt.value = Math.max(0, Math.min(2, changeAt.value! + by))
       },
       changeView: () => 'changes',
       setChangeView: () => {},
@@ -155,10 +163,12 @@ const holdPosts = () => {
 
 describe('IniaProposalSet', () => {
   beforeEach(() => {
-    currentContent = {}
+    currentContent = { p1: FIGURE.oldText!, p2: FROM_YOU.oldText!, p3: REWORDED.oldText! }
     visited.length = 0
     decided.length = 0
     failed.length = 0
+    stepped.length = 0
+    changeAt.value = null
     reviewed = 0
     onPost = () => ({ status: 204 })
     sent = answerService(API.ReportConversation.service.instance, request =>
@@ -195,22 +205,137 @@ describe('IniaProposalSet', () => {
     expect(toggle.attributes('aria-controls')).toBe(get('inia-set-details').attributes('id'))
   })
 
-  it('shows in Details each place with its figures and kind, the cited source and the download sentence, and claims no check', async () => {
+  it('shows a stepper beside Review once Review is pressed, steps through the changes with it, and stops at each end', async () => {
+    await mountSet(setOf('open', [FIGURE, FROM_YOU, REWORDED]))
+    expect(find('inia-set-stepper').exists()).toBe(false)
+
+    await get('inia-set-review').trigger('click')
+
+    expect(get('inia-set-count').text()).toBe('Change 1 of 3 in the text')
+    expect(get('inia-set-previous').attributes('aria-label')).toBe('Previous change')
+    expect(get('inia-set-next').attributes('aria-label')).toBe('Next change')
+    expect(get('inia-set-previous').attributes('aria-disabled')).toBe('true')
+    await get('inia-set-previous').trigger('click')
+    expect(stepped).toEqual([])
+
+    await get('inia-set-next').trigger('click')
+    await get('inia-set-next').trigger('click')
+
+    expect(stepped).toEqual([1, 1])
+    expect(get('inia-set-count').text()).toBe('Change 3 of 3 in the text')
+    expect(get('inia-set-next').attributes('aria-disabled')).toBe('true')
+    expect(get('inia-set-previous').attributes('aria-disabled')).toBeUndefined()
+    await get('inia-set-next').trigger('click')
+    expect(stepped).toEqual([1, 1])
+  })
+
+  it('offers no stepper on a stale set or on a set in the conversation', async () => {
+    changeAt.value = 0
+    await mountSet(setOf('stale', [FIGURE], 'handEdit'))
+
+    expect(find('inia-set-stepper').exists()).toBe(false)
+  })
+
+  it('shows in Details each place, what it changes, Inia\'s reason and where each new figure comes from, with the download sentence last, and claims no check', async () => {
     await mountSet(setOf('open', [FIGURE, FROM_YOU, REWORDED]))
     await get('inia-set-details-toggle').trigger('click')
 
     const places = wrapper!.findAll('[data-testid="inia-set-place"]')
-    expect(places.map(place => place.get('[data-testid="inia-set-kind"]').text())).toEqual(['From the document', 'From you', 'Reworded'])
-    expect(places[0]!.text()).toContain('Capital Adequacy · Net capital')
-    expect(places[0]!.text()).toContain('$421.6m to $412.6m')
-    expect(places[0]!.get('[data-testid="inia-set-source"]').text()).toBe('$412.6m: Annual report.pdf, page 14')
-    expect(places[1]!.get('[data-testid="inia-set-source"]').text()).toBe('4%: from you in this conversation')
-    expect(places[1]!.text()).toContain("Inia's explanation: Used the figure you gave.")
+    expect(places.map(place => place.get('[data-testid="inia-set-where"]').text())).toEqual([
+      'Capital Adequacy · Net capital',
+      'Liquidity · Funding',
+      'Liquidity · Outlook',
+    ])
+    expect(places[0]!.get('[data-testid="inia-set-figures"]').text()).toBe('$421.6m to $412.6m')
+    expect(places[0]!.get('[data-testid="inia-set-figures"] s').text()).toBe('$421.6m')
+    expect(places[0]!.get('[data-testid="inia-set-figures"] strong').text()).toBe('$412.6m')
+    expect(places[0]!.get('[data-testid="inia-set-reason"]').text()).toBe('Page 14 gives net capital of $412.6m.')
+    expect(places[0]!.get('[data-testid="inia-set-source"]').text()).toBe('$412.6m from page 14 of Annual report.pdf')
+    expect(places[1]!.get('[data-testid="inia-set-figures"]').text()).toBe('Adds 4%')
+    expect(places[1]!.get('[data-testid="inia-set-source"]').text()).toBe('4% from you, in this conversation')
+    expect(places[1]!.text()).toContain("Inia's reason:")
+    expect(places[1]!.get('[data-testid="inia-set-reason"]').text()).toBe('Used the figure you gave.')
+    expect(places[2]!.find('[data-testid="inia-set-figures"]').exists()).toBe(false)
+    expect(places[2]!.get('[data-testid="inia-set-reworded"]').text()).toBe('Reworded, no figures changed')
+    expect(places[2]!.find('[data-testid="inia-set-source"]').exists()).toBe(false)
     expect(get('inia-set').text()).not.toMatch(/check|passed|verified/i)
+    const details = get('inia-set-details').element
+    expect(details.lastElementChild).toBe(get('inia-set-data-download').element)
     expect(get('inia-set-data-download').text()).toBe("The report's data download keeps the figures from the original run.")
 
-    await places[1]!.get('button').trigger('click')
+    const where = places[1]!.get('button[data-testid="inia-set-where"]')
+    expect(where.attributes('aria-label')).toBe('Go to Liquidity · Funding in the report')
+    await where.trigger('click')
     expect(visited).toEqual(['p2'])
+  })
+
+  it('names each document page once, with every figure Inia took from it', async () => {
+    await mountSet(
+      setOf('open', [
+        item({
+          sources: [
+            { figure: '$412.6m', fromYou: false, document: 'Annual report.pdf', page: 14 },
+            { figure: '18.0%', fromYou: false, document: 'Annual report.pdf', page: 14 },
+            { figure: '$2.29bn', fromYou: false, document: 'Annual report.pdf', page: 9 },
+          ],
+        }),
+      ]),
+    )
+    await get('inia-set-details-toggle').trigger('click')
+
+    expect(wrapper!.findAll('[data-testid="inia-set-source"]').map(source => source.text())).toEqual([
+      '$412.6m and 18.0% from page 14 of Annual report.pdf',
+      '$2.29bn from page 9 of Annual report.pdf',
+    ])
+  })
+
+  it('lets the reader\'s own text set its direction, so right-to-left places and reasons read the right way', async () => {
+    await mountSet(setOf('open', [item({ section: 'كفاية رأس المال', subheading: null, explanation: 'تذكر الصفحة 14 صافي رأس المال.' })]))
+    await get('inia-set-details-toggle').trigger('click')
+
+    expect(get('inia-set-where').get('span').attributes('dir')).toBe('auto')
+    expect(get('inia-set-where').text()).toBe('كفاية رأس المال')
+    expect(get('inia-set-reason').attributes('dir')).toBe('auto')
+    expect(get('inia-set-source').find('bdi').text()).toBe('$412.6m')
+  })
+
+  it('names a place that is no longer in the report, with no pin and no way to go to it', async () => {
+    currentContent = {}
+    await mountSet(setOf('open', [FIGURE]))
+    await get('inia-set-details-toggle').trigger('click')
+
+    expect(get('inia-set-where').element.tagName).toBe('P')
+    expect(get('inia-set-where').text()).toBe('A paragraph no longer in the report')
+    expect(get('inia-set-where').find('svg').exists()).toBe(false)
+  })
+
+  it('links a place that is still in the report but has no heading, under a name that says so', async () => {
+    await mountSet(setOf('open', [item({ section: null, subheading: null })]))
+    await get('inia-set-details-toggle').trigger('click')
+
+    const where = get('inia-set-where')
+    expect(where.element.tagName).toBe('BUTTON')
+    expect(where.text()).toBe('A paragraph without a heading')
+    expect(where.attributes('aria-label')).toBe('Go to the paragraph without a heading in the report')
+    await where.trigger('click')
+    expect(visited).toEqual(['p1'])
+  })
+
+  it('lists several figures as a sentence, and says a place changes no figure even when it cites a source', async () => {
+    await mountSet(
+      setOf('open', [
+        item({ oldText: '<p>Net capital was $421.6m, or 18.4%.</p>', newText: '<p>Net capital was $412.6m, or 18.0%.</p>' }),
+        item({ id: 'item-2', paragraphId: 'p2', oldText: '<p>Funding was stable.</p>', newText: '<p>Funding held steady.</p>' }),
+      ]),
+    )
+    await get('inia-set-details-toggle').trigger('click')
+
+    const places = wrapper!.findAll('[data-testid="inia-set-place"]')
+    expect(places[0]!.get('[data-testid="inia-set-figures"]').text()).toBe('$421.6m and 18.4% to $412.6m and 18.0%')
+    expect(places[0]!.get('[data-testid="inia-set-figures"] s bdi').text()).toBe('$421.6m and 18.4%')
+    expect(places[0]!.get('[data-testid="inia-set-figures"] strong bdi').text()).toBe('$412.6m and 18.0%')
+    expect(places[1]!.get('[data-testid="inia-set-reworded"]').text()).toBe('Reworded, no figures changed')
+    expect(places[1]!.get('[data-testid="inia-set-source"]').text()).toBe('$412.6m from page 14 of Annual report.pdf')
   })
 
   it('leaves out the download sentence when no figure changed', async () => {
@@ -397,7 +522,7 @@ describe('IniaProposalSet', () => {
     await mountSet(setOf('open', [item({ sources: [{ figure: '$412.6m', fromYou: false, document: 'Annual report.pdf', page: null }] })]))
     await get('inia-set-details-toggle').trigger('click')
 
-    expect(get('inia-set-source').text()).toBe('$412.6m: Annual report.pdf')
+    expect(get('inia-set-source').text()).toBe('$412.6m from Annual report.pdf')
   })
 
   it('says an incomplete set cannot be accepted, and offers only Discard', async () => {

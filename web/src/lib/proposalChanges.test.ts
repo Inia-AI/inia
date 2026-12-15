@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChangeView } from './proposalChanges'
-import { changesAFigure, figureChangeOf, likeness, markChanges, placeKindOf, WHOLE_REPLACEMENT_BELOW } from './proposalChanges'
+import { changesAFigure, figureChangeOf, likeness, markChanges, sourceReferencesOf, WHOLE_REPLACEMENT_BELOW } from './proposalChanges'
 import { renderContent } from './renderContent'
 
 const LABELS = { removed: 'removed:', added: 'added:' }
@@ -243,9 +243,34 @@ describe('figures of a change', () => {
     expect(changesAFigure([{ oldText: 'Revenue rose 8%.', newText: 'Revenue rose 9%.' }])).toBe(true)
   })
 
-  it('takes the kind of a place from its sources', () => {
-    expect(placeKindOf({ sources: [] })).toBe('reworded')
-    expect(placeKindOf({ sources: [{ figure: '9%', fromYou: false, document: 'Annual report.pdf', page: 4 }] })).toBe('fromDocument')
-    expect(placeKindOf({ sources: [{ figure: '9%', fromYou: true }] })).toBe('fromYou')
+  it('names each document page once, with every figure taken from it, and the figures from you in one reference', () => {
+    expect(
+      sourceReferencesOf({
+        sources: [
+          { figure: '$412.6m', fromYou: false, document: 'Regulatory filing.pdf', page: 14 },
+          { figure: '4%', fromYou: true },
+          { figure: '18.0%', fromYou: false, document: 'Regulatory filing.pdf', page: 14 },
+          { figure: '$2.29bn', fromYou: false, document: 'Regulatory filing.pdf', page: 9 },
+          { figure: '$412.6m', fromYou: false, document: 'Regulatory filing.pdf', page: 14 },
+          { figure: '5%', fromYou: true, document: 'Ignored.pdf', page: 2 },
+        ],
+      }),
+    ).toEqual([
+      { fromYou: false, document: 'Regulatory filing.pdf', page: 14, figures: ['$412.6m', '18.0%'] },
+      { fromYou: true, document: null, page: null, figures: ['4%', '5%'] },
+      { fromYou: false, document: 'Regulatory filing.pdf', page: 9, figures: ['$2.29bn'] },
+    ])
+  })
+
+  it('leaves out a figure that names neither you nor a document, and keeps a document with no page', () => {
+    expect(
+      sourceReferencesOf({
+        sources: [
+          { figure: '9%', fromYou: false, document: null, page: 4 },
+          { figure: '8%', fromYou: false, document: '', page: null },
+          { figure: '7%', fromYou: false, document: 'Annual report.pdf', page: null },
+        ],
+      }),
+    ).toEqual([{ fromYou: false, document: 'Annual report.pdf', page: null, figures: ['7%'] }])
   })
 })

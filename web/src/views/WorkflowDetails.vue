@@ -82,6 +82,7 @@ import {
   showChange,
 } from '@/lib/iniaWorkspace'
 import {
+  type ChangeStep,
   draftOf,
   INIA_REVIEW_KEY,
   openChangesInReportOrder,
@@ -562,7 +563,7 @@ const goToIniaPlace = async (paragraphId: string) => {
     return
   }
   if (isPanelOverReport.value) {
-    await closeInia({ returnFocus: false })
+    await closeInia()
   }
   const paragraph = await showParagraph(section.id, paragraphId)
   if (paragraph) {
@@ -578,19 +579,45 @@ const currentContents = computed(
 const currentContentOf = (paragraphId: string) => currentContents.value.get(paragraphId) ?? null
 const paragraphChanges = computed(() => paragraphChangesOf(proposalSets.value.values(), currentContentOf))
 const openChanges = computed(() => openChangesInReportOrder(sections.value, paragraphChanges.value))
-const changeIndex = ref<number | null>(null)
-const shownChangeIndex = computed(() => Math.min(changeIndex.value ?? 0, Math.max(0, openChanges.value.length - 1)))
+const draft = computed(() => draftOf(proposalSets.value))
+
+// The change the reader went to, kept by paragraph so a change added before it keeps the count right. It belongs to
+// one conversation and one draft, and starts again when either changes or no change is left to review.
+const changePosition = ref<{ conversationId: string | null; setId: string | null; paragraphId: string } | null>(null)
+const changeStep = computed<ChangeStep | null>(() => {
+  const count = openChanges.value.length
+  if (count === 0) {
+    return null
+  }
+  const at = changePosition.value
+  const index = at && at.conversationId === openConversationId.value && at.setId === (draft.value?.set.id ?? null) ? openChanges.value.indexOf(at.paragraphId) : -1
+  return index < 0 ? { number: 1, count, visited: false } : { number: index + 1, count, visited: true }
+})
+watch(
+  () => [openConversationId.value, draft.value?.set.id ?? null, openChanges.value.length === 0] as const,
+  ([conversationId, setId, none]) => {
+    const at = changePosition.value
+    if (at && (none || at.conversationId !== conversationId || at.setId !== setId)) {
+      changePosition.value = null
+    }
+  },
+)
 
 const goToChange = (index: number) => {
-  changeIndex.value = index
-  void goToIniaPlace(openChanges.value[index]!)
+  const paragraphId = openChanges.value[index]
+  if (!paragraphId) {
+    return
+  }
+  changePosition.value = { conversationId: openConversationId.value, setId: draft.value?.set.id ?? null, paragraphId }
+  void goToIniaPlace(paragraphId)
 }
 
 const stepChange = (by: number) => {
-  goToChange(changeIndex.value === null ? 0 : Math.max(0, Math.min(openChanges.value.length - 1, shownChangeIndex.value + by)))
+  const step = changeStep.value
+  if (step) {
+    goToChange(step.visited ? Math.max(0, Math.min(step.count - 1, step.number - 1 + by)) : 0)
+  }
 }
-
-const draft = computed(() => draftOf(proposalSets.value))
 
 // When an answer that changed the draft arrives, the report goes to its first change, as Review does. Only an answer
 // this page saw working, in the conversation open throughout, on data read after that conversation opened, counts.
@@ -634,12 +661,14 @@ watch(openConversationId, () => {
 })
 
 const reviewDraft = () => {
-  const first = openChanges.value[0] ?? draft.value?.set.items[0]?.paragraphId
-  if (!first) {
+  if (openChanges.value.length > 0) {
+    goToChange(0)
     return
   }
-  changeIndex.value = openChanges.value.length > 0 ? 0 : null
-  void goToIniaPlace(first)
+  const first = draft.value?.set.items[0]?.paragraphId
+  if (first) {
+    void goToIniaPlace(first)
+  }
 }
 
 provide(INIA_REVIEW_KEY, {
@@ -651,6 +680,8 @@ provide(INIA_REVIEW_KEY, {
   goToParagraph: paragraphId => void goToIniaPlace(paragraphId),
   draft: () => draft.value,
   reviewDraft,
+  changeStep: () => changeStep.value,
+  stepChange,
   changeView: () => changeView.value,
   setChangeView: view => {
     changeView.value = view
@@ -855,9 +886,7 @@ const onReRun = async () => {
         v-if="isIniaOpen"
         :title="workflowOutput?.title ?? ''"
         :type-name="executionData?.title ? workflowOutput?.workflowTypeName : null"
-        :change-number="shownChangeIndex + 1"
-        :change-count="openChanges.length"
-        :change-visited="changeIndex !== null"
+        :change-step="changeStep"
         @close="closeInia()"
         @step-change="stepChange"
       />
@@ -1262,6 +1291,7 @@ const onReRun = async () => {
         v-if="canOpenInia && !isIniaOpen"
         ref="iniaButton"
         :review-count="openChanges.length"
+        :change-step="changeStep"
         @open="openInia()"
       />
     </div>

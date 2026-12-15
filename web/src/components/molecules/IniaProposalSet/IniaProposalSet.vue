@@ -2,15 +2,16 @@
 import { computed, inject, nextTick, ref, useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
-import { Check, ChevronDown } from '@lucide/vue'
+import { AlertTriangle, Check, ChevronDown, FileText, Info, MapPin, UserRound } from '@lucide/vue'
+import ChangeStepper from '@/components/atoms/ChangeStepper/ChangeStepper.vue'
 import IniaWarning from '@/components/atoms/IniaWarning/IniaWarning.vue'
 import { Button } from '@/components/ui/button'
 import api from '@/api'
 import type { SetDecision } from '@/api/reportConversation'
-import type { ReportProposalSet, ReportProposalSource } from '@/api/reportConversation/schema'
+import type { ReportProposalSet } from '@/api/reportConversation/schema'
 import { extractApiErrorMessage } from '@/api/base/errors'
 import { shortQuote, whereOfTurn } from '@/lib/iniaWorkspace'
-import { CHANGE_VIEWS, changesAFigure, figureChangeOf, placeKindOf } from '@/lib/proposalChanges'
+import { CHANGE_VIEWS, changesAFigure, figureChangeOf, sourceReferencesOf, type SourceReference } from '@/lib/proposalChanges'
 import { hasMoved, INIA_REVIEW_KEY, isReviewable, paragraphItems, staleReasonKey } from '@/lib/proposalSets'
 
 const {
@@ -27,7 +28,7 @@ const {
   onFailed?: (text: string) => void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const review = inject(INIA_REVIEW_KEY, null)
 const entry = computed(() => review?.entryOf(set.id) ?? null)
 const isDraft = computed(() => review?.draft()?.set.id === set.id)
@@ -56,6 +57,7 @@ const request = computed(() => ({ request: shortQuote(entry.value?.request.messa
 const label = (cardKey: string, draftKey: string) => (pinned ? t(`shared.inia.changes.${draftKey}`) : t(`shared.inia.changes.${cardKey}`, request.value))
 const showsViews = computed(() => pinned && open.value)
 const changeView = computed(() => review?.changeView() ?? 'changes')
+const step = computed(() => (showsViews.value ? (review?.changeStep() ?? null) : null))
 const figureNotice = computed(() => ((open.value && !working.value) || set.state === 'accepted' || set.state === 'restored' ? set.figureNotice : null))
 
 const doneText = computed(() => {
@@ -65,37 +67,45 @@ const doneText = computed(() => {
   return set.state === 'restored' ? t('shared.inia.changes.restored') : t('shared.inia.changes.discarded')
 })
 
-const sourceLine = (source: ReportProposalSource) => {
-  if (source.fromYou) {
-    return t('shared.inia.changes.sourceFromYou', { figure: source.figure })
-  }
-  const where = [source.document, source.page ? t('shared.inia.changes.page', { page: source.page }) : null].filter(Boolean).join(', ')
-  return where ? t('shared.inia.changes.source', { figure: source.figure, where }) : source.figure
-}
-
-const figureLine = (before: string[], after: string[]) => {
+const figureKeyOf = (before: string[], after: string[]) => {
   if (before.length && after.length) {
-    return t('shared.inia.changes.figures', { before: before.join(', '), after: after.join(', ') })
+    return 'figures'
   }
   if (after.length) {
-    return t('shared.inia.changes.figuresAdded', { after: after.join(', ') })
+    return 'figuresAdded'
   }
-  return before.length ? t('shared.inia.changes.figuresRemoved', { before: before.join(', ') }) : null
+  return before.length ? 'figuresRemoved' : null
 }
 
-const rows = computed(() =>
-  items.value.map(item => {
+const sourceKeyOf = (reference: SourceReference) => {
+  if (reference.fromYou) {
+    return 'sourceFromYou'
+  }
+  return reference.page ? 'sourcePage' : 'sourceDocument'
+}
+
+const rows = computed(() => {
+  const figureList = new Intl.ListFormat(locale.value, { type: 'conjunction' })
+  return items.value.map(item => {
     const { before, after } = figureChangeOf(item)
+    const where = whereOfTurn(item)
     return {
       item,
-      where: whereOfTurn(item),
-      figures: figureLine(before, after),
-      kind: t(`shared.inia.changes.kind.${placeKindOf(item)}`),
+      gone: review ? review.currentContentOf(item.paragraphId) === null : false,
+      where: where ?? t('shared.inia.changes.placeUntitled'),
+      goTo: where ? t('shared.inia.changes.goTo', { where }) : t('shared.inia.changes.goToUntitled'),
+      figureKey: figureKeyOf(before, after),
+      before: figureList.format(before),
+      after: figureList.format(after),
       moved: stale.value && hasMoved(item, review?.currentContentOf(item.paragraphId) ?? null),
-      sources: item.sources.map(sourceLine),
+      sources: sourceReferencesOf(item).map(reference => ({
+        ...reference,
+        key: sourceKeyOf(reference),
+        figures: figureList.format(reference.figures),
+      })),
     }
-  }),
-)
+  })
+})
 
 const failure = (error: unknown) =>
   extractApiErrorMessage(error, t(isAxiosError(error) && !error.response ? 'shared.inia.changes.unreached' : 'shared.inia.changes.failed'))
@@ -146,7 +156,7 @@ const redo = async () => {
 </script>
 
 <template>
-  <div v-if="shown" class="inia-set" :class="{ 'inia-set--pinned': pinned }" :role="pinned ? 'region' : undefined" :aria-label="pinned ? t('shared.inia.changes.draftLabel') : undefined" data-testid="inia-set">
+  <div v-if="shown" class="inia-set" :class="{ 'inia-set--pinned': pinned, 'inia-set--details': detailsOpen }" :role="pinned ? 'region' : undefined" :aria-label="pinned ? t('shared.inia.changes.draftLabel') : undefined" data-testid="inia-set">
     <p class="sr-only" role="status" data-testid="inia-set-status">{{ announcement }}</p>
     <template v-if="deciding">
       <IniaWarning v-if="stale" data-testid="inia-set-stale">{{ t('shared.inia.changes.staleCard') }}</IniaWarning>
@@ -178,37 +188,74 @@ const redo = async () => {
           <ChevronDown class="inia-set__chevron" :class="{ 'inia-set__chevron--open': detailsOpen }" aria-hidden="true" />
         </button>
       </div>
-      <div v-if="showsViews" class="inia-set__views" role="group" :aria-label="t('shared.inia.changes.view.label')" data-testid="inia-set-views">
-        <button
-          v-for="view in CHANGE_VIEWS"
-          :key="view"
-          type="button"
-          class="inia-set__view focus-ring"
-          :aria-pressed="changeView === view"
-          :data-testid="`inia-set-view-${view}`"
-          @click="review?.setChangeView(view)"
-        >
-          {{ t(`shared.inia.changes.view.${view}`) }}
-        </button>
+      <div v-if="showsViews" class="inia-set__tools">
+        <ChangeStepper v-if="step?.visited" :step="step" test-id-prefix="inia-set" @step="review?.stepChange($event)" />
+        <div class="inia-set__views" role="group" :aria-label="t('shared.inia.changes.view.label')" data-testid="inia-set-views">
+          <button
+            v-for="view in CHANGE_VIEWS"
+            :key="view"
+            type="button"
+            class="inia-set__view focus-ring"
+            :aria-pressed="changeView === view"
+            :data-testid="`inia-set-view-${view}`"
+            @click="review?.setChangeView(view)"
+          >
+            {{ t(`shared.inia.changes.view.${view}`) }}
+          </button>
+        </div>
       </div>
       <div v-if="detailsOpen" :id="detailsId" class="inia-set__details" data-testid="inia-set-details">
         <ul class="inia-set__places" :aria-label="t('shared.inia.changes.placesLabel')">
           <li v-for="row in rows" :key="row.item.id" class="inia-set__place" data-testid="inia-set-place">
-            <button type="button" class="inia-set__where focus-ring" @click="review?.goToParagraph(row.item.paragraphId)">{{ row.where }}</button>
-            <p v-if="row.moved" class="inia-set__moved" data-testid="inia-set-moved">
-              {{ t('shared.inia.changes.stale') }} {{ t(staleReasonKey(set)) }}
-            </p>
-            <p class="inia-set__line">
-              <span v-if="row.figures" class="inia-set__figure">{{ row.figures }}</span>
-              <span class="inia-set__kind" data-testid="inia-set-kind">{{ row.kind }}</span>
-            </p>
-            <ul v-if="row.sources.length" class="inia-set__sources">
-              <li v-for="source in row.sources" :key="source" data-testid="inia-set-source">{{ source }}</li>
-            </ul>
-            <p class="inia-set__muted"><span class="inia-set__label">{{ t('shared.inia.changes.explanation') }}</span> {{ row.item.explanation }}</p>
+            <p v-if="row.gone" class="inia-set__where inia-set__where--gone" data-testid="inia-set-where">{{ t('shared.inia.changes.placeGone') }}</p>
+            <button
+              v-else
+              type="button"
+              class="inia-set__where focus-ring"
+              :aria-label="row.goTo"
+              data-testid="inia-set-where"
+              @click="review?.goToParagraph(row.item.paragraphId)"
+            >
+              <MapPin class="inia-set__where-icon" aria-hidden="true" />
+              <span dir="auto">{{ row.where }}</span>
+            </button>
+            <div class="inia-set__body">
+              <p v-if="row.moved" class="inia-set__moved" data-testid="inia-set-moved">
+                <AlertTriangle class="inia-set__line-icon" aria-hidden="true" />
+                <span>{{ t('shared.inia.changes.stale') }} {{ t(staleReasonKey(set)) }}</span>
+              </p>
+              <i18n-t
+                v-if="row.figureKey"
+                :keypath="`shared.inia.changes.${row.figureKey}`"
+                tag="p"
+                scope="global"
+                class="inia-set__figures"
+                data-testid="inia-set-figures"
+              >
+                <template #before><s class="inia-set__was"><bdi>{{ row.before }}</bdi></s></template>
+                <template #after><strong class="inia-set__now"><bdi>{{ row.after }}</bdi></strong></template>
+              </i18n-t>
+              <p v-else class="inia-set__reworded" data-testid="inia-set-reworded">{{ t('shared.inia.changes.reworded') }}</p>
+              <p class="sr-only">{{ t('shared.inia.changes.reason') }}</p>
+              <p class="inia-set__reason" dir="auto" data-testid="inia-set-reason">{{ row.item.explanation }}</p>
+              <ul v-if="row.sources.length" class="inia-set__sources">
+                <li v-for="source in row.sources" :key="`${source.key}-${source.document}-${source.page}`" class="inia-set__source" data-testid="inia-set-source">
+                  <UserRound v-if="source.fromYou" class="inia-set__line-icon" aria-hidden="true" />
+                  <FileText v-else class="inia-set__line-icon" aria-hidden="true" />
+                  <i18n-t :keypath="`shared.inia.changes.${source.key}`" tag="span" scope="global">
+                    <template #figures><bdi class="inia-set__source-figures">{{ source.figures }}</bdi></template>
+                    <template #page>{{ source.page }}</template>
+                    <template #document><bdi class="inia-set__document">{{ source.document }}</bdi></template>
+                  </i18n-t>
+                </li>
+              </ul>
+            </div>
           </li>
         </ul>
-        <p v-if="changesAFigure(items)" class="inia-set__muted" data-testid="inia-set-data-download">{{ t('shared.inia.changes.dataDownload') }}</p>
+        <p v-if="changesAFigure(items)" class="inia-set__footnote" data-testid="inia-set-data-download">
+          <Info class="inia-set__line-icon" aria-hidden="true" />
+          <span>{{ t('shared.inia.changes.dataDownload') }}</span>
+        </p>
       </div>
       <p v-if="open && working" class="inia-set__muted" data-testid="inia-set-working">{{ t('shared.inia.changes.working') }}</p>
     </template>
@@ -285,6 +332,23 @@ const redo = async () => {
   background: var(--bg-2);
 }
 
+.inia-set--pinned.inia-set--details {
+  max-height: 60vh;
+}
+
+.inia-set--pinned .inia-set__decide {
+  position: sticky;
+  bottom: -10px;
+  margin: 0 -12px -10px;
+  padding: 2px 12px 10px;
+  background: var(--bg-2);
+}
+
+.inia-set--pinned .inia-set__details ~ .inia-set__decide {
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+}
+
 .inia-set__draft {
   color: var(--text-primary);
   font-weight: 600;
@@ -319,9 +383,15 @@ const redo = async () => {
   transform: rotate(180deg);
 }
 
+.inia-set__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .inia-set__views {
   display: inline-flex;
-  justify-self: start;
+  align-items: center;
   padding: 2px;
   border: 1px solid var(--stroke);
   border-radius: var(--radius-button);
@@ -342,67 +412,139 @@ const redo = async () => {
 
 .inia-set__details {
   display: grid;
-  gap: 10px;
-  padding: 10px 12px;
   border: 1px solid var(--stroke);
   border-radius: var(--radius-button);
-}
-
-.inia-set__places {
-  display: grid;
-  gap: 12px;
+  background: var(--bg-1);
 }
 
 .inia-set__place {
   display: grid;
-  gap: 3px;
+  gap: 6px;
   min-width: 0;
+  padding: 14px 14px 16px;
   overflow-wrap: anywhere;
 }
 
+.inia-set__place + .inia-set__place {
+  border-top: 1px solid var(--stroke);
+}
+
 .inia-set__where {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
   justify-self: start;
+  max-width: 100%;
   border-radius: var(--radius-small);
   color: var(--text-primary);
   font-weight: 600;
-  text-align: left;
+  line-height: 1.4;
+  text-align: start;
 }
 
-.inia-set__where:hover {
+.inia-set__where--gone {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.inia-set__where span {
+  min-width: 0;
+}
+
+button.inia-set__where:hover span {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
+.inia-set__where-icon {
+  flex: none;
+  align-self: center;
+  width: 13px;
+  height: 13px;
+  color: var(--accent-info);
+}
+
+.inia-set__body {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-inline-start: 20px;
+}
+
+.inia-set__moved,
+.inia-set__source,
+.inia-set__footnote {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
 .inia-set__moved {
   color: var(--accent-warning);
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.inia-set__line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+.inia-set__line-icon {
+  flex: none;
+  align-self: flex-start;
+  width: 13px;
+  height: 13px;
+  margin-top: 0.22em;
 }
 
-.inia-set__figure {
+.inia-set__figures {
   font-variant-numeric: tabular-nums;
 }
 
-.inia-set__kind {
-  padding: 0 6px;
-  border-radius: var(--radius-small);
-  background: var(--bg-2);
+.inia-set__was {
+  color: var(--text-secondary);
+  text-decoration-color: var(--text-secondary);
+}
+
+.inia-set__now {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.inia-set__reworded {
+  color: var(--text-secondary);
+}
+
+.inia-set__reason {
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--stroke);
+  color: var(--text-primary);
+  line-height: 1.55;
+}
+
+.inia-set__sources {
+  display: grid;
+  gap: 4px;
   color: var(--text-secondary);
   font-size: 12px;
+  line-height: 1.45;
 }
 
-.inia-set__sources,
+.inia-set__source-figures {
+  font-variant-numeric: tabular-nums;
+}
+
+.inia-set__document {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.inia-set__footnote {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--stroke);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .inia-set__muted {
   color: var(--text-secondary);
-}
-
-.inia-set__label {
-  font-weight: 600;
 }
 
 .inia-set__problem {
