@@ -42,11 +42,18 @@ public sealed class ReportParagraphWriter
 
     private readonly IUserDataUnitOfWork _userData;
     private readonly ILogger<ReportParagraphWriter> _logger;
+    private readonly ReportWorkbookVersions? _workbooks;
 
-    public ReportParagraphWriter(IUserDataUnitOfWork userData, ILogger<ReportParagraphWriter> logger)
+    /// <param name="workbooks">
+    /// The writer of workbook versions, which an Accept and an Undo of a set with a workbook change
+    /// write through in the same transaction; null where no workbook change can be accepted, and a
+    /// set that holds one is then refused.
+    /// </param>
+    public ReportParagraphWriter(IUserDataUnitOfWork userData, ILogger<ReportParagraphWriter> logger, ReportWorkbookVersions? workbooks = null)
     {
         _userData = userData;
         _logger = logger;
+        _workbooks = workbooks;
     }
 
     /// <summary>The refusal for a paragraph that is not in the report, shared with the paragraph's History.</summary>
@@ -251,19 +258,62 @@ public sealed class ReportParagraphWriter
     /// Accepts an open set as the analyst saw it, in one transaction. It locks the set's paragraphs
     /// and then the set, in the order a hand edit takes them, reads them again, and refuses unless the
     /// set is the caller's (they sent the request that opened it; anyone else is told it does not
-    /// exist), still open at <see cref="SetAcceptance.SeenVersion"/>, holds only paragraph changes,
-    /// no message that feeds it still runs, every message that wrote one of its changes completed,
-    /// a headline warning is confirmed, and every paragraph
-    /// still has its item's base and the item still passes <see cref="ReportHtml.Problems"/>. It then
-    /// writes every item with an Accept revision, marks every other open set on those paragraphs
-    /// stale, and records the decision. A set already accepted at that version is a success that
-    /// writes nothing.
+    /// exist), still open at <see cref="SetAcceptance.SeenVersion"/>, no message that feeds it still
+    /// runs, every message that wrote one of its changes completed, a headline warning is confirmed,
+    /// every paragraph still has its item's base and the item still passes
+    /// <see cref="ReportHtml.Problems"/>, and every workbook change passed its check against the
+    /// workbook's current version. It then writes every paragraph item with an Accept revision, makes
+    /// each checked workbook the workbook's next version (<see cref="ReportWorkbookVersions.AcceptAsync"/>),
+    /// marks every other open set on those paragraphs and workbooks stale, and records the decision.
+    /// The Word copy of a workbook is made before the transaction and deleted when it does not
+    /// commit. A set already accepted at that version is a success that writes nothing.
     /// </summary>
     public async Task<ErrorOr<Success>> AcceptSetAsync(SetAcceptance acceptance, CancellationToken cancellationToken)
     {
         SetDecision decision = acceptance.Decision;
+        PreparedWorkbooks prepared = PreparedWorkbooks.None;
+        if (_workbooks is not null)
+        {
+            ErrorOr<PreparedWorkbooks> preparing = await _workbooks.PrepareAcceptAsync(decision, cancellationToken);
+            if (preparing.IsError)
+            {
+                return Logged(preparing.Errors, decision, "accepted");
+            }
+
+            prepared = preparing.Value;
+        }
+
         string? movedSetId = null;
-        ErrorOr<Success> result = await _userData.InTransactionAsync<ErrorOr<Success>>(
+        ErrorOr<Success> result;
+        try
+        {
+            result = await AcceptLockedSetAsync(acceptance, prepared, id => movedSetId = id, cancellationToken);
+        }
+        catch
+        {
+            await ReleaseAsync(prepared, mayHaveCommitted: true);
+            throw;
+        }
+
+        await ReleaseAsync(prepared, mayHaveCommitted: !result.IsError);
+
+        if (movedSetId is not null)
+        {
+            await MarkMovedStaleAsync(movedSetId, cancellationToken);
+        }
+
+        return Logged(result, decision, "accepted");
+    }
+
+    private Task ReleaseAsync(PreparedWorkbooks prepared, bool mayHaveCommitted)
+    {
+        return _workbooks is null || prepared.Items.Count == 0 ? Task.CompletedTask : _workbooks.ReleaseAsync(prepared, mayHaveCommitted);
+    }
+
+    private Task<ErrorOr<Success>> AcceptLockedSetAsync(SetAcceptance acceptance, PreparedWorkbooks prepared, Action<string> moved, CancellationToken cancellationToken)
+    {
+        SetDecision decision = acceptance.Decision;
+        return _userData.InTransactionAsync<ErrorOr<Success>>(
             async token =>
             {
                 if (await LockSetAsync(decision, token) is not LockedSet locked)
@@ -277,8 +327,9 @@ public sealed class ReportParagraphWriter
                     return refused.Code == ReportProposalErrors.ALREADY_ACCEPTED_CODE ? Result.Success : refused;
                 }
 
-                List<ReportProposalItem> items = [.. set.Items.OrderBy(static item => item.TargetId, StringComparer.Ordinal)];
-                foreach (ReportProposalItem item in items)
+                List<ReportProposalItem> items = [.. set.Changes.OrderBy(static item => item.TargetId, StringComparer.Ordinal)];
+                List<ReportProposalItem> paragraphItems = [.. items.Where(static item => item.Kind == ReportProposalItemKind.Paragraph)];
+                foreach (ReportProposalItem item in paragraphItems)
                 {
                     if (!locked.Paragraphs.TryGetValue(item.TargetId, out ReportParagraph? paragraph))
                     {
@@ -292,13 +343,14 @@ public sealed class ReportParagraphWriter
 
                     if (!string.Equals(BaseOf(paragraph.Content), item.BaseSha256, StringComparison.Ordinal))
                     {
-                        movedSetId = set.Id;
+                        moved(set.Id);
                         return ReportProposalErrors.ParagraphChanged(PlaceName(paragraph));
                     }
 
-                    if (ReportHtml.Problems(item.NewContent).Count > 0)
+                    IReadOnlyList<ReportHtmlProblem> problems = ReportHtml.Problems(item.NewContent, paragraph.Content);
+                    if (problems.Count > 0)
                     {
-                        return ReportProposalErrors.ParagraphChanged(PlaceName(paragraph));
+                        return ReportProposalErrors.TextNotAllowed(PlaceName(paragraph), problems);
                     }
                 }
 
@@ -306,8 +358,18 @@ public sealed class ReportParagraphWriter
                 Dictionary<string, string> requests = await _userData.Repository<AgentConversationTurn>().GetAll()
                     .Where(turn => writing.Contains(turn.Id))
                     .ToDictionaryAsync(static turn => turn.Id, static turn => turn.UserMessage, StringComparer.Ordinal, token);
+                if (_workbooks is not null && await _workbooks.AcceptAsync(prepared, set, acceptance, requests, token) is Error workbookRefused)
+                {
+                    if (workbookRefused.Code == ReportProposalErrors.SET_CHANGED_CODE)
+                    {
+                        moved(set.Id);
+                    }
+
+                    return workbookRefused;
+                }
+
                 string seenSha256 = SetSha256(items);
-                foreach (ReportProposalItem item in items)
+                foreach (ReportProposalItem item in paragraphItems)
                 {
                     ReportParagraph paragraph = locked.Paragraphs[item.TargetId];
                     var target = new ParagraphTarget(decision.OrganizationId, decision.WorkflowExecutionId, paragraph.Id, decision.UserId);
@@ -334,13 +396,6 @@ public sealed class ReportParagraphWriter
             },
             static outcome => !outcome.IsError,
             cancellationToken);
-
-        if (movedSetId is not null)
-        {
-            await MarkMovedStaleAsync(movedSetId, cancellationToken);
-        }
-
-        return Logged(result, decision, "accepted");
     }
 
     /// <summary>
@@ -350,7 +405,9 @@ public sealed class ReportParagraphWriter
     /// from before the Accept, with the citations the Accept dropped, and an Undo revision, marks
     /// every open set on those paragraphs stale, and moves the set to Restored, with one sentence
     /// when another place of the report still states a figure the Undo replaced
-    /// (<see cref="StaleFigures"/>). A set already restored is a success that writes nothing.
+    /// (<see cref="StaleFigures"/>). Each workbook the Accept changed gets the version before the
+    /// Accept back as its next version (<see cref="ReportWorkbookVersions.UndoAsync"/>), refused when
+    /// the workbook got a newer version since. A set already restored is a success that writes nothing.
     /// </summary>
     public async Task<ErrorOr<Success>> RestoreSetAsync(SetDecision decision, CancellationToken cancellationToken)
     {
@@ -396,6 +453,11 @@ public sealed class ReportParagraphWriter
                     }
                 }
 
+                if (_workbooks is not null && await _workbooks.UndoAsync(set, decision, token) is Error workbookRefused)
+                {
+                    return workbookRefused;
+                }
+
                 foreach (ReportParagraphRevision revision in accepted)
                 {
                     ReportParagraph paragraph = locked.Paragraphs[revision.ReportParagraphId];
@@ -426,8 +488,9 @@ public sealed class ReportParagraphWriter
     }
 
     /// <summary>
-    /// Locks the set's paragraphs one by one in id order, so two decisions on sets that share a
-    /// paragraph never wait on each other in a circle, and then the set, in the order a hand edit
+    /// Locks the workbooks the set changes (<see cref="ReportWorkbookVersions.LockAsync"/>), then the
+    /// set's paragraphs one by one in id order, so two decisions on sets that share a paragraph or a
+    /// workbook never wait on each other in a circle, and then the set, in the order a hand edit
     /// takes them, and reads both again: the set with its items, and every paragraph it changes,
     /// removed ones and those of a removed section or report included, with its section and report,
     /// so a refusal can name it. Null when the set is not this run's in the organization, or the
@@ -439,6 +502,16 @@ public sealed class ReportParagraphWriter
             .Where(row => row.Id == decision.SetId
                 && row.OrganizationId == decision.OrganizationId
                 && row.WorkflowExecutionId == decision.WorkflowExecutionId);
+        if (_workbooks is not null)
+        {
+            List<string> workbookIds = await rows
+                .SelectMany(static row => row.Items)
+                .Where(static item => item.Kind == ReportProposalItemKind.Workbook)
+                .Select(static item => item.TargetId)
+                .ToListAsync(cancellationToken);
+            await _workbooks.LockAsync(decision.OrganizationId, decision.WorkflowExecutionId, workbookIds, cancellationToken);
+        }
+
         List<string> ids = await rows
             .SelectMany(static row => row.Items)
             .Where(static item => item.Kind == ReportProposalItemKind.Paragraph)
@@ -492,11 +565,11 @@ public sealed class ReportParagraphWriter
             _logger.LogInformation(
                 "Report of execution {ExecutionId}: {Places} place(s) still state a figure the {Cause} replaced",
                 LogSanitizer.ForLog(workflowExecutionId),
-                stale.Count,
+                stale.DistinctBy(static found => found.ParagraphId).Count(),
                 cause);
         }
 
-        return StaleFigures.Notice(stale, cause);
+        return OldFigureNotice.ForUnanswered(stale, cause);
     }
 
     /// <summary>Whether the paragraph, its section or its report was removed, all of which a decision refuses.</summary>
@@ -553,7 +626,17 @@ public sealed class ReportParagraphWriter
                 return ReportProposalErrors.SetChanged;
         }
 
-        if (set.Items.Any(static item => item.Kind != ReportProposalItemKind.Paragraph))
+        if (!set.Changes.Any())
+        {
+            return ReportProposalErrors.SetRevised;
+        }
+
+        if (ConfirmationRefusal(set, acceptance) is { } unconfirmed)
+        {
+            return unconfirmed;
+        }
+
+        if (_workbooks is null && set.Items.Any(static item => item.Kind == ReportProposalItemKind.Workbook))
         {
             return ReportProposalErrors.SetHasWorkbook;
         }
@@ -571,11 +654,18 @@ public sealed class ReportParagraphWriter
             return ReportProposalErrors.SetInProgress;
         }
 
-        if (feeding.Any(turn => writing.Contains(turn.Id) && turn.Status != AgentConversationTurnStatus.Completed))
-        {
-            return ReportProposalErrors.SetIncomplete;
-        }
+        HashSet<string> unfinished = await ReportProposalSetViews.UnfinishedTurnIdsAsync(_userData, [set], cancellationToken);
+        return unfinished.Count > 0 ? ReportProposalErrors.SetIncomplete : null;
+    }
 
+    /// <summary>
+    /// Refuses an Accept that did not confirm the set's headline warning: a moved outcome cell, a
+    /// moved cell nothing changed feeds, or a workbook the final recalculation could not
+    /// recalculate. Read before any other rule of the set's content, so the analyst confirms what
+    /// the warning says first.
+    /// </summary>
+    private static Error? ConfirmationRefusal(ReportProposalSet set, SetAcceptance acceptance)
+    {
         return set.HeadlineWarning is not null && !acceptance.Confirmed ? ReportProposalErrors.SetNeedsConfirmation : null;
     }
 

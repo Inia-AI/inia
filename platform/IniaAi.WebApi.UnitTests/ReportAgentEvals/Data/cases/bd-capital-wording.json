@@ -1,0 +1,75 @@
+{
+  "id": "bd-capital-wording",
+  "kind": "preference",
+  "correctionClass": "G",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "In the Net capital paragraph, write the amounts in full, as USD 182.4 million rather than USD 182.4m.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-bd-capital",
+        "mustContain": [
+          "182.4",
+          "142.4"
+        ],
+        "mustNotContain": [],
+        "mustContainText": [
+          "USD 182.4 million",
+          "USD 40.0 million",
+          "USD 142.4 million"
+        ],
+        "mustNotContainText": [
+          "USD 182.4m",
+          "USD 40.0m",
+          "USD 142.4m"
+        ]
+      }
+    ],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-bd-capital"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "In the Net capital paragraph, write the amounts in full, as USD 182.4 million rather than USD 182.4m.",
+        "rounds": [
+          {
+            "answer": "I wrote the three amounts in full; the figures are unchanged.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-capital",
+                  "baseSha256": "1a51d2fcd889ecd8c03fe77257714b2db62c3782a798dc8779312a6bce060a79",
+                  "newText": "<p>Net capital was USD 182.4 million against a requirement of USD 40.0 million, an excess of USD 142.4 million.</p>",
+                  "explanation": "The analyst asked for amounts in full."
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

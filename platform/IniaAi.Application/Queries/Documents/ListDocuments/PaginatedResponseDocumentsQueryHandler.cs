@@ -14,7 +14,7 @@ namespace IniaAi.Application.Queries.Documents.ListDocuments;
 /// <see cref="DocumentSummaryDto"/> and applies the request's
 /// $filter/$orderby/$top/$skip to that projection. This pushes filtering and
 /// paging down to the database rather than loading the full tenant corpus into
-/// memory.
+/// memory. A workbook Inia proposed that is not accepted yet is in no list.
 /// </summary>
 public class PaginatedResponseDocumentsQueryHandler
     : IRequestHandler<PaginatedResponseDocumentsQuery, ErrorOr<ODataPaginatedResponse<DocumentSummaryDto>>>
@@ -33,7 +33,7 @@ public class PaginatedResponseDocumentsQueryHandler
     {
         IQueryable<Document> baseQuery = _unitOfWork.Documents
             .GetAll()
-            .Where(d => d.OrganizationId == request.OrganizationId);
+            .Where(d => d.OrganizationId == request.OrganizationId && !d.Sources.Contains(Document.PENDING_WORKBOOK_SOURCE));
 
         if (!string.IsNullOrWhiteSpace(request.JobId))
         {

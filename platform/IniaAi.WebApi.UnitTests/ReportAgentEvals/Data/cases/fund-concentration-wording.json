@@ -1,0 +1,81 @@
+{
+  "id": "fund-concentration-wording",
+  "kind": "preference",
+  "correctionClass": "A",
+  "split": "held_out",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "In the Risk paragraph, compare the largest position with a year earlier.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-concentration",
+        "mustContain": [
+          "6.8%",
+          "7.1%"
+        ],
+        "mustNotContain": [],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-fund-concentration"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "In the Risk paragraph, compare the largest position with a year earlier.",
+        "rounds": [
+          {
+            "answer": "I added last year's figure from page 3 of the annual report.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-concentration",
+                  "baseSha256": "6095d6fc39d79ba32b40108da5695243bf46c5b6ae3bdc73d232918a1d96b1ef",
+                  "newText": "<p>The largest position was 6.8% of net assets, down from 7.1% a year earlier.</p>",
+                  "explanation": "Page 3 gives the largest position as 6.8% for 2025 and 7.1% for 2024.",
+                  "sources": [
+                    {
+                      "figure": "6.8%",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 3
+                    },
+                    {
+                      "figure": "7.1%",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 3
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

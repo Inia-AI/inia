@@ -38,7 +38,7 @@ export function answerCitations(scope: string, citations: readonly ReportTurnCit
                 documentName: citation.document,
                 pageId: citation.pageId,
                 pageNumber: citation.pageNumber ?? citation.page,
-                filePageNumber: citation.page,
+                filePageNumber: citation.filePageNumber ?? undefined,
               },
             ],
           },

@@ -59,6 +59,9 @@ export function problemDetailsMessage(data: ProblemDetails | undefined): string 
   return data?.detail || undefined
 }
 
+export const isRefusedWithCode = (error: unknown, code: string): boolean =>
+  axios.isAxiosError(error) && (error.response?.data as ProblemDetails | undefined)?.code === code
+
 /** The reason the server gives for refusing a read, when it gives one. */
 export function refusalDetail(error: unknown): string | undefined {
   if (!axios.isAxiosError(error) || error.response?.status !== HTTP_FORBIDDEN) return undefined

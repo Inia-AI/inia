@@ -18,8 +18,10 @@ public interface IAgentConversationRunner
     /// Runs the turn to its end and returns how it settled. The turn row must exist with status
     /// Queued. Never throws: a run that failed, and any fault of the runner's own (loading the
     /// turn, reading the session bundle, writing the row), settles the turn Failed with the
-    /// spend so far recorded. The one exception is a cancelled token, which cancels the run,
-    /// records the spend so far, marks the turn Cancelled and then propagates the cancellation.
+    /// spend so far recorded, or Completed when the turn holds the answer of a finished round. The one
+    /// exception is a cancelled token, which cancels the run, records the spend so far, settles the
+    /// turn Cancelled, or Completed with such an answer, and then propagates the cancellation unless
+    /// a finished round's answer completed the turn.
     /// The row is written only while it is still in flight, so a turn another party settled
     /// first keeps its verdict and only gains spend it was missing.
     /// </summary>
@@ -71,11 +73,24 @@ public sealed record AgentConversationTurnRequest(string TurnId, string Prompt)
     /// sessions; otherwise, or when that session cannot be resumed, it starts fresh with the
     /// turn's message and the consumer's message after it, and the earlier round's files are gone. It runs within what is left of
     /// the budget and deadline of <see cref="Limits"/>, and none starts with less than a
-    /// minimum of either left; a round that fails leaves the turn
+    /// minimum of either left; a retry inside a round is held to the same. A round that fails leaves the turn
     /// with the previous round's answer. The turn's answer is the last completed round's.
     /// </para>
     /// </summary>
     public Func<AgentConversationRound, CancellationToken, Task<AgentConversationRoundReview>>? ReviewRound { get; init; }
+
+    /// <summary>
+    /// Puts the consumer's own state back to what <see cref="ReviewRound"/> last saw, for a consumer
+    /// whose rounds change more than the answer. Called once, before the turn settles, when a later
+    /// round failed or was stopped and the turn keeps the answer of the round before it, so what that
+    /// round changed goes with its answer. When a stop interrupted the review of a completed round
+    /// instead, the runner reviews that round again, as the last one. Neither is cut short by the
+    /// stop. A fault in either settles the turn as any other fault does: Completed with the answer of
+    /// an earlier finished round when the turn holds one, otherwise Failed. A turn that a crash or a
+    /// fault cuts short can also complete without this being called, so the consumer must keep with
+    /// its own state what was reviewed. Null does neither.
+    /// </summary>
+    public Func<CancellationToken, Task>? ReturnToReviewed { get; init; }
 
     /// <summary>How many rounds one turn may run, the first included.</summary>
     public int MaxRounds { get; init; } = 1;
@@ -88,8 +103,9 @@ public sealed record AgentConversationTurnRequest(string TurnId, string Prompt)
 
     /// <summary>
     /// The consumer's last look at a completed answer before the turn stores it: the text it
-    /// returns is the answer the turn keeps. Null keeps the answer as the agent wrote it. A fault
-    /// here settles the turn Failed.
+    /// returns is the answer the turn keeps. Called for each round's answer the turn goes on from, so
+    /// a turn cut short later has it, and for the last. Null keeps the answer as the agent wrote it. A fault
+    /// here settles the turn Failed, or Completed with the answer of an earlier finished round.
     /// </summary>
     public Func<string, CancellationToken, Task<string>>? SettleAnswer { get; init; }
 }
@@ -129,6 +145,12 @@ public sealed record AgentConversationRoundReview(string? ContinueWith)
     /// round that has to start fresh. Their names must not collide with the turn's documents.
     /// </summary>
     public IReadOnlyList<AgentRunDocument> Documents { get; init; } = [];
+
+    /// <summary>
+    /// True when the round only asked for something, such as more documents, and answered nothing:
+    /// its answer is not kept for a turn that a crash or a fault cuts short later.
+    /// </summary>
+    public bool AnswerIsInterim { get; init; }
 
     public static AgentConversationRoundReview Continue(string message, IReadOnlyList<AgentRunDocument>? documents = null)
     {

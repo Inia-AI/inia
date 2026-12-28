@@ -92,14 +92,17 @@ export default class {
   useDecideSet(executionId: MaybeRefOrGetter<string>) {
     const queryClient = useQueryClient()
     const reread = (decision: SetDecision) => {
-      const keys = decision === 'discard' ? [REPORT_CONVERSATION_QUERY_KEY] : [REPORT_CONVERSATION_QUERY_KEY, WORKFLOW_REPORT_QUERY_KEYS.sections, WORKFLOW_REPORT_QUERY_KEYS.reports]
+      const keys =
+        decision === 'discard'
+          ? [REPORT_CONVERSATION_QUERY_KEY]
+          : [REPORT_CONVERSATION_QUERY_KEY, WORKFLOW_REPORT_QUERY_KEYS.sections, WORKFLOW_REPORT_QUERY_KEYS.reports, WORKFLOW_REPORT_QUERY_KEYS.workbookVersions]
       return Promise.all(keys.map(key => queryClient.invalidateQueries({ queryKey: [key, toValue(executionId)] })))
     }
     return useMutation({
-      mutationFn: ({ decision, set }: { decision: SetDecision; set: ReportProposalSet }) => {
+      mutationFn: ({ decision, set, confirmed = false }: { decision: SetDecision; set: ReportProposalSet; confirmed?: boolean }) => {
         const id = toValue(executionId)
         if (decision === 'accept') {
-          return this.service.acceptSet(id, set.id, set.version)
+          return this.service.acceptSet(id, set.id, set.version, confirmed)
         }
         return decision === 'discard' ? this.service.discardSet(id, set.id) : this.service.restoreSet(id, set.id)
       },

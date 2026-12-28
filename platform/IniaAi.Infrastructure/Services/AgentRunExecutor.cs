@@ -98,6 +98,17 @@ public class AgentRunExecutor : IAgentRunExecutor
         // finally would conclude the failed run on the activity feed only after the wait, showing
         // it live for the whole outage pause.
         TimeSpan? waitBeforePass = null;
+        long? clockStartedAt = options.SharedLimitsFloor is { ClockStarted: true } ? _timeProvider.GetTimestamp() : null;
+
+        AgentRunStartRequest WithWhatIsLeft(AgentRunStartRequest declared)
+        {
+            return options.SharedLimitsFloor is null ? declared : Remaining(declared, attempts, ElapsedSince(clockStartedAt));
+        }
+
+        bool RoomForAnotherPass()
+        {
+            return options.SharedLimitsFloor is not AgentRunPassFloor floor || HasAtLeast(floor, WithWhatIsLeft(request));
+        }
 
         for (int pass = 1; ; pass++)
         {
@@ -107,7 +118,10 @@ public class AgentRunExecutor : IAgentRunExecutor
                 await Task.Delay(wait, _timeProvider, cancellationToken);
             }
 
-            AgentRunStartRequest passRequest = RequestForPass(baseRequest, options, pass);
+            // Built once for the pass: the runtime can refuse a run after registering it, and then
+            // refuses its id with any other payload, the deadline included. The poll deadline below
+            // takes the wait off instead.
+            AgentRunStartRequest passRequest = WithWhatIsLeft(RequestForPass(baseRequest, options, pass));
             if (publishActivity)
             {
                 _activityFeed!.BeginRun(options.Activity!.ForPass(passRequest.ExecutionId));
@@ -115,7 +129,8 @@ public class AgentRunExecutor : IAgentRunExecutor
 
             try
             {
-                StartOutcome start = await StartPatientlyAsync(passRequest, options, cancellationToken);
+                StartOutcome start = await StartPatientlyAsync(
+                    passRequest, PatienceFor(options, passRequest, clockStartedAt), cancellationToken);
                 if (start.Started.IsError)
                 {
                     return WithLedger(
@@ -124,6 +139,10 @@ public class AgentRunExecutor : IAgentRunExecutor
                         anyCollectionOutcome ? traceFiles : null);
                 }
 
+                AgentRunExecutionOptions passOptions = options.SharedLimitsFloor is null
+                    ? options
+                    : options with { Deadline = options.Deadline - ElapsedSince(clockStartedAt) };
+                clockStartedAt ??= _timeProvider.GetTimestamp();
                 if (options.OnRunStarted is not null)
                 {
                     try
@@ -145,7 +164,7 @@ public class AgentRunExecutor : IAgentRunExecutor
                     }
                 }
 
-                if (start.StaleRefusedRegistration && pass < maxPasses)
+                if (start.StaleRefusedRegistration && pass < maxPasses && RoomForAnotherPass())
                 {
                     Record(AttemptOf(
                         pass, passRequest.ExecutionId, start.Started.Value,
@@ -153,6 +172,10 @@ public class AgentRunExecutor : IAgentRunExecutor
                     _logger.LogWarning(
                         "Agent run {ExecutionId} came back as a registration an admission shed had already aborted; buying pass {NextPass} of {MaxPasses} under a fresh id",
                         passRequest.ExecutionId, pass + 1, maxPasses);
+                    if (options.OnPassEnded is not null)
+                    {
+                        await options.OnPassEnded();
+                    }
 
                     continue;
                 }
@@ -161,7 +184,7 @@ public class AgentRunExecutor : IAgentRunExecutor
                 try
                 {
                     outcome = await RunPassAsync(
-                        passRequest.ExecutionId, pass, start.Started.Value, options, publishActivity,
+                        passRequest.ExecutionId, pass, start.Started.Value, passOptions, publishActivity,
                         cancellationToken);
                 }
                 catch (OperationCanceledException)
@@ -181,6 +204,11 @@ public class AgentRunExecutor : IAgentRunExecutor
                 Record(AttemptOf(
                     pass, passRequest.ExecutionId, outcome.Monitor, outcome.CompleteWithheld,
                     continuationFallbackUsed));
+                if (options.OnPassEnded is not null)
+                {
+                    await options.OnPassEnded();
+                }
+
                 anyCompleteWithheld |= outcome.CompleteWithheld;
                 if (outcome.TraceFiles is not null)
                 {
@@ -204,6 +232,7 @@ public class AgentRunExecutor : IAgentRunExecutor
                     && passRequest.Continuation is not null
                     && options.ExecutionIdForPass is not null
                     && outcome.Error is null
+                    && RoomForAnotherPass()
                     && RestoreFailureSubtypeAtNoSpend(outcome.Monitor) is string restoreSubtype)
                 {
                     continuationFallbackUsed = true;
@@ -221,7 +250,7 @@ public class AgentRunExecutor : IAgentRunExecutor
                 bool upstreamRetry = !upstreamRetryUsed
                     && outcome.Error is null
                     && IsWorthAnUpstreamRetry(outcome.Monitor, options);
-                if (pass >= maxPasses || !(outcome.WorthAnotherPass || upstreamRetry))
+                if (pass >= maxPasses || !(outcome.WorthAnotherPass || upstreamRetry) || !RoomForAnotherPass())
                 {
                     if (outcome.Error is Error machineryError)
                     {
@@ -629,11 +658,12 @@ public class AgentRunExecutor : IAgentRunExecutor
     /// than against the run deadline: queuing for a slot is not execution time. A refusal does
     /// not prove the run stayed unregistered — the runtime can shed after registering — so a
     /// re-send that comes back already-registered and terminal is flagged as a stale aborted
-    /// registration instead of being read as this pass's verdict.
+    /// registration instead of being read as this pass's verdict. Every try sends the
+    /// same request, because the runtime refuses a registered id with any other payload.
     /// </summary>
     private async Task<StartOutcome> StartPatientlyAsync(
         AgentRunStartRequest request,
-        AgentRunExecutionOptions options,
+        TimeSpan patience,
         CancellationToken cancellationToken)
     {
         long waitingSince = _timeProvider.GetTimestamp();
@@ -659,21 +689,21 @@ public class AgentRunExecutor : IAgentRunExecutor
             refusalSeen = true;
             TimeSpan retryAfter = AdvisedRetryAfter(started.FirstError);
             TimeSpan waited = _timeProvider.GetElapsedTime(waitingSince);
-            if (waited + retryAfter > options.AdmissionPatience)
+            if (waited + retryAfter > patience)
             {
                 return new StartOutcome(
-                    options.AdmissionPatience > TimeSpan.Zero
+                    patience > TimeSpan.Zero
                         ? Error.Failure(
                             AgentRunExecutorErrors.ADMISSION_EXHAUSTED,
                             $"Agent run '{request.ExecutionId}' was refused for {started.FirstError.Code} throughout "
-                            + $"{options.AdmissionPatience} of admission patience; no run was ever started, so nothing was spent")
+                            + $"{patience} of admission patience; no run was ever started, so nothing was spent")
                         : started.FirstError,
                     StaleRefusedRegistration: false);
             }
 
             _logger.LogInformation(
                 "Agent runtime refused run {ExecutionId} ({Code}); waiting {RetryAfter} of {Patience} admission patience",
-                request.ExecutionId, started.FirstError.Code, retryAfter, options.AdmissionPatience);
+                request.ExecutionId, started.FirstError.Code, retryAfter, patience);
 
             await Task.Delay(retryAfter, _timeProvider, cancellationToken);
         }
@@ -965,6 +995,41 @@ public class AgentRunExecutor : IAgentRunExecutor
         int pass)
     {
         return pass == 1 ? request : request with { ExecutionId = options.ExecutionIdForPass!(pass) };
+    }
+
+    /// <summary>
+    /// How long a pass may wait for a slot: the caller's patience, held to the time that still
+    /// leaves the floor once the shared deadline's clock runs.
+    /// </summary>
+    private static TimeSpan PatienceFor(AgentRunExecutionOptions options, AgentRunStartRequest left, long? clockStartedAt)
+    {
+        if (options.SharedLimitsFloor is not AgentRunPassFloor floor || clockStartedAt is null || left.DeadlineMs is not long leftMs)
+        {
+            return options.AdmissionPatience;
+        }
+
+        TimeSpan spare = TimeSpan.FromMilliseconds(leftMs) - floor.MinDeadline;
+        return spare < options.AdmissionPatience ? spare : options.AdmissionPatience;
+    }
+
+    private TimeSpan ElapsedSince(long? timestamp)
+    {
+        return timestamp is long started ? _timeProvider.GetElapsedTime(started) : TimeSpan.Zero;
+    }
+
+    /// <summary>The request with the budget and deadline that <paramref name="attempts"/> and <paramref name="elapsed"/> left of it.</summary>
+    private static AgentRunStartRequest Remaining(AgentRunStartRequest request, List<AgentRunAttempt> attempts, TimeSpan elapsed)
+    {
+        return request with
+        {
+            MaxBudgetUsd = request.MaxBudgetUsd - attempts.TotalCostUsd(),
+            DeadlineMs = request.DeadlineMs - (long)elapsed.TotalMilliseconds,
+        };
+    }
+
+    private static bool HasAtLeast(AgentRunPassFloor floor, AgentRunStartRequest left)
+    {
+        return !(left.MaxBudgetUsd < floor.MinBudgetUsd || left.DeadlineMs < floor.MinDeadline.TotalMilliseconds);
     }
 
     private static bool IsWorthAnUpstreamRetry(AgentRunMonitor monitor, AgentRunExecutionOptions options)

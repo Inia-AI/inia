@@ -1,0 +1,78 @@
+{
+  "id": "fund-short-conclusion",
+  "kind": "preference",
+  "correctionClass": "A",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Make the conclusion one short sentence with no figures.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-conclusion",
+        "mustContain": [
+          "Stable"
+        ],
+        "mustNotContain": [
+          "412.6",
+          "7.4%"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-fund-conclusion"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Make the conclusion one short sentence with no figures.",
+        "rounds": [
+          {
+            "answer": "I shortened the conclusion to one sentence with no figures.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-conclusion",
+                  "baseSha256": "ce21ff0df11725b319bd66183d21eabbbaf628d29ef6f2abc1a0ed328b5c94f5",
+                  "newText": "<p>The fund is rated Stable.</p>",
+                  "explanation": "The analyst asked for one short sentence with no figures."
+                }
+              }
+            ],
+            "gateFindings": [
+              "[F1] Paragraph p-fund-overview (Overview) still states USD 412.6m.",
+              "[F2] Paragraph p-fund-growth (Performance · Net assets) still states USD 412.6m."
+            ],
+            "outFiles": []
+          },
+          {
+            "answer": "KEEP F1\nKEEP F2\nThe overview and the net assets paragraph still give net assets of USD 412.6m, which is right: I only took the figures out of the conclusion.",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

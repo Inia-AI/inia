@@ -7,8 +7,9 @@ namespace IniaAi.Application.ReportAgent;
 /// <summary>
 /// A test hook: records a request to Inia on the completed report of run <paramref name="ExecutionId"/>
 /// and proposes <see cref="SeedReportProposalSetRequest.Items"/> through the real
-/// <see cref="ProposeParagraphEditCommand"/>, with no model call, so a set can be accepted, discarded
-/// or made stale by hand. Served only to a development host.
+/// <see cref="ProposeParagraphEditCommand"/>, and <see cref="SeedReportProposalSetRequest.Workbooks"/>
+/// through the real <see cref="ProposeWorkbookEditCommand"/> and the round-end check, with no model
+/// call, so a set can be accepted, discarded or made stale by hand. Served only to a development host.
 /// </summary>
 public sealed record SeedReportProposalSetCommand(
     string OrganizationId,
@@ -24,6 +25,25 @@ public sealed record SeedReportProposalSetRequest
 
     /// <summary>The changes, each against the paragraph's current text.</summary>
     public IReadOnlyList<SeedReportProposalItem> Items { get; init; } = [];
+
+    /// <summary>The workbook changes, each against the workbook's current version, checked as the end of a round checks them.</summary>
+    public IReadOnlyList<SeedReportProposalWorkbook> Workbooks { get; init; } = [];
+}
+
+/// <summary>One proposed workbook change of a seeded set, with the edited file Inia would have left in out/.</summary>
+public sealed record SeedReportProposalWorkbook
+{
+    /// <summary>The run's output workbook.</summary>
+    public string WorkbookId { get; init; } = string.Empty;
+
+    /// <summary>The edited workbook's bytes, in base64.</summary>
+    public string FileBase64 { get; init; } = string.Empty;
+
+    public IReadOnlyList<string> Cells { get; init; } = [];
+
+    public string Explanation { get; init; } = string.Empty;
+
+    public IReadOnlyList<string>? ParagraphIds { get; init; }
 }
 
 /// <summary>One proposed change of a seeded set.</summary>

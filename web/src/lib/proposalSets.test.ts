@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportProposalItem, ReportProposalSet, ReportTurn } from '@/api/reportConversation/schema'
-import { draftOf, openChangesInReportOrder, paragraphChangesOf, paragraphsTouchedSince, proposalSetsOf, proposedTexts } from './proposalSets'
+import { draftOf, openChangesInReportOrder, paragraphChangesOf, paragraphsTouchedSince, proposalSetsOf, proposedTexts, unreadParagraphsOf } from './proposalSets'
 
 const item = (paragraphId: string): ReportProposalItem => ({
   id: `item-${paragraphId}`,
@@ -73,12 +73,14 @@ describe('proposal sets of a conversation', () => {
     expect(entries.get('set-1')!.working).toBe(true)
   })
 
-  it('never marks a paragraph whose text moved since the proposal, even while the set still reads open', () => {
+  it('neither marks a paragraph whose text differs from an open proposal nor calls the proposal stale, since the platform still reads it open', () => {
     const entries = proposalSetsOf([turn('t1', set('set-1', 'open', [item('p1')]))])
 
     const changes = paragraphChangesOf(entries.values(), () => '<p>edited by hand</p>')
 
-    expect(changes.get('p1')!.state).toBe('stale')
+    expect(changes.has('p1')).toBe(false)
+    expect(unreadParagraphsOf(entries.values(), () => '<p>edited by hand</p>')).toEqual([{ key: 'set-1:v1:p1', setId: 'set-1' }])
+    expect(unreadParagraphsOf(entries.values(), () => '<p>p1 before</p>')).toEqual([])
   })
 
   it('marks open changes, and stale ones only where the paragraph moved', () => {

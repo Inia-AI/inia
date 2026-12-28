@@ -1,0 +1,682 @@
+{
+  "original": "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",
+  "watch": ["Spread!B5", "Spread!B7", "Spread!B9"],
+  "exchanges": {
+    "debt": {
+      "edited": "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",
+      "reply": {
+        "outcome": "recalculated",
+        "engine": "LibreOffice",
+        "formulaCells": 13,
+        "changed": 1,
+        "changes": [
+          {
+            "cell": "Spread!E1",
+            "before": 2.5,
+            "after": 3.125,
+            "stored": 3.125,
+            "formula": "B1/B2",
+            "format": "General"
+          }
+        ],
+        "errorCells": 3,
+        "newErrors": [],
+        "uncalculatedCells": 3,
+        "uncalculated": [
+          {
+            "cell": "Spread!B7",
+            "value": "BB",
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B8",
+            "value": true,
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B14",
+            "value": "",
+            "calculated": "#NAME?",
+            "format": "General"
+          }
+        ],
+        "volatileCells": 5,
+        "volatile": ["Spread!B10", "Spread!B13", "Spread!B4", "Spread!B5", "Spread!B6"],
+        "volatileChanged": 3,
+        "volatileChanges": [
+          {
+            "cell": "Spread!B4",
+            "before": 400,
+            "after": 500,
+            "stored": 500,
+            "formula": "IF(B3>TODAY(),B1,0)",
+            "format": "General",
+            "clock": "date"
+          },
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 3.125,
+            "stored": 3.125,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date"
+          },
+          {
+            "cell": "Spread!B13",
+            "before": 0.25,
+            "after": 0.2,
+            "stored": 0.2,
+            "formula": "IF(TODAY()>0,100/B1,0)",
+            "format": "General",
+            "clock": "date"
+          }
+        ],
+        "unconfirmedCells": 5,
+        "unconfirmed": [
+          {
+            "cells": "Spread!B9",
+            "count": 1,
+            "reason": "not_reproduced"
+          },
+          {
+            "cells": "Spread!E2:E4",
+            "count": 3,
+            "reason": "data_table"
+          },
+          {
+            "cells": "Spread!B10",
+            "count": 1,
+            "reason": "random"
+          }
+        ],
+        "watched": [
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 3.125,
+            "stored": 3.125,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date",
+            "volatile": true
+          },
+          {
+            "cell": "Spread!B7",
+            "before": {
+              "error": "#NAME?"
+            },
+            "after": {
+              "error": "#NAME?"
+            },
+            "stored": "BB",
+            "formula": "_xlfn.NOSUCHFUNCTION(B1)",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B9",
+            "before": 1,
+            "after": 1,
+            "stored": 7,
+            "formula": "IF(B1>0,1,0)",
+            "format": "General"
+          }
+        ],
+        "writeBack": {
+          "sha256": "4f0631d1a4e6acd64e3f02b8488d7f4b6b0694baafe082bc545e469a9a16b9a0",
+          "sizeBytes": 2724
+        },
+        "totalSeconds": 0,
+        "poolWaitSeconds": 0,
+        "memoryLimitMb": 768
+      }
+    },
+    "debtNotWrittenBack": {
+      "edited": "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",
+      "reply": {
+        "outcome": "recalculated",
+        "engine": "LibreOffice",
+        "formulaCells": 13,
+        "changed": 1,
+        "changes": [
+          {
+            "cell": "Spread!E1",
+            "before": 2.5,
+            "after": 3.125,
+            "stored": 2.5,
+            "formula": "B1/B2",
+            "format": "General"
+          }
+        ],
+        "errorCells": 3,
+        "newErrors": [],
+        "uncalculatedCells": 3,
+        "uncalculated": [
+          {
+            "cell": "Spread!B7",
+            "value": "BB",
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B8",
+            "value": true,
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B14",
+            "value": "",
+            "calculated": "#NAME?",
+            "format": "General"
+          }
+        ],
+        "volatileCells": 5,
+        "volatile": ["Spread!B10", "Spread!B13", "Spread!B4", "Spread!B5", "Spread!B6"],
+        "volatileChanged": 3,
+        "volatileChanges": [
+          {
+            "cell": "Spread!B4",
+            "before": 400,
+            "after": 500,
+            "stored": 400,
+            "formula": "IF(B3>TODAY(),B1,0)",
+            "format": "General",
+            "clock": "date"
+          },
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 3.125,
+            "stored": 2.5,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date"
+          },
+          {
+            "cell": "Spread!B13",
+            "before": 0.25,
+            "after": 0.2,
+            "stored": 0.25,
+            "formula": "IF(TODAY()>0,100/B1,0)",
+            "format": "General",
+            "clock": "date"
+          }
+        ],
+        "unconfirmedCells": 5,
+        "unconfirmed": [
+          {
+            "cells": "Spread!B9",
+            "count": 1,
+            "reason": "not_reproduced"
+          },
+          {
+            "cells": "Spread!E2:E4",
+            "count": 3,
+            "reason": "data_table"
+          },
+          {
+            "cells": "Spread!B10",
+            "count": 1,
+            "reason": "random"
+          }
+        ],
+        "watched": [
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 3.125,
+            "stored": 2.5,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date",
+            "volatile": true
+          },
+          {
+            "cell": "Spread!B7",
+            "before": {
+              "error": "#NAME?"
+            },
+            "after": {
+              "error": "#NAME?"
+            },
+            "stored": "BB",
+            "formula": "_xlfn.NOSUCHFUNCTION(B1)",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B9",
+            "before": 1,
+            "after": 1,
+            "stored": 7,
+            "formula": "IF(B1>0,1,0)",
+            "format": "General"
+          }
+        ],
+        "writeBack": {
+          "sha256": "4f0631d1a4e6acd64e3f02b8488d7f4b6b0694baafe082bc545e469a9a16b9a0",
+          "sizeBytes": 2724
+        },
+        "totalSeconds": 0,
+        "poolWaitSeconds": 0,
+        "memoryLimitMb": 768
+      }
+    },
+    "interest": {
+      "edited": "UEsDBBQAAAAIAAAAIQAKCHnMCwEAAKgCAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbK2SvU4DMRCEe57CchvFTigQQndJEaAEivAAi2/vzor/5HXC3dvjcwIFCqRJZdk7M99o5Wo9WMMOGEl7V/OlWHCGTvlGu67m79vn+T1nlMA1YLzDmo9IfL26qbZjQGLZ7KjmfUrhQUpSPVog4QO6PGl9tJDyNXYygNpBh/J2sbiTyruELs3TlMFX1SO2sDeJPQ35+VgkoiHONkfhxKo5hGC0gpTn8uCaX5T5iSCys2io14FmWcDlWcI0+Rtw8r3mzUTdIHuDmF7AZpUcjPz0cffh/U78H3KmpW9brbDxam+zRVCICA31iMkaUU5hQbvZZX4RkyzH8spFfvIv9KA0GqRrb6GEfpNl+WirL1BLAwQUAAAACAAAACEABlnHgrEAAAAoAQAACwAAAF9yZWxzLy5yZWxzjc+xDoIwEAbg3adobpeCgzGGwmJMWA0+QG2PQoBe01aFt7ejGgfHy/33/bmyXuaJPdCHgayAIsuBoVWkB2sEXNvz9gAsRGm1nMiigBUD1NWmvOAkY7oJ/eACS4gNAvoY3ZHzoHqcZcjIoU2bjvwsYxq94U6qURrkuzzfc/9uQPVhskYL8I0ugLWrw39s6rpB4YnUfUYbf1R8JZIsvcEoYJn4k/x4IxqzhAKvSv7xYPUCUEsDBBQAAAAIAAAAIQBBqupIIgEAACkCAAAPAAAAeGwvd29ya2Jvb2sueG1slZFdT8IwFIbv/RW1IdmVdCNRgWwjiposQWYErkltz7aGfixt8ePfWwYk4I16dXpO8z7v6dt08qkkegfrhNFZlPTjCIFmhgtdZ9Fq+XQ1jJDzVHMqjYYs+gIXTfKL9MPYzZsxGxT02mW48b4dE+JYA4q6vmlBh5vKWEV9aG1NXGuBctcAeCXJII5viKJC4z1hbP/CMFUlGDwYtlWg/R5iQVIftneNaB3O087BHSrSVEGGF503Rt2s4BlOMLJjEQ624AkmeUqOMg6V0MDnQXfeHVDFvLhbl6vltHx+XM8gREdrwPne4bJ337tOyYnqV8RrWF7Xp4Db/wEWzNizBUY/9OT8SYxK9mLRrnRJjJJ4MMKo2ko5DbNSzwztEtqlcvzm/BtQSwMEFAAAAAgAAAAhAOBClorHAAAAqAEAABoAAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc62QzarCMBCF9z5FmL2d1oXIxbSbywW3og8Q0ukPtknIjD99e4OiKLi4C1fDmWG+czjr6jIO6kSRe+80FFkOipz1de9aDfvd33wFisW42gzekYaJGKpytt7SYCT9cNcHVgniWEMnEn4Q2XY0Gs58IJcujY+jkSRji8HYg2kJF3m+xPjKgPKNqTa1hripC1C7KdB/2L5peku/3h5HcvLBAs8+HrgjkgQ1sSXR8Fwx3kaRJSrg5zCLb4ZhmYZU5jPJXT/s8a3g8gpQSwMEFAAAAAgAAAAhAMDdwFvSAgAAmAgAABgAAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWyNll1v2jAUhu/3K6xcDDpRbOcD2i5JRRqqMW0gtVRTryaXOBAtcSrb0PLv53wQWGtPvSI5Oc7znuPjN/jXr0UOdpSLrGRBDw9RD1C2KpOMrYPew/L2/KIHhCQsIXnJaNDbU9G7Dj/5LyX/IzaUSqBewERgbaR8voJQrDa0IGJYPlOmnqQlL4hUt3wNxTOnJKkXFTm0ERrBgmTMCv0kKyirFABO08Ca4Ksp9iwY+nVyTCQJfV6+AB5YWKWvqosJtoAMrIzlGaP3kqt4JkJfhjF9kj6UoQ+re7hq86Nq5S50EfLh7iQ+reJpGGEY2T5Mqxx76HU5UHE7uN3BbQN8Gs2W8USHt2s8Hr3Bx238nawqnlaQRJW/JE85tZruTO2rqWuBRNpxYKHqgte/HNcUWFep1+90+h2D/p9Ebnkm96CPwXfCtoTvga3EnelKcmrpYwd5+E1Rjr7YaRM39tft9Ln/2VzASgn2avKSLdXJcusNnd32I+fzWn5dLuLJY/9sEOFBVUaqnYLYbZS924Y2rtfrdXo9g94fVJ0tstbq9JrBcz8weKMONDI1huwFkCUo2g3UAUcN0DmfL371D62wxwghE3fccccG7h2Ryip0tGaFqHPT8PdrnrLhfHH/cPPt9mF+s5wt5v0IH1REkV7ARSfgwiBgxnZUSOUfEqw5SbSdbtY+fUQI1uu47HRcGnTcr0quhV9244ircUSDkzkc62kYHV0OmXhZsc2JpAnISyG0hodq8t1kHvfPvkS4ZXrIAD2xVpO3zpikXLVbi2sM1jaMEj6aJza55+H1YFWqY6OF2M0M21Dx2oJGQ4Pd4aPfYZPhPWY0T8DLJsspqL5ZWqhz2MLWS9p9RAiemgoaGms/Ghs2OdtCVcwz/fy2iz52lqBOwNGpsMmq5qXUw71/4NUg200DrLYdIBOsJwEBK5Ln1sCyDh3RPX/TIXjyiYfdn4rwL1BLAwQUAAAACAAAACEA+K1wcHYBAABTAwAADQAAAHhsL3N0eWxlcy54bWydk01rwzAMhu/7Fcaw4+q0bGWMJD0UArv00g52dRonNdhysJ3S7NdPjrMsgcHGTvqw3iey5KS7m1bkKqyTBjK6XiWUCDibSkKT0bdT8fBMifMcKq4MiIz2wtFdfpc63ytxvAjhCRLAZfTiffvCmDtfhOZuZVoBeFIbq7nH0DbMtVbwygWRVmyTJFumuQSap9DpQntHzqYDj21MKRLNa4XJ7SMlEbc3FbaSrJJ7yvKUjeo8rQ0sISGRp+6DXLnCzDqUA9cixnuuZGnlwIiVgwkgqdQE2tCYyNOWey8sFBiQ0T/1LbYCOJuIGep+qW4s79ebp5lgMPjd0tgKdzG/QkzlqRK1R4GVzSVYb1oWDr03Gp1K8sYAVwH5pRgdxJ6FUsewsPd6wb7Vs/kmYbowudjQ6EZMDAJ/TovsGXbzLyy51RN/oR6X/mc94W2r+kOnS2GL4a2Em351PTU8tL8YxZQl4X1k9BDEagYuO6m8hB/GgEz2/Tvkn1BLAQIUAxQAAAAIAAAAIQAKCHnMCwEAAKgCAAATAAAAAAAAAAAAAACAAQAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQDFAAAAAgAAAAhAAZZx4KxAAAAKAEAAAsAAAAAAAAAAAAAAIABPAEAAF9yZWxzLy5yZWxzUEsBAhQDFAAAAAgAAAAhAEGq6kgiAQAAKQIAAA8AAAAAAAAAAAAAAIABFgIAAHhsL3dvcmtib29rLnhtbFBLAQIUAxQAAAAIAAAAIQDgQpaKxwAAAKgBAAAaAAAAAAAAAAAAAACAAWUDAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc1BLAQIUAxQAAAAIAAAAIQDA3cBb0gIAAJgIAAAYAAAAAAAAAAAAAACAAWQEAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWxQSwECFAMUAAAACAAAACEA+K1wcHYBAABTAwAADQAAAAAAAAAAAAAAgAFsBwAAeGwvc3R5bGVzLnhtbFBLBQYAAAAABgAGAIABAAANCQAAAAA=",
+      "reply": {
+        "outcome": "recalculated",
+        "engine": "LibreOffice",
+        "formulaCells": 13,
+        "changed": 1,
+        "changes": [
+          {
+            "cell": "Spread!B12",
+            "before": 8,
+            "after": 6.4,
+            "stored": 6.4,
+            "formula": "B2/B11",
+            "format": "General"
+          }
+        ],
+        "errorCells": 3,
+        "newErrors": [],
+        "uncalculatedCells": 3,
+        "uncalculated": [
+          {
+            "cell": "Spread!B7",
+            "value": "BB",
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B8",
+            "value": true,
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B14",
+            "value": "",
+            "calculated": "#NAME?",
+            "format": "General"
+          }
+        ],
+        "volatileCells": 5,
+        "volatile": ["Spread!B10", "Spread!B13", "Spread!B4", "Spread!B5", "Spread!B6"],
+        "volatileChanged": 0,
+        "volatileChanges": [],
+        "unconfirmedCells": 1,
+        "unconfirmed": [
+          {
+            "cells": "Spread!B10",
+            "count": 1,
+            "reason": "random"
+          }
+        ],
+        "watched": [
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 2.5,
+            "stored": 2.5,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date",
+            "volatile": true
+          },
+          {
+            "cell": "Spread!B7",
+            "before": {
+              "error": "#NAME?"
+            },
+            "after": {
+              "error": "#NAME?"
+            },
+            "stored": "BB",
+            "formula": "_xlfn.NOSUCHFUNCTION(B1)",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B9",
+            "before": 1,
+            "after": 1,
+            "stored": 7,
+            "formula": "IF(B1>0,1,0)",
+            "format": "General"
+          }
+        ],
+        "writeBack": {
+          "sha256": "4c9ed4374b1fa7c5a3ef03a430c1b7c1459d53a6d4b6fda49fbe6abe255b1bc0",
+          "sizeBytes": 2723
+        },
+        "totalSeconds": 0,
+        "poolWaitSeconds": 0,
+        "memoryLimitMb": 768
+      }
+    },
+    "debtTwiceWrittenBackOnce": {
+      "edited": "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",
+      "reply": {
+        "outcome": "recalculated",
+        "engine": "LibreOffice",
+        "formulaCells": 13,
+        "changed": 1,
+        "changes": [
+          {
+            "cell": "Spread!E1",
+            "before": 2.5,
+            "after": 3.75,
+            "stored": 3.125,
+            "formula": "B1/B2",
+            "format": "General"
+          }
+        ],
+        "errorCells": 3,
+        "newErrors": [],
+        "uncalculatedCells": 3,
+        "uncalculated": [
+          {
+            "cell": "Spread!B7",
+            "value": "BB",
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B8",
+            "value": true,
+            "calculated": "#NAME?",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B14",
+            "value": "",
+            "calculated": "#NAME?",
+            "format": "General"
+          }
+        ],
+        "volatileCells": 5,
+        "volatile": ["Spread!B10", "Spread!B13", "Spread!B4", "Spread!B5", "Spread!B6"],
+        "volatileChanged": 3,
+        "volatileChanges": [
+          {
+            "cell": "Spread!B4",
+            "before": 400,
+            "after": 600,
+            "stored": 500,
+            "formula": "IF(B3>TODAY(),B1,0)",
+            "format": "General",
+            "clock": "date"
+          },
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 3.75,
+            "stored": 3.125,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date"
+          },
+          {
+            "cell": "Spread!B13",
+            "before": 0.25,
+            "after": 0.166666666666667,
+            "stored": 0.2,
+            "formula": "IF(TODAY()>0,100/B1,0)",
+            "format": "General",
+            "clock": "date"
+          }
+        ],
+        "unconfirmedCells": 5,
+        "unconfirmed": [
+          {
+            "cells": "Spread!B9",
+            "count": 1,
+            "reason": "not_reproduced"
+          },
+          {
+            "cells": "Spread!E2:E4",
+            "count": 3,
+            "reason": "data_table"
+          },
+          {
+            "cells": "Spread!B10",
+            "count": 1,
+            "reason": "random"
+          }
+        ],
+        "watched": [
+          {
+            "cell": "Spread!B5",
+            "before": 2.5,
+            "after": 3.75,
+            "stored": 3.125,
+            "formula": "B4/B2",
+            "format": "General",
+            "clock": "date",
+            "volatile": true
+          },
+          {
+            "cell": "Spread!B7",
+            "before": {
+              "error": "#NAME?"
+            },
+            "after": {
+              "error": "#NAME?"
+            },
+            "stored": "BB",
+            "formula": "_xlfn.NOSUCHFUNCTION(B1)",
+            "format": "General"
+          },
+          {
+            "cell": "Spread!B9",
+            "before": 1,
+            "after": 1,
+            "stored": 7,
+            "formula": "IF(B1>0,1,0)",
+            "format": "General"
+          }
+        ],
+        "writeBack": {
+          "sha256": "692902272eb628d5ad848fa29172736ccc1f3da312c426c883e2200fde129c27",
+          "sizeBytes": 2728
+        },
+        "totalSeconds": 0,
+        "poolWaitSeconds": 0,
+        "memoryLimitMb": 768
+      }
+    }
+  },
+  "covenant": {
+    "original": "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",
+    "watch": ["Covenant!B3", "Covenant!B6"],
+    "exchanges": {
+      "covenantDebt": {
+        "edited": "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",
+        "reply": {
+          "outcome": "recalculated",
+          "engine": "LibreOffice",
+          "formulaCells": 3,
+          "changed": 0,
+          "changes": [],
+          "errorCells": 1,
+          "newErrors": [],
+          "uncalculatedCells": 1,
+          "uncalculated": [
+            {
+              "cell": "Covenant!B2",
+              "value": "OK",
+              "calculated": "#NAME?",
+              "format": "General"
+            }
+          ],
+          "volatileCells": 1,
+          "volatile": ["Covenant!B6"],
+          "volatileChanged": 1,
+          "volatileChanges": [
+            {
+              "cell": "Covenant!B6",
+              "before": 2.5,
+              "after": 5.625,
+              "stored": 5.625,
+              "formula": "IF(TODAY()>0,B1/B5,0)",
+              "format": "General",
+              "clock": "date"
+            }
+          ],
+          "unconfirmedCells": 1,
+          "unconfirmed": [
+            {
+              "cells": "Covenant!B3",
+              "count": 1,
+              "reason": "reads_unconfirmed"
+            }
+          ],
+          "watched": [
+            {
+              "cell": "Covenant!B3",
+              "before": "BB",
+              "after": "BB",
+              "stored": "BB",
+              "formula": "IF(COUNTIF(B2:B2,\"Breach\")>0,\"B\",\"BB\")",
+              "format": "General"
+            },
+            {
+              "cell": "Covenant!B6",
+              "before": 2.5,
+              "after": 5.625,
+              "stored": 5.625,
+              "formula": "IF(TODAY()>0,B1/B5,0)",
+              "format": "General",
+              "clock": "date",
+              "volatile": true
+            }
+          ],
+          "writeBack": {
+            "sha256": "7df75ed94a6c0c5561426fd3a6e19cbc7bc74af8de77140222bad7120bf6b3d2",
+            "sizeBytes": 2402
+          },
+          "totalSeconds": 0,
+          "poolWaitSeconds": 0,
+          "memoryLimitMb": 768
+        }
+      },
+      "covenantInterest": {
+        "edited": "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",
+        "reply": {
+          "outcome": "recalculated",
+          "engine": "LibreOffice",
+          "formulaCells": 3,
+          "changed": 0,
+          "changes": [],
+          "errorCells": 1,
+          "newErrors": [],
+          "uncalculatedCells": 1,
+          "uncalculated": [
+            {
+              "cell": "Covenant!B2",
+              "value": "OK",
+              "calculated": "#NAME?",
+              "format": "General"
+            }
+          ],
+          "volatileCells": 1,
+          "volatile": ["Covenant!B6"],
+          "volatileChanged": 0,
+          "volatileChanges": [],
+          "unconfirmedCells": 0,
+          "unconfirmed": [],
+          "watched": [
+            {
+              "cell": "Covenant!B3",
+              "before": "BB",
+              "after": "BB",
+              "stored": "BB",
+              "formula": "IF(COUNTIF(B2:B2,\"Breach\")>0,\"B\",\"BB\")",
+              "format": "General"
+            },
+            {
+              "cell": "Covenant!B6",
+              "before": 2.5,
+              "after": 2.5,
+              "stored": 2.5,
+              "formula": "IF(TODAY()>0,B1/B5,0)",
+              "format": "General",
+              "clock": "date",
+              "volatile": true
+            }
+          ],
+          "writeBack": {
+            "sha256": "fb63bdca046cba7a56c68a593cdaee2bb5c751fca9060c2bb05d3ecaf6e221f1",
+            "sizeBytes": 2400
+          },
+          "totalSeconds": 0,
+          "poolWaitSeconds": 0,
+          "memoryLimitMb": 768
+        }
+      },
+      "covenantDebtTakenBack": {
+        "edited": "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",
+        "reply": {
+          "outcome": "recalculated",
+          "engine": "LibreOffice",
+          "formulaCells": 3,
+          "changed": 0,
+          "changes": [],
+          "errorCells": 1,
+          "newErrors": [],
+          "uncalculatedCells": 1,
+          "uncalculated": [
+            {
+              "cell": "Covenant!B2",
+              "value": "OK",
+              "calculated": "#NAME?",
+              "format": "General"
+            }
+          ],
+          "volatileCells": 1,
+          "volatile": ["Covenant!B6"],
+          "volatileChanged": 0,
+          "volatileChanges": [],
+          "unconfirmedCells": 1,
+          "unconfirmed": [
+            {
+              "cells": "Covenant!B6",
+              "count": 1,
+              "reason": "not_reproduced"
+            }
+          ],
+          "watched": [
+            {
+              "cell": "Covenant!B3",
+              "before": "BB",
+              "after": "BB",
+              "stored": "BB",
+              "formula": "IF(COUNTIF(B2:B2,\"Breach\")>0,\"B\",\"BB\")",
+              "format": "General"
+            },
+            {
+              "cell": "Covenant!B6",
+              "before": 2.5,
+              "after": 2.5,
+              "stored": 2.8125,
+              "formula": "IF(TODAY()>0,B1/B5,0)",
+              "format": "General",
+              "clock": "date",
+              "volatile": true
+            }
+          ],
+          "writeBack": {
+            "sha256": "fb63bdca046cba7a56c68a593cdaee2bb5c751fca9060c2bb05d3ecaf6e221f1",
+            "sizeBytes": 2400
+          },
+          "totalSeconds": 0,
+          "poolWaitSeconds": 0,
+          "memoryLimitMb": 768
+        }
+      }
+    }
+  }
+}

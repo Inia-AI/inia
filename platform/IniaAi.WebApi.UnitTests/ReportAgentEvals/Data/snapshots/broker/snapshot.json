@@ -1,0 +1,140 @@
+{
+  "name": "broker",
+  "organizationId": "org-report-agent-evals",
+  "executionId": "exec-eval-broker",
+  "jobId": "job-eval-broker",
+  "title": "Sample Securities LLC review",
+  "workflow": "Broker-dealer review",
+  "platformVersion": null,
+  "templateVersionId": null,
+  "classes": [
+    {
+      "key": "statements",
+      "displayName": "Financial statements",
+      "isOutput": false
+    },
+    {
+      "key": "spread",
+      "displayName": "Spread",
+      "isOutput": true
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc-bd-statements",
+      "name": "Sample Securities LLC 2025 financial statements.pdf",
+      "class": "statements",
+      "mediaType": "ApplicationPdf",
+      "file": "files/broker-statements.pdf",
+      "sha256": "adce3456b3614483a23b2a78e472f1127e405d3f86e1ba421562cc603e86df6f",
+      "pages": [
+        {
+          "number": 1,
+          "text": "Sample Securities LLC\nFinancial statements for the year ended 31 December 2025\n\nSample Securities LLC is an invented broker-dealer. Inia AI wrote this document as a test sample, and every name and figure in it is made up."
+        },
+        {
+          "number": 2,
+          "text": "Statement of financial condition and net capital\n\nTotal assets at 31 December 2025: USD 2,450.0 million (2024: USD 2,210.0 million)\nTotal liabilities at 31 December 2025: USD 2,030.0 million (2024: USD 1,840.0 million)\nNet capital at 31 December 2025: USD 182.4 million (2024: USD 160.9 million)\nRequired net capital at 31 December 2025: USD 45.0 million (2024: USD 36.0 million)"
+        },
+        {
+          "number": 3,
+          "text": "Statement of income\n\nRevenue for 2025: USD 515.3 million (2024: USD 470.2 million)\nNet income for 2025: USD 61.8 million (2024: USD 55.0 million)"
+        }
+      ]
+    },
+    {
+      "id": "doc-bd-spread",
+      "name": "Broker spread.xlsx",
+      "class": "spread",
+      "mediaType": "ApplicationVndOpenXmlFormatsOfficeDocumentSpreadsheetMlSheet",
+      "file": "files/broker-spread.xlsx",
+      "sha256": "67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5",
+      "pages": []
+    }
+  ],
+  "report": {
+    "title": "Sample Securities LLC",
+    "sections": [
+      {
+        "id": "s-bd-overview",
+        "title": "Overview",
+        "order": 0,
+        "paragraphs": [
+          {
+            "id": "p-bd-overview",
+            "order": 0,
+            "subtitle": null,
+            "content": "<p>Sample Securities LLC is a broker-dealer. Total assets were USD 2,450.0m at 31 December 2025.</p>"
+          }
+        ]
+      },
+      {
+        "id": "s-bd-capital",
+        "title": "Capital",
+        "order": 1,
+        "paragraphs": [
+          {
+            "id": "p-bd-capital",
+            "order": 0,
+            "subtitle": "Net capital",
+            "content": "<p>Net capital was USD 182.4m against a requirement of USD 40.0m, an excess of USD 142.4m.</p>"
+          },
+          {
+            "id": "p-bd-ratio",
+            "order": 1,
+            "subtitle": "Coverage",
+            "content": "<p>Net capital covered the requirement 4.56 times.</p>"
+          }
+        ]
+      },
+      {
+        "id": "s-bd-earnings",
+        "title": "Earnings",
+        "order": 2,
+        "paragraphs": [
+          {
+            "id": "p-bd-income",
+            "order": 0,
+            "subtitle": "Net income",
+            "content": "<p>Net income was USD 61.8m on revenue of USD 515.3m, a margin of 21.0%.</p>"
+          },
+          {
+            "id": "p-bd-growth",
+            "order": 1,
+            "subtitle": "Growth",
+            "content": "<p>Net income growth is not stated because the 2024 figure was not extracted.</p>"
+          }
+        ]
+      },
+      {
+        "id": "s-bd-balance",
+        "title": "Balance sheet",
+        "order": 3,
+        "paragraphs": [
+          {
+            "id": "p-bd-leverage",
+            "order": 0,
+            "subtitle": null,
+            "content": "<p>Liabilites were USD 2,030.0m against total assets of USD 2,450.0m.</p>"
+          }
+        ]
+      },
+      {
+        "id": "s-bd-outlook",
+        "title": "Outlook",
+        "order": 4,
+        "paragraphs": [
+          {
+            "id": "p-bd-outlook",
+            "order": 0,
+            "subtitle": null,
+            "content": "<p>Capital is adequate.</p>"
+          }
+        ]
+      }
+    ]
+  },
+  "watch": [
+    "Summary!B7"
+  ]
+}

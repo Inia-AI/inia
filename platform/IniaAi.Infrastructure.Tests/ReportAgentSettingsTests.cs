@@ -31,6 +31,7 @@ public class ReportAgentSettingsTests
         Assert.Equal(2, settings.MaxRunningTurnsPerOrganization);
         Assert.Equal(50m, settings.DailySpendCapUsd);
         Assert.Equal(60, settings.MaxDocumentsMegabytesPerMessage);
+        Assert.Equal(2, settings.MaxWorkbookPreviewsAtOnce);
         Assert.Equal(120, settings.AdmissionPatienceSeconds);
     }
 

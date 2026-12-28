@@ -23,7 +23,8 @@ namespace IniaAi.Application.ReportAgent;
 /// (<see cref="ReportTurnFiles"/>), the instructions, the place the message points at, what changed
 /// since Inia's last answer (<see cref="ReportSinceLastAnswer"/>), and the
 /// answer made safe with its citations resolved when the turn completes. Each round ends at the
-/// figure check (<see cref="ReportFigureGate"/>), which may send Inia one more. The instructions tell Inia
+/// figure check (<see cref="ReportFigureGate"/>), which may send Inia up to three more; when one of those fails or is
+/// stopped, the draft goes back to what the last check saw (<see cref="ReportDraftRestore"/>). The instructions tell Inia
 /// how to propose a change only when the turn is offered the tool (<see cref="ReportAgentTools.Offered"/>),
 /// and such a turn carries a token to the platform's MCP server.
 /// </summary>
@@ -33,14 +34,18 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     public const string SYSTEM_PROMPT_RESOURCE = "report-agent-system-prompt.md";
     public const string PROPOSALS_RESOURCE = "report-agent-proposals.md";
     public const string EXPLAIN_ONLY_RESOURCE = "report-agent-explain-only.md";
+    public const string WORKBOOKS_RESOURCE = "report-agent-workbooks.md";
+    public const string LOOKUPS_RESOURCE = "report-agent-lookups.md";
 
-    private const string PARAGRAPH_PLACE = "The analyst points at the paragraph \"{0}\" of the section \"{1}\" (paragraph id {2}) and selected: \"{3}\"";
-    private const string DOCUMENT_PLACE = "The analyst points at {0}, page {1}, and selected: \"{2}\"";
+    private const string PARAGRAPH_PLACE = "The analyst points at the paragraph \"{0}\" of the section \"{1}\" (paragraph id {2}) and selected:\n> {3}";
+    private const string DOCUMENT_PLACE = "The analyst points at \"{0}\", page {1}, and selected:\n> {2}";
     private const string PART_SEPARATOR = "\n\n";
 
     private static readonly Lazy<string> _systemPrompt = new(() => ReadResource(SYSTEM_PROMPT_RESOURCE));
     private static readonly Lazy<string> _proposals = new(() => ReadResource(PROPOSALS_RESOURCE));
     private static readonly Lazy<string> _explainOnly = new(() => ReadResource(EXPLAIN_ONLY_RESOURCE));
+    private static readonly Lazy<string> _workbooks = new(() => ReadResource(WORKBOOKS_RESOURCE));
+    private static readonly Lazy<string> _lookups = new(() => ReadResource(LOOKUPS_RESOURCE));
 
     private readonly IUserDataUnitOfWork _userData;
     private readonly ReportAgentSettings _settings;
@@ -50,6 +55,8 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     private readonly IReadOnlyList<string> _offered;
     private readonly ReportFigureGate _gate;
     private readonly ReportSinceLastAnswer _sinceLastAnswer;
+    private readonly ReportDraftRestore _restore;
+    private readonly ReportPendingWorkbooks _pending;
 
     public ReportAgentConversationConsumer(
         IUserDataUnitOfWork userData,
@@ -59,7 +66,9 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         ReportAgentCitations citations,
         IReportAgentSpend spend,
         ReportFigureGate gate,
-        ReportSinceLastAnswer sinceLastAnswer)
+        ReportSinceLastAnswer sinceLastAnswer,
+        ReportDraftRestore restore,
+        ReportPendingWorkbooks pending)
     {
         _userData = userData;
         _settings = settings.Value;
@@ -69,16 +78,24 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         _spend = spend;
         _gate = gate;
         _sinceLastAnswer = sinceLastAnswer;
+        _restore = restore;
+        _pending = pending;
     }
 
     /// <summary>
     /// The instructions of a turn offered <paramref name="tools"/>: how to propose a change when the
     /// turn may call <see cref="ReportAgentTools.PROPOSE_PARAGRAPH_EDIT"/>, otherwise that Inia
-    /// explains and suggests and changes nothing.
+    /// explains and suggests and changes nothing; and how to edit, check and propose a workbook when
+    /// it may call <see cref="ReportAgentTools.PROPOSE_WORKBOOK_EDIT"/>; and how to look up and cite
+    /// outside data when it may call <see cref="ReportAgentTools.FX_RATE"/> and
+    /// <see cref="ReportAgentTools.MARKET_DATA"/>.
     /// </summary>
     public static string SystemPromptFor(IReadOnlyCollection<string> tools)
     {
-        return _systemPrompt.Value + (tools.Contains(ReportAgentTools.PROPOSE_PARAGRAPH_EDIT) ? _proposals.Value : _explainOnly.Value);
+        string proposing = tools.Contains(ReportAgentTools.PROPOSE_PARAGRAPH_EDIT) ? _proposals.Value : _explainOnly.Value;
+        string workbooks = tools.Contains(ReportAgentTools.PROPOSE_WORKBOOK_EDIT) ? _workbooks.Value : string.Empty;
+        string lookups = tools.Contains(ReportAgentTools.FX_RATE) && tools.Contains(ReportAgentTools.MARKET_DATA) ? _lookups.Value : string.Empty;
+        return _systemPrompt.Value + proposing + workbooks + lookups;
     }
 
     /// <summary>The text of one of the instruction resources.</summary>
@@ -108,6 +125,27 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
         return _spend.ReserveAsync(conversation.OrganizationId, executionId, cancellationToken);
     }
 
+    /// <summary>
+    /// A message that ended unfinished leaves the draft's workbooks as the last finished message
+    /// checked them, and the paragraphs it took out of the draft in it.
+    /// </summary>
+    public Task TurnUnfinishedAsync(string turnId, CancellationToken cancellationToken)
+    {
+        return _restore.RestoreAsync(turnId, cancellationToken);
+    }
+
+    /// <summary>The checked workbooks nobody accepted go with the conversation whose drafts hold them.</summary>
+    public Task ConversationDeletingAsync(AgentConversation conversation, CancellationToken cancellationToken)
+    {
+        return _pending.DeleteOfConversationAsync(conversation.OrganizationId, conversation.Id, cancellationToken);
+    }
+
+    /// <summary>Checked workbooks that no draft names any more, such as those of a report deleted with its conversations.</summary>
+    public Task SweepLeftoversAsync(CancellationToken cancellationToken)
+    {
+        return _pending.DeleteOrphansAsync(cancellationToken);
+    }
+
     public async Task<AgentConversationTurnRequest> StageTurnAsync(
         AgentConversationTurn turn,
         AgentConversation conversation,
@@ -115,6 +153,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     {
         string executionId = conversation.SubjectId
             ?? throw new InvalidOperationException($"Report conversation '{conversation.Id}' names no run");
+        await _restore.RestoreUnfinishedAsync(conversation.Id, cancellationToken);
         RunDocumentBudget budget = RunDocumentBudget.ForMessage(ReportTurnFiles.MessageBytes(_settings), [], []);
         ReportTurnStaged staged = await _files.StageAsync(conversation.OrganizationId, executionId, conversation.Id, budget, cancellationToken)
             ?? throw new InvalidOperationException($"The report of conversation '{conversation.Id}' no longer exists");
@@ -145,6 +184,7 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
                 },
             },
             ReviewRound = (round, token) => _gate.ReviewAsync(turn, conversation.OrganizationId, executionId, round, token),
+            ReturnToReviewed = token => _restore.ReturnToCheckedAsync(turn.Id, token),
             MaxRounds = ReportFigureGate.MAX_ROUNDS,
             SettleAnswer = (answer, token) => SettleAsync(turn, conversation, executionId, answer, token),
         };
@@ -153,16 +193,18 @@ public sealed class ReportAgentConversationConsumer : IAgentConversationConsumer
     /// <summary>
     /// The message as Inia reads it: the place it points at, then the analyst's words, then the
     /// platform's note of what changed since Inia's last answer (<see cref="ReportSinceLastAnswer"/>).
-    /// Only the runtime reads this; the turn keeps the analyst's words as typed.
+    /// A heading, a document's name and the selected passage each stay on one line, the passage
+    /// behind a quote mark, and only the platform's own note holds its tags
+    /// (<see cref="ReportPromptText"/>). Only the runtime reads this; the turn keeps the analyst's words as typed.
     /// </summary>
     public static string Prompt(string message, ReportAgentPlaceDto? place, string? sinceLastAnswer = null)
     {
-        string prompt = message;
+        string prompt = ReportPromptText.WithoutPlatformTags(message);
         if (place is not null)
         {
             string where = place.ParagraphId is not null
-                ? string.Format(CultureInfo.InvariantCulture, PARAGRAPH_PLACE, place.Subheading, place.Section, place.ParagraphId, place.Quote)
-                : string.Format(CultureInfo.InvariantCulture, DOCUMENT_PLACE, place.Document, place.Page, place.Quote);
+                ? string.Format(CultureInfo.InvariantCulture, PARAGRAPH_PLACE, ReportPromptText.OneLine(place.Subheading), ReportPromptText.OneLine(place.Section), place.ParagraphId, ReportPromptText.OneLine(place.Quote))
+                : string.Format(CultureInfo.InvariantCulture, DOCUMENT_PLACE, ReportPromptText.OneLine(place.Document), place.Page, ReportPromptText.OneLine(place.Quote));
             prompt = where + PART_SEPARATOR + prompt;
         }
 

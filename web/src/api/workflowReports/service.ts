@@ -5,6 +5,8 @@ import type {
   ReportExportFormat,
   ReportFeedbackItem,
   ReportParagraphVersion,
+  ReportWorkbookVersion,
+  WorkbookPreview,
   UpdateReportFeedbackStatusRequest,
   UpdateReportParagraphRequest,
   WorkflowReportSummary,
@@ -91,6 +93,24 @@ export default class Service extends BaseService {
       this.getApiPath(`workflow-reports/${id}/paragraphs/${paragraphId}/versions/${number}/restore`),
       { baseSha256 },
     )
+  }
+
+  async getWorkbookVersions(id: string, fileId: string) {
+    const { data } = await this.instance.get<ReportWorkbookVersion[]>(
+      this.getApiPath(`workflow-reports/${id}/workbooks/${fileId}/versions`),
+    )
+    return data
+  }
+
+  async getWorkbookPreview(id: string, fileId: string, changedFileId: string) {
+    const { data } = await this.instance.get<WorkbookPreview>(this.getApiPath(`workflow-reports/${id}/workbooks/${fileId}/preview`), {
+      params: { changedFileId },
+    })
+    return data
+  }
+
+  async restoreWorkbookVersion(id: string, fileId: string, number: number, currentVersion: number) {
+    await this.instance.post(this.getApiPath(`workflow-reports/${id}/workbooks/${fileId}/versions/${number}/restore`), { currentVersion })
   }
 
   async deleteReportSection(id: string, sectionId: string) {

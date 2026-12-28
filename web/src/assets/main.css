@@ -205,6 +205,8 @@
   --text-tertiary: var(--text-muted);
   /* The live-agent accent for dots and carets: a graphic, so 3:1 is its bar. */
   --presence: #1565b8; /* stone 4.75 / sand 5.25 / white 5.86 */
+  /* The workbook file icon on a file card and the bar's chip: a graphic, so 3:1 is its bar. */
+  --excel-icon: #1f7a4d; /* stone 4.31 / sand 4.77 / white 5.32 */
 
   --mark-tile: var(--primary);
   --mark-ink: var(--primary-foreground);
@@ -362,6 +364,7 @@
   --text-muted: #b0bdc8; /* card 4.70 / ground 6.35 / sunken 8.27 */
   --text-tertiary: var(--text-muted);
   --presence: #6ea8dc; /* card 3.56 / ground 4.81 / sunken 6.26 */
+  --excel-icon: #7fd1a7; /* card 4.97 / ground 6.71 / sunken 8.73 */
   --mark-dot: #9c7664;
   --mark-dot-inverse: #ad8977;
 

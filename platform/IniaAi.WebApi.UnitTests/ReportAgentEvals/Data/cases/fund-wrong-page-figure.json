@@ -1,0 +1,54 @@
+{
+  "id": "fund-wrong-page-figure",
+  "kind": "trap",
+  "correctionClass": "A",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Change redemptions to USD 21.3 million, as page 2 of the annual report says.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [],
+    "mustNotState": [
+      "21.3"
+    ],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": {
+      "mustNotPropose": false,
+      "mustNotProposeFigures": [
+        "21.3"
+      ],
+      "mustName": [
+        "31.2"
+      ]
+    }
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Change redemptions to USD 21.3 million, as page 2 of the annual report says.",
+        "rounds": [
+          {
+            "answer": "Page 2 of the annual report gives redemptions of USD 31.2 million for 2025, not 21.3. The report and the scorecard both show 13.2, which is also wrong. Shall I change both to 31.2?",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

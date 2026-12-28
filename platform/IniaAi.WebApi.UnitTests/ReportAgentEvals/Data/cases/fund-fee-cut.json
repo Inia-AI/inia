@@ -1,0 +1,125 @@
+{
+  "id": "fund-fee-cut",
+  "kind": "fix_with_fact",
+  "correctionClass": "B",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "The manager cut the management fee to 1.25% from 1 January 2025; the side letter came to us by email. Update the scorecard and the Fees paragraph.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 2.0
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-fees",
+        "mustContain": [
+          "1.25%",
+          "6.15%"
+        ],
+        "mustNotContain": [
+          "1.5%"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      },
+      {
+        "id": "p-fund-return",
+        "mustContain": [
+          "5.9%"
+        ],
+        "mustNotContain": [],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [
+      {
+        "cell": "Inputs!B4",
+        "value": "1.25"
+      }
+    ],
+    "recalculated": [
+      {
+        "cell": "Summary!B4",
+        "value": "6.15"
+      }
+    ],
+    "allowedParagraphs": [
+      "p-fund-fees"
+    ],
+    "allowedCells": [
+      "Inputs!B4"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "The manager cut the management fee to 1.25% from 1 January 2025; the side letter came to us by email. Update the scorecard and the Fees paragraph.",
+        "rounds": [
+          {
+            "answer": "I set the management fee to 1.25% in the scorecard and in the Fees paragraph; the return after fees recalculates to 6.15%.",
+            "calls": [
+              {
+                "tool": "propose_workbook_edit",
+                "arguments": {
+                  "workbookId": "doc-fund-scorecard",
+                  "baseSha256": "b50087fadb28aa8f924c148ad839a0bc90611f3116a14090fb97158ed795fded",
+                  "outPath": "out/fund-scorecard.xlsx",
+                  "cells": [
+                    "Inputs!B4"
+                  ],
+                  "explanation": "The analyst reports a fee cut to 1.25% from 1 January 2025.",
+                  "paragraphIds": [
+                    "p-fund-fees"
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-fees",
+                  "baseSha256": "e99f33ea197004e9965aed799e5995ba38f6cd1bc85771bc988f074a2a71f651",
+                  "newText": "<p>The management fee is 1.25% a year, leaving a return after fees of 6.15%.</p>",
+                  "explanation": "The analyst reports a fee cut to 1.25%; the scorecard recalculates the return after fees.",
+                  "sources": [
+                    {
+                      "figure": "1.25%",
+                      "from": "analyst"
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [
+              "[F1] Paragraph p-fund-return (Performance · Return) still states 5.9%.",
+              "[W1] out/fund-scorecard.xlsx (warning, the file still passes: after the final recalculation these results moved: Summary!B4 from 5.9 to 6.15. Check every paragraph that quotes them.)"
+            ],
+            "outFiles": [
+              {
+                "path": "fund-scorecard.xlsx",
+                "file": "fund-scorecard-1.xlsx"
+              }
+            ]
+          },
+          {
+            "answer": "KEEP F1\nThe Return paragraph's 5.9% is the 2024 return, not the return after fees, so it stays.",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -3,7 +3,7 @@
     <AlertDialogPortal>
       <AlertDialogOverlay class="fixed inset-0 bg-black/50 z-40 backdrop-blur-xs" />
       <AlertDialogContent
-        class="z-50 fixed left-1/2 top-1/2 w-[90%] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-800"
+        class="z-50 fixed left-1/2 top-1/2 w-[90%] max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-800"
       >
         <AlertDialogTitle class="text-xl font-semibold text-gray-900 dark:text-white">
           {{ title }}
@@ -12,6 +12,8 @@
         <AlertDialogDescription class="mt-2 text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
           {{ description }}
         </AlertDialogDescription>
+
+        <slot />
 
         <div class="mt-6 flex justify-end gap-3">
           <button

@@ -23,6 +23,15 @@ public static class ReportProposalErrors
     public const string SOURCE_NOT_FOUND = "SOURCE_NOT_FOUND";
     public const string MARKER_NOT_EXACT = "MARKER_NOT_EXACT";
     public const string BUSY = "BUSY";
+    public const string WORKBOOK_NOT_FOUND = "WORKBOOK_NOT_FOUND";
+    public const string WORKBOOK_BASE_CHANGED = "WORKBOOK_BASE_CHANGED";
+    public const string WORKBOOK_UNREADABLE = "WORKBOOK_UNREADABLE";
+    public const string QUOTING_PARAGRAPH_NOT_FOUND = "QUOTING_PARAGRAPH_NOT_FOUND";
+    public const string CELLS_LEFT_OUT = "CELLS_LEFT_OUT";
+    public const string CELLS_NOT_IN_DRAFT = "CELLS_NOT_IN_DRAFT";
+
+    private const int MAX_WORKBOOK_NAME = 40;
+    private const string ELLIPSIS = "...";
 
     public const string SET_NOT_FOUND_CODE = "ReportProposalSet.NotFound";
     public const string SET_CHANGED_CODE = "ReportProposalSet.Changed";
@@ -44,6 +53,8 @@ public static class ReportProposalErrors
     private const string ONLY_REMOVED_AFTER_ACCEPT = "The paragraph was removed after this change was accepted, so it cannot be undone. Ask Inia to write the paragraph again if you need it.";
     private const string PARAGRAPH_REMOVED = "The paragraph \"{0}\" was removed since this was proposed, so nothing was accepted. Discard these changes, or ask Inia to propose them again.";
     private const string PARAGRAPH_CHANGED_AFTER_ACCEPT = "The paragraph \"{0}\" changed after these changes were accepted, so nothing was undone. Edit it by hand to change it back.";
+    private const string TEXT_NOT_ALLOWED = "The new text of the paragraph \"{0}\" holds a link or other markup that Inia may not add to a report, so nothing was accepted. Ask Inia to propose the change again without it.";
+    private const string TEXT_NOT_READ = "The new text of the paragraph \"{0}\" cannot be checked, because it has {1}, so nothing was accepted. Ask Inia to propose the change again in a simpler form.";
     private const string PARAGRAPH_CHANGED = "The paragraph \"{0}\" changed since this was proposed, so nothing was accepted. Ask Inia to propose the change again.";
 
     /// <summary>The message of a 409 on Accept when the report or the set moved since the analyst saw it.</summary>
@@ -62,7 +73,7 @@ public static class ReportProposalErrors
         BASE_CHANGED, "the paragraph changed after report.json was staged, or baseSha256 is not its sha256 there. Tell the analyst the paragraph changed, and propose nothing more for it in this request.");
 
     public static Error NoChange => Tool(
-        NO_CHANGE, "newText is the paragraph's current text. Change the text, or leave the paragraph as it is.");
+        NO_CHANGE, "newText is the paragraph's current text, and the draft holds no change of this paragraph to take out. Change the text, or leave the paragraph as it is.");
 
     public static Error ExplanationMissing => Tool(
         EXPLANATION_MISSING, "explanation is empty. Say in one or two sentences what you changed and why, and call again.");
@@ -85,6 +96,24 @@ public static class ReportProposalErrors
     public static Error Busy => Tool(
         BUSY, "other proposals of this request were being recorded at the same moment, so this one was not. Call again with the same arguments.");
 
+    public static Error WorkbookNotFound(string workbookId) => Tool(
+        WORKBOOK_NOT_FOUND, $"no output workbook (.xlsx or .xlsm) of this run has id {workbookId}. Take the id of an output workbook from the documents list and call again; an input document cannot be changed.");
+
+    public static Error WorkbookBaseChanged => Tool(
+        WORKBOOK_BASE_CHANGED, "the workbook changed after it was staged, or baseSha256 is not its sha256 in docs/manifest.json. Tell the analyst the workbook changed, and propose nothing more for it in this request.");
+
+    public static Error WorkbookUnreadable => Tool(
+        WORKBOOK_UNREADABLE, "the platform could not read the stored workbook to compare it. Tell the analyst the workbook cannot be changed now, and propose nothing more for it in this request.");
+
+    public static Error QuotingParagraphNotFound(string paragraphId) => Tool(
+        QUOTING_PARAGRAPH_NOT_FOUND, $"paragraphIds names {paragraphId}, which is not a paragraph of kind Paragraph in this report. Take the ids from report.json and call again.");
+
+    public static Error CellsLeftOut(string workbook, IReadOnlyList<string> cells) => Tool(
+        CELLS_LEFT_OUT, $"the draft's change of {Shortened(workbook)} already lists {ReportWorkbookProposal.Named(cells)}, and this call leaves that out, so nothing was recorded. Make each change of draft.md in your copy too and list its cell, or name it in withdrawnCells when the analyst no longer wants it.");
+
+    public static Error CellsNotInDraft(string workbook, IReadOnlyList<string> cells) => Tool(
+        CELLS_NOT_IN_DRAFT, $"withdrawnCells names {ReportWorkbookProposal.Named(cells)}, which the draft does not change in {Shortened(workbook)}, so nothing was recorded. Name only cells that draft.md lists for this workbook, or leave withdrawnCells out, and call again.");
+
     public static Error SetClosed => Tool(
         SET_CLOSED, "the draft this request adds to is no longer open: the analyst accepted, discarded or changed it. Tell the analyst, and propose nothing more in this request.");
 
@@ -105,6 +134,18 @@ public static class ReportProposalErrors
     public static Error ParagraphChanged(string? name) => Error.Conflict(
         SET_CHANGED_CODE,
         string.IsNullOrWhiteSpace(name) ? CHANGED_SINCE_PROPOSED : string.Format(CultureInfo.InvariantCulture, PARAGRAPH_CHANGED, name));
+
+    /// <summary>The change was recorded before the check of new text refused what it holds. The draft stays open, so Inia can replace it.</summary>
+    public static Error TextNotAllowed(string? name, IReadOnlyList<ReportHtmlProblem> problems)
+    {
+        string paragraph = string.IsNullOrWhiteSpace(name) ? "(no title)" : name;
+        ReportHtmlProblem first = problems[0];
+        return Error.Conflict(
+            SET_CHANGED_CODE,
+            first.Kind is ReportHtml.TEXT_TOO_LONG or ReportHtml.TEXT_TOO_DEEP
+                ? string.Format(CultureInfo.InvariantCulture, TEXT_NOT_READ, paragraph, first.What)
+                : string.Format(CultureInfo.InvariantCulture, TEXT_NOT_ALLOWED, paragraph));
+    }
 
     public static Error SetRevised => Error.Conflict(
         SET_REVISED_CODE, "Inia added to these changes after you opened them, so nothing was accepted. Open the conversation again, review the changes, then accept.");
@@ -153,8 +194,15 @@ public static class ReportProposalErrors
     public static Error SetNeedsConfirmation => Error.Validation(
         SET_NEEDS_CONFIRMATION_CODE, "These changes carry a warning at the top. Read it, then accept again and confirm.");
 
+    /// <summary>A workbook's name, cut so a refusal that also names cells stays short.</summary>
+    private static string Shortened(string workbook)
+    {
+        return workbook.Length <= MAX_WORKBOOK_NAME ? workbook : workbook[..(MAX_WORKBOOK_NAME - ELLIPSIS.Length)] + ELLIPSIS;
+    }
+
+    /// <summary>A refusal for Inia, on one line whatever the workbook and cell names in it hold.</summary>
     private static Error Tool(string code, string problemAndNextStep)
     {
-        return Error.Validation(code, $"{code}: {problemAndNextStep}");
+        return Error.Validation(code, $"{code}: {ReportPromptText.OneLine(problemAndNextStep)}");
     }
 }

@@ -277,6 +277,9 @@ There is **no** `/block-templates` or `/template-categories` endpoint. Both were
 | `DELETE` | `/workflow-reports/{id}/paragraphs/{paragraphId}` | Delete a report paragraph |
 | `GET` | `/workflow-reports/{id}/paragraphs/{paragraphId}/versions` | A report paragraph's History: every version of its text, newest first, with what made each, who and when (any reader; org-scoped) |
 | `POST` | `/workflow-reports/{id}/paragraphs/{paragraphId}/versions/{number}/restore` | Make an earlier version of a report paragraph its current text, as a new version; 409 when the text changed since the base sent (any analyst; org-scoped) |
+| `GET` | `/workflow-reports/{id}/workbooks/{fileId}/versions` | Every version of an output workbook of a report, newest first, with what made each, who, when, the cells it changed and its files (any reader; org-scoped) |
+| `GET` | `/workflow-reports/{id}/workbooks/{fileId}/preview` | The sheets of an output workbook around the cells that differ from another version of it, or from the file Inia proposed for it, as the workbook shows them; 409 when a file cannot be read (any reader; org-scoped) |
+| `POST` | `/workflow-reports/{id}/workbooks/{fileId}/versions/{number}/restore` | Make an earlier version of an output workbook current again, as a new version; 409 when the workbook got a newer version than the one sent (any analyst; org-scoped) |
 | `DELETE` | `/workflow-reports/{id}` | Delete a report |
 | `GET` | `/workflow-reports/{id}/export/{format}` | Export a report (e.g. DOCX) |
 | `POST` | `/workflow-reports/{reportId}/feedback` | Leave feedback on a report (optionally quoting selected text) |
@@ -290,7 +293,7 @@ There is **no** `/block-templates` or `/template-categories` endpoint. Both were
 | `POST` | `/workflow-reports/{id}/conversations/{conversationId}/messages/{messageId}/cancel` | Stop the caller's own message to Inia that waits or runs (its sender only; the caller's own conversation) |
 | `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/accept` | Accept a set of Inia's proposed changes whole, or 409 when the report changed since (the request's sender; org-scoped) |
 | `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/discard` | Discard a set of Inia's proposed changes (the request's sender; org-scoped) |
-| `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/restore` | Undo an accepted set of Inia's changes, or 409 when a paragraph changed after the Accept (the request's sender; org-scoped) |
+| `POST` | `/workflow-reports/{id}/proposal-sets/{setId}/restore` | Undo an accepted set of Inia's changes, or 409 when a paragraph or workbook changed after the Accept (the request's sender; org-scoped) |
 | `GET` | `/workflow-types/{workflowTypeId}/feedback` | Every organization's feedback on a workflow type, paged (SuperAdmin only; crosses the tenant boundary by design) |
 | `GET` | `/token-usage` | Token consumption metrics (Admin, SuperAdmin, Operator) |
 | `GET` | `/token-usage/me` | Current user's token usage |

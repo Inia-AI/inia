@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createI18n } from 'vue-i18n'
 import API from '@/api'
 import { EN } from '@/assets/locales/en'
-import type { ReportConversation, ReportConversationSummary, ReportTurn } from '@/api/reportConversation/schema'
+import type { ReportConversation, ReportConversationSummary, ReportProposalItem, ReportTurn } from '@/api/reportConversation/schema'
 import { TURN_POLL_INTERVAL_MS } from '@/api/reportConversation'
 import { answerService, type Answer, type Sent } from '@/test/helpers/answerService'
 import { clearAuthToken, setAuthToken } from '@/test/helpers/jwt'
@@ -14,6 +14,7 @@ import { sourceOf } from '@/test/helpers/sourceFiles'
 import { retryUnlessClientError } from '@/lib/queryRetry'
 import { PAGE_PREVIEW_EVENT, type PagePreviewEventDetail } from '@/utils/pagePreviewEvents'
 import type { IniaDraft, IniaPlace } from '@/lib/iniaWorkspace'
+import { INIA_REVIEW_KEY, type IniaReview, type ProposalSetEntry } from '@/lib/proposalSets'
 import IniaPanel from './IniaPanel.vue'
 
 const ME = 'user-1'
@@ -70,6 +71,19 @@ let onPost: (request: Sent) => Answer
 let sent: Sent[]
 let wrapper: VueWrapper | null = null
 let draft: IniaDraft
+const changes = shallowRef<ProposalSetEntry | null>(null)
+const review: IniaReview = {
+  executionId: 'exec-1',
+  conversationId: () => 'c-1',
+  changeAt: () => null,
+  entryOf: () => changes.value,
+  currentContentOf: () => null,
+  goToParagraph: () => {},
+  draft: () => changes.value,
+  changeView: () => 'changes',
+  unreadOf: () => null,
+  readAgain: async () => {},
+}
 
 const answer = (request: Sent): Answer => {
   if (request.method === 'GET' && request.url === CONVERSATION_URL) {
@@ -90,6 +104,7 @@ const mountPanel = async (place: IniaPlace | null = null, placeLabel: string | n
     attachTo: document.body,
     props: { executionId: 'exec-1', draft, placeLabel },
     global: {
+      provide: { [INIA_REVIEW_KEY as symbol]: review },
       plugins: [
         [VueQueryPlugin, { queryClient: new QueryClient({ defaultOptions: { queries: { retry: retryUnlessClientError, retryDelay: 0 } } }) }],
         createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false }),
@@ -146,6 +161,7 @@ describe('IniaPanel', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
+    changes.value = null
     clearAuthToken()
     vi.useRealTimers()
   })
@@ -579,7 +595,7 @@ describe('IniaPanel', () => {
     expect(JSON.parse(answer.attributes('data-citations')!)).toEqual([
       {
         id: marker.attributes('id'),
-        sources: [{ type: 'Document', citedText: quote, documentId: 'doc-1', documentName: 'Calder_AR_31_3_26.pdf', pageId: 'page-52', pageNumber: 52, filePageNumber: 52 }],
+        sources: [{ type: 'Document', citedText: quote, documentId: 'doc-1', documentName: 'Calder_AR_31_3_26.pdf', pageId: 'page-52', pageNumber: 52 }],
       },
     ])
     await vi.waitFor(() => expect(marker.attributes('role')).toBe('button'))
@@ -1094,6 +1110,44 @@ describe('IniaPanel', () => {
 
     expect(focused.map(rule => rule.declarations.get('border-color'))).toEqual(['var(--ring)'])
     expect(focused.some(rule => rule.declarations.has('box-shadow'))).toBe(false)
+  })
+
+  describe('while the view of a workbook change is open', () => {
+    const LEFT = 'The change to Example spread.xlsx is no longer waiting for your decision, so its view closed. The conversation shows what happened to it.'
+    const paragraph: ReportProposalItem = { id: 'item-1', kind: 'paragraph', paragraphId: 'p-net', section: 'Capital Adequacy', subheading: 'Net capital', oldText: '<p>It was $421.6m.</p>', newText: '<p>It was $412.6m.</p>', explanation: '', sources: [] }
+    const spread: ReportProposalItem = {
+      ...paragraph,
+      id: 'item-2',
+      kind: 'workbook',
+      paragraphId: '',
+      workbook: { documentId: 'wb-1', name: 'Example spread.xlsx', paragraphIds: [], checked: true, passed: true, recalculated: true, pendingDocumentId: 'wb-2', cells: [{ cell: 'Inputs!B7', oldValue: '100', newValue: '120' }], movedResultCount: 0, movedResults: [], keptCells: [] },
+    }
+    const entryWith = (version: string, ...items: ReportProposalItem[]): ProposalSetEntry => ({
+      set: { id: 'set-1', state: 'open', staleReason: null, version, summary: '', items },
+      request: { turnId: 'turn-1', message: 'Set it to 120.', place: null },
+      cardTurnId: 'turn-1',
+      incomplete: false,
+      working: false,
+    })
+
+    it.each([
+      ['its change leaves the draft', () => entryWith('v2', paragraph)],
+      ['the draft was decided elsewhere', () => null],
+    ])('gives focus to the message box when %s and the view closes', async (_name, next) => {
+      changes.value = entryWith('v1', paragraph, spread)
+      await mountPanel()
+      await wrapper!.get('[data-testid="workbook-card"] button').trigger('click')
+      await flushPromises()
+      expect(document.querySelector('[data-testid="workbook-changes"]')!.contains(document.activeElement)).toBe(true)
+
+      changes.value = next()
+      await flushPromises()
+      await new Promise(resolve => setTimeout(resolve))
+
+      expect(document.querySelector('[data-testid="workbook-changes"]')).toBeNull()
+      expect(problem().text()).toBe(LEFT)
+      expect(document.activeElement).toBe(box().element)
+    })
   })
 })
 

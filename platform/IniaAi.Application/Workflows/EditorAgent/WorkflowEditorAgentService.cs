@@ -1733,7 +1733,7 @@ public sealed class WorkflowEditorAgentService : IWorkflowEditorAgentService, ID
             turn.Id,
             turn.Number,
             turn.UserMessage,
-            turn.AnswerMarkdown,
+            turn.Status.IsInFlight() ? null : turn.AnswerMarkdown,
             turn.Status,
             turn.ModelId,
             turn.CostUsd,

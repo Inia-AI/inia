@@ -19,12 +19,16 @@ namespace IniaAi.Core.Tests.Workflows;
 /// <summary>
 /// An AI block the model refuses fails as refused, names the category where the run lists failed
 /// blocks, still records the tokens it spent, and hands its dependants no data, never the
-/// refusal text.
+/// refusal text. A <c>reasoning_extraction</c> refusal is asked once more first, because the
+/// provider's filter stops an ordinary request now and then and lets the same request through.
 /// </summary>
 public sealed class ModelRefusalBlockTests : IClassFixture<WorkflowsFixture<ModelRefusalBlockTests>>, IDisposable
 {
     private const string ORGANIZATION_ID = "refusal-org";
     private const string REFUSED_PROMPT = "Extract the cash balance. Give your reasoning in <reasoning> tags.";
+    private const string REFUSED_ONCE_PROMPT = "Extract the cash balance of the fund.";
+    private const string REFUSED_FOR_CYBER_PROMPT = "Extract the cash balance from the exploit report.";
+    private const string WRITTEN_REFUSAL_PROMPT = "Extract the holder's name from this card.";
     private const string ANSWERED_PROMPT = "Extract the revenue.";
     private const string REFUSED_TAG = "cash";
     private const string ANSWERED_TAG = "revenue";
@@ -35,18 +39,18 @@ public sealed class ModelRefusalBlockTests : IClassFixture<WorkflowsFixture<Mode
     private readonly IUserDataUnitOfWork _userData;
     private readonly WorkflowHandler _workflowHandler;
     private readonly TestTokenUsageService _tokenUsage;
+    private readonly ScriptedChatConnector _model;
+    private int _timesRefusedOnce;
 
     public ModelRefusalBlockTests(WorkflowsFixture<ModelRefusalBlockTests> fixture, ITestOutputHelper output)
     {
-        var model = new ScriptedChatConnector(
-            call => call.Text.Contains("card", StringComparison.Ordinal) ? WRITTEN_REFUSAL : "<answer>1,200</answer>",
-            call => call.Text.Contains("<reasoning>", StringComparison.Ordinal)
-                ? new ModelRefusal("reasoning_extraction", null, "msg_refused", "us.anthropic.claude-sonnet-5-5")
-                : null);
+        _model = new ScriptedChatConnector(
+            call => call.Text.Contains(WRITTEN_REFUSAL_PROMPT, StringComparison.Ordinal) ? WRITTEN_REFUSAL : "<answer>1,200</answer>",
+            Refuse);
 
         _serviceProvider = fixture.BuildTestServiceProvider(
             output,
-            services => services.AddSingleton<IChatConnector>(model));
+            services => services.AddSingleton<IChatConnector>(_model));
         _workflowHandler = _serviceProvider.GetRequiredService<WorkflowHandler>();
         _scope = _serviceProvider.GetRequiredService<IServiceScopeFactory>().CreateScope();
         _userData = _scope.ServiceProvider.GetRequiredService<IUserDataUnitOfWork>();
@@ -86,21 +90,58 @@ public sealed class ModelRefusalBlockTests : IClassFixture<WorkflowsFixture<Mode
     }
 
     [Fact]
-    public async Task ARefusedBlock_StillRecordsTheTokensItSpent()
+    public async Task ARefusedBlock_StillRecordsTheTokensOfBothCalls()
     {
         (Workflow workflow, Block template, _, _) = BuildWorkflow(REFUSED_PROMPT);
 
         Block refused = (await RunAsync(workflow))[template.Name];
 
-        LlmUsageRecord record = Assert.Single(_tokenUsage.LlmRecords, usage => usage.BlockId == refused.Id);
-        Assert.Equal(UsageType.LlmBlockExecution, record.UsageType);
-        Assert.Contains(record.Components, component => component.ComponentType == PricingComponentType.Input && component.Units > 0);
+        Assert.Equal(2, CallsWith(REFUSED_PROMPT));
+        List<LlmUsageRecord> records = [.. _tokenUsage.LlmRecords.Where(usage => usage.BlockId == refused.Id)];
+        Assert.Equal(2, records.Count);
+        Assert.All(records, static record =>
+        {
+            Assert.Equal(UsageType.LlmBlockExecution, record.UsageType);
+            Assert.Contains(record.Components, component => component.ComponentType == PricingComponentType.Input && component.Units > 0);
+        });
+    }
+
+    [Fact]
+    public async Task ABlockRefusedOnce_IsAskedAgain_AndCompletes()
+    {
+        (Workflow workflow, Block template, Block dependantTemplate, _) = BuildWorkflow(REFUSED_ONCE_PROMPT);
+
+        Dictionary<string, Block> blocks = await RunAsync(workflow);
+        Block answered = blocks[template.Name];
+
+        Assert.Equal(ExecutionStatus.Completed, answered.ExecutionState?.Status);
+        Assert.Equal(2, CallsWith(REFUSED_ONCE_PROMPT));
+        Assert.Equal(2, _tokenUsage.LlmRecords.Count(usage => usage.BlockId == answered.Id));
+        Assert.Contains("Cash: <answer>1,200</answer>", blocks[dependantTemplate.Name].BlockResponse?.RawResponse);
+        WorkflowExecutionLog log = Assert.Single(await LogsAsync(), row => row.BlockName == answered.Name);
+        Assert.Equal(BlockExecutionStatus.Completed, log.Status);
+        Assert.Null(log.RefusalCategory);
+    }
+
+    [Theory]
+    [InlineData(REFUSED_FOR_CYBER_PROMPT, "cyber")]
+    [InlineData(WRITTEN_REFUSAL_PROMPT, ModelRefusal.WRITTEN_CATEGORY)]
+    public async Task AnyOtherRefusal_FailsTheBlock_AfterOneCall(string prompt, string category)
+    {
+        (Workflow workflow, Block template, _, _) = BuildWorkflow(prompt);
+
+        Block refused = (await RunAsync(workflow))[template.Name];
+
+        Assert.Equal(ExecutionStatus.Failed, refused.ExecutionState?.Status);
+        Assert.Equal(1, CallsWith(prompt));
+        WorkflowExecutionLog log = Assert.Single(await LogsAsync(), row => row.BlockName == refused.Name);
+        Assert.Equal(category, log.RefusalCategory);
     }
 
     [Fact]
     public async Task AWrittenRefusal_FailsTheBlockAsRefused()
     {
-        (Workflow workflow, Block refusedTemplate, Block dependantTemplate, _) = BuildWorkflow("Extract the holder's name from this card.");
+        (Workflow workflow, Block refusedTemplate, Block dependantTemplate, _) = BuildWorkflow(WRITTEN_REFUSAL_PROMPT);
 
         Dictionary<string, Block> blocks = await RunAsync(workflow);
         Block refused = blocks[refusedTemplate.Name];
@@ -128,6 +169,29 @@ public sealed class ModelRefusalBlockTests : IClassFixture<WorkflowsFixture<Mode
     public void Dispose()
     {
         _scope.Dispose();
+    }
+
+    private ModelRefusal? Refuse(ScriptedModelCall call)
+    {
+        if (call.Text.Contains(REFUSED_FOR_CYBER_PROMPT, StringComparison.Ordinal))
+        {
+            return Refusal("cyber");
+        }
+
+        bool isRefused = call.Text.Contains(REFUSED_PROMPT, StringComparison.Ordinal)
+            || (call.Text.Contains(REFUSED_ONCE_PROMPT, StringComparison.Ordinal) && Interlocked.Increment(ref _timesRefusedOnce) == 1);
+
+        return isRefused ? Refusal("reasoning_extraction") : null;
+    }
+
+    private static ModelRefusal Refusal(string category)
+    {
+        return new ModelRefusal(category, null, "msg_refused", "us.anthropic.claude-sonnet-5-5");
+    }
+
+    private int CallsWith(string prompt)
+    {
+        return _model.Calls.Count(call => call.Text.Contains(prompt, StringComparison.Ordinal));
     }
 
     private static (Workflow Workflow, Block Refused, Block Dependant, Block Answered) BuildWorkflow(string refusedPrompt)

@@ -21,6 +21,8 @@ export const WORKFLOW_REPORT_QUERY_KEYS = {
   dataOutputs: 'workflow-report-data-outputs',
   feedback: 'workflow-report-feedback',
   paragraphVersions: 'workflow-report-paragraph-versions',
+  workbookVersions: 'workflow-report-workbook-versions',
+  workbookPreview: 'workflow-report-workbook-preview',
   conversation: 'workflow-report-conversation',
 } as const
 
@@ -115,6 +117,44 @@ export default class {
           queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.sections] }),
           queryClient.invalidateQueries({ queryKey: [WORKFLOW_REPORT_QUERY_KEYS.conversation, id] }),
         ]),
+    })
+  }
+
+  useGetWorkbookVersions(id: string, fileId: MaybeRefOrGetter<string | null>, enabled: MaybeRefOrGetter<boolean> = true) {
+    return useQuery({
+      queryKey: computed(() => [WORKFLOW_REPORT_QUERY_KEYS.workbookVersions, id, toValue(fileId)]),
+      queryFn: () => this.service.getWorkbookVersions(id, toValue(fileId)!),
+      enabled: computed(() => toValue(enabled) && !!toValue(fileId)),
+      retry: false,
+    })
+  }
+
+  /** Two stored files never change, so a preview read once stays good while the page is open. */
+  useGetWorkbookPreview(id: string, fileId: MaybeRefOrGetter<string>, changedFileId: MaybeRefOrGetter<string | null>, enabled: MaybeRefOrGetter<boolean> = true) {
+    return useQuery({
+      queryKey: computed(() => [WORKFLOW_REPORT_QUERY_KEYS.workbookPreview, id, toValue(fileId), toValue(changedFileId)]),
+      queryFn: () => this.service.getWorkbookPreview(id, toValue(fileId), toValue(changedFileId)!),
+      enabled: computed(() => toValue(enabled) && !!toValue(changedFileId)),
+      staleTime: Infinity,
+      retry: false,
+    })
+  }
+
+  useRestoreWorkbookVersion() {
+    const queryClient = useQueryClient()
+
+    return useMutation({
+      mutationFn: ({ id, fileId, number, currentVersion }: { id: string; fileId: string; number: number; currentVersion: number }) =>
+        this.service.restoreWorkbookVersion(id, fileId, number, currentVersion),
+      onSettled: (_data, _error, { id }) =>
+        Promise.all(
+          [
+            WORKFLOW_REPORT_QUERY_KEYS.workbookVersions,
+            WORKFLOW_REPORT_QUERY_KEYS.reports,
+            WORKFLOW_REPORT_QUERY_KEYS.sections,
+            WORKFLOW_REPORT_QUERY_KEYS.conversation,
+          ].map(key => queryClient.invalidateQueries({ queryKey: [key, id] })),
+        ),
     })
   }
 

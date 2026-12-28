@@ -205,11 +205,11 @@ Fields only this endpoint fills (`WorkflowExecutionDto`):
 
 - `agentActivity` is the live activity of the execution's Agent blocks, one entry per run the process's live feed holds; null once no entry is held. A settled block's record is the [agent-activity digest](workflow-executions.md#run-evidence).
 - `workflowActivity` is the plain-language activity of a running classic workflow, from its version's cached activity script; null unless the execution is running and its template version carries a script.
-- `nextWorkflows` lists the workflows a finished run leads to: the current workflow of each workflow type that has an input [made by](../../guides/workflows/document-classes.md) this run's workflow type and that the organization can run. A user who chose which report types to see gets only those. Each entry has `workflowId` (the workflow a new run names), `workflowTypeId`, `workflowTypeName`, `creditCost` (null in the open build) and `documents`: the run's documents to attach by id, each with `fileId`, `name`, `extension` and `documentClass`, the class of the next workflow it goes to. The documents are the run's output that the input names, only the workbook where the run made the output as a workbook and in another format too, then the run's inputs whose class key the next workflow also has as an input. A deleted document and a document a stage took out of the run are left out, and a workflow whose output is gone from the run is not listed. The list is empty when the run leads nowhere, and null for a run that is not `Draft` or `Confirmed`.
+- `nextWorkflows` lists the workflows a finished run leads to: the current workflow of each workflow type that has an input [made by](../../guides/workflows/document-classes.md) this run's workflow type and that the organization can run. A user who chose which report types to see gets only those. Each entry has `workflowId` (the workflow a new run names), `workflowTypeId`, `workflowTypeName`, `creditCost` (null in the open build) and `documents`: the run's documents to attach by id, each with `fileId`, `name`, `extension` and `documentClass`, the class of the next workflow it goes to. The documents are the run's output that the input names, only the workbook where the run made the output as a workbook and in another format too, then the run's inputs whose class key the next workflow also has as an input. A deleted document, a document a stage took out of the run and an earlier version of an output workbook (with its Word copy) are left out, so a workbook Inia changed goes on as its current version only ([List a Workbook's Versions](#list-a-workbooks-versions)), and a workflow whose output is gone from the run is not listed. The list is empty when the run leads nowhere, and null for a run that is not `Draft` or `Confirmed`.
 - `intakeSkippedFiles` is filled only on the [submit](submit-workflow-execution.md) response; here it is null, and the durable record is the `Skipped` rows of the execution's logs.
 
 
-`workflowExecutionDocuments` is the run's input. An entry with `isDeleted: true` is a document deleted after the run read it: the entry keeps the document's name, the file can no longer be opened or downloaded, and the entry leaves the list when the deleted record is purged ([After a delete](documents.md#after-a-delete)). `excludedDocuments` holds the documents the caller sent that a stage took out of the run before processing them; the open build has no such stage, so the list stays empty. Each entry carries `excludedAt` and `exclusionReason`, one of `Unreadable`, `NotExpectedDocument` or `NotNeeded`; a document appears in exactly one of the two lists, so a caller can tell a document that was never sent from one that was sent and dropped. The same drop is a `Skipped` row in the execution's logs, under the section `Document intake`, with the document id in `replacementTag`. Both document fields are populated on this endpoint only.
+`workflowExecutionDocuments` is the run's input. An entry with `isDeleted: true` is a document deleted after the run read it: the entry keeps the document's name, the file can no longer be opened or downloaded, and the entry leaves the list when the deleted record is purged ([After a delete](documents.md#after-a-delete)). `excludedDocuments` holds the documents the caller sent that a stage took out of the run before processing them; the open build has no such stage, so the list stays empty. Each entry carries `excludedAt` and `exclusionReason`, one of `Unreadable`, `NotExpectedDocument` or `NotNeeded`; a document appears in exactly one of the two lists, so a caller can tell a document that was never sent from one that was sent and dropped. The one exception is an earlier version of an output workbook and its Word copy, which an accepted set of Inia's, an Undo or a restore replaced: it is in neither list, and the workbook's versions read lists it. An output workbook carries `workbookVersion`, the number of its current version, and `workbookVersions`, every version oldest first, each with `number` and `fileId`; both are null for any other document. The same drop is a `Skipped` row in the execution's logs, under the section `Document intake`, with the document id in `replacementTag`. Both document fields are populated on this endpoint only.
 
 
 > [!WARNING]
@@ -521,7 +521,7 @@ add no version. Revisions are only ever appended, so a version keeps its number.
 | `content` | The paragraph's text in this version |
 | `request` | For `accept`, the analyst's request to Inia that led to the set |
 | `restoredVersion` | For `restore`, the number of the version it made current |
-| `figureNotice` | For `restore`, one sentence naming the places that still state a figure the restore replaced; `null` when none does or for any other kind |
+| `figureNotice` | For `restore`, one sentence naming the places that still show a figure the restore replaced; `null` when none does or for any other kind |
 | `current` | `true` for the newest version, the paragraph's current text |
 
 Version 1 is `original`, the run's text, only when the paragraph was written after its
@@ -560,6 +560,124 @@ Who may call it is as for a hand edit: any analyst of the organization.
 | 404 | `ReportParagraph.Removed` | The paragraph was removed ("This paragraph was removed, so nothing was restored. Open the report again to see its paragraphs.") |
 | 404 | `ReportParagraph.VersionNotFound` | No such version ("This version is not in the paragraph's history. Open History again to see its versions.") |
 | 409 | `ReportParagraph.Changed` | The text changed after the base sent ("This paragraph changed after you opened its history, so nothing was restored. Read the newest version, then restore again if you still want to."); the body carries the current `baseSha256` |
+
+### List a Workbook's Versions
+
+```http
+GET /api/v{version}/workflow-reports/{id}/workbooks/{fileId}/versions
+```
+
+Every version of an output workbook of the run, newest first. `fileId` names the workbook by any of
+its versions' files. Version 1 is the workbook the run made, and each accepted set of Inia's that
+changed it, each Undo of one and each restore adds the next version
+([Workbook versions](../../features/report-agent.md#workbook-versions)). No version is ever deleted. The
+newest is the current version: the only one the run's documents, the report's document lists and
+`nextWorkflows` hold.
+
+| Field | Description |
+|---|---|
+| `number` | The version's number |
+| `kind` | `original` for version 1, then `accept`, `undo` or `restore` |
+| `by` | The name of the user who made it; `null` for version 1 or a user no longer found |
+| `at` | When it was made (UTC); for version 1, when the run stored the workbook |
+| `fileId` | The version's file, which `GET /api/v1/files/{fileId}` downloads |
+| `wordFileId` | The version's Word copy, which the same route downloads; `null` when the run made none |
+| `request` | For `accept`, the analyst's request to Inia that led to the set |
+| `explanation` | For `accept`, Inia's explanation of the workbook change |
+| `restoredVersion` | For `restore`, the number of the version it made current |
+| `cells[]` | The input cells this version changed from the version before: `cell`, `oldValue`, `oldFormula`, `newValue`, `newFormula`, and, null for a version made before the platform kept them, `oldShown` and `newShown` (the values as the cell shows them, such as `2%`), `row` (the label of its row) and `column` (the heading of its column); empty for version 1 |
+| `current` | `true` for the newest version |
+
+**Response**: **200** with the list; **403** when the report's content is hidden; **404**
+(`ReportWorkbook.NotFound`) when the file is not an output workbook of this run of the caller's
+organization.
+
+### Preview a Workbook Change
+
+```http
+GET /api/v{version}/workflow-reports/{id}/workbooks/{fileId}/preview?changedFileId={changedFileId}
+```
+
+What differs between two files of an output workbook, as its sheets show it. `fileId` is the file
+before: a version of the workbook. `changedFileId` is the file after: the file Inia proposed for
+that version (`pendingDocumentId`), or another version of the same workbook. The answer is a
+read-only window of each sheet that differs, with the values as the cells of the later file show
+them. The files are read on each call, and nothing is stored.
+
+| Field | Description |
+|---|---|
+| `sheets[]` | Every worksheet in the workbook's order: `name`, `hidden`, `rightToLeft`, `edited` and `moved` (how many input cells differ and how many formula results the change moved, on the whole sheet), `unknown` (how many formula results may have moved or not, because the earlier file stores no result for them and no check lists every result that moved), `frozenRows` and `frozenColumns` (how many of the window's first rows and columns the workbook freezes), `columns[]`, `rows[]`, `merges[]` (such as `A1:D1`), `rowGaps[]` and `columnGaps[]`. A sheet with no difference has no rows, unless the draft lists a cell on it as one of its `keptCells` |
+| `sheets[].columns[]` | `index` (1 is column A), `width` in characters, and `hidden` |
+| `sheets[].rows[]` | `index`, `hidden`, and `cells[]`, the cells that hold something or have a look of their own |
+| `sheets[].rows[].cells[]` | `column`, `shown` (the value as the cell shows it; absent for an empty cell and for a formula with no stored result), `formula` without its equals sign, `mark` (`edited` for an input that differs, `moved` for the same formula with another result: see [below](#which-results-are-marked)), `wasShown` and, on an edited cell, `wasFormula` (the value and the formula before), `isNumber`, and `style`, the place of its look in `styles` |
+| `sheets[].rowGaps[]`, `sheets[].columnGaps[]` | The rows or columns left out: `first`, `last`, `edited` and `moved` (what differs on them), and `hidden` when the workbook itself hides all of them |
+| `styles[]` | `bold`, `fill` (`#RRGGBB`), `align`, `wrap`, `indent`, `lineAbove`, `lineBelow`. Conditional formats are not read |
+
+A cell or a style leaves out each property that has no value. The window holds the changed cells
+first, then the results the draft lists as `keyResults` and the first ten cells it lists as
+`keptCells`, with the rows and columns beside them, the headings and the row labels. It is bounded:
+80 rows and 30 columns a sheet, hidden ones included, 10 sheets with rows, 1,000 characters in a cell,
+and 1,000,000 characters of values and formulas in all, the earlier ones included. A sheet that reaches
+the last bound ends there, and `rowGaps[]` counts what the rest holds. A sheet past a bound has no rows,
+and still carries its counts.
+
+#### Which Results Are Marked
+
+The check of the draft that proposed `changedFileId` from `fileId` decides, before the draft is accepted
+and after. When the platform recalculated that file and the check lists every result that moved, only
+those results are `moved`. A result that the two files store differently for another reason, such as the
+days since today's date, has no mark. When the check did not recalculate the file or listed only part of
+the results, every result the two files store differently is `moved`. The same holds for two versions
+that no single draft leads between, such as the first and the third, or a version and the one an Undo
+made.
+
+`wasShown` is the value before that the check gives, which is the one the draft lists in `cells[]` and
+`movedResults[]`, and not an out-of-date result the earlier file stores. For a cell the check does not
+list it is the stored value. A result the earlier file stores no value for, and that the check does not
+list, has no mark. `unknown` counts such results when the check does not list every result that moved. When
+it does, they did not move, or the recalculation could not calculate them and the draft names them in
+`keptCells`, and `unknown` is 0.
+
+A preview reads both files in full, so one container prepares
+`PlatformSettings:ReportAgent:MaxWorkbookPreviewsAtOnce` of them at once, 2 unless set otherwise. A
+request over that waits up to 15 seconds, then gets the 503 below. The platform keeps no preview: the web
+app keeps each answer while its page is open.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | validation | `changedFileId` is missing or is the same file as `fileId` ("A preview compares two files of one workbook. Name another file than the first.") |
+| 403 | | The report's content is hidden |
+| 404 | `ReportWorkbook.NotFound` | `fileId` is not an output workbook of this run of the caller's organization, or `changedFileId` is neither a version of it nor a file proposed for it ("This workbook is not an output of the report. Open the report again to see its workbooks.") |
+| 409 | `ReportWorkbook.NoPreview` | A file cannot be read as a workbook ("The platform could not read the workbook to show a preview of it. Download the workbook and open it in Excel.") |
+| 503 | `ReportWorkbook.PreviewBusy` | Other previews took every place for 15 seconds ("The platform is preparing as many workbook previews as it can at once. Try again in a few seconds."). `Retry-After` is 5 |
+
+### Restore a Workbook Version
+
+```http
+POST /api/v{version}/workflow-reports/{id}/workbooks/{fileId}/versions/{number}/restore
+```
+
+```json
+{ "currentVersion": 3 }
+```
+
+The body is optional: an empty body, or `{}`, restores without the check.
+
+Makes version `number` the workbook's next version and answers **204**. In one transaction the
+current version and its Word copy leave the run's documents with the reason `ReplacedByEdit`, and
+the restored version's own file and Word copy come back, so the next workflows take only the
+restored file. No file is copied and nothing is deleted. An open set of Inia's that changes the
+workbook goes stale with `staleReason` `restore`. Restoring the current version writes nothing and
+answers 204. `currentVersion`, the version the analyst saw as current, refuses the restore when the
+workbook got a newer version since. Who may call it: any analyst of the organization.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | validation | `number` is below 1 ("There is no version 0 of a workbook. Open its versions again and choose a version from the list.") |
+| 403 | | The report's content is hidden |
+| 404 | `ReportWorkbook.NotFound` | The file is not an output workbook of this run of the caller's organization ("This workbook is not an output of the report. Open the report again to see its workbooks.") |
+| 404 | `ReportWorkbook.VersionNotFound` | No such version ("This version is not among the workbook's versions. Open its versions again to see them.") |
+| 409 | `ReportWorkbook.Changed` | The workbook got a newer version than `currentVersion` ("The workbook changed after you opened its versions, so nothing was restored. Open its versions again, then restore if you still want to."), or the version's file was deleted ("This version of the workbook can no longer be opened, so nothing was restored. Choose another version.") |
 
 ### Export Report
 
@@ -869,10 +987,11 @@ A set (`ReportProposalSetDto`):
 | `staleReason` | Why a stale set can no longer be accepted: `handEdit` (a hand edit or removal of one of its paragraphs), `restore`, `otherSet` (another set that changed one of its paragraphs was accepted), or `paragraphChanged` (an Accept found one of its paragraphs moved from the text the draft first changed); null unless stale |
 | `version` | Send it with Accept |
 | `summary` | What the set changes in a few words, such as `1 paragraph` |
-| `headlineWarning` | A warning Accept must confirm; null when there is none |
+| `headlineWarning` | A warning Accept must confirm: a moved outcome cell, an outcome cell that could not be confirmed, a moved cell that no changed cell feeds, or a workbook that could not be recalculated ([Headline warnings](../../features/report-agent.md#headline-warnings)); null when there is none |
 | `incomplete` | True when a message that wrote one of the changes failed or was stopped, so Accept refuses the set until a later message proposes those changes again |
-| `figureNotice` | One sentence naming the places in the report that still state a figure the set replaces, after Inia's extra round, leaving out a place Inia kept; it stays after Accept. After Undo, the places that still state a figure the Undo replaced. Null when no place does ([Figures a change replaces](../../features/report-agent.md#figures-a-change-replaces)) |
-| `items[]` | Each change in report order: `id`, `kind` (`paragraph`), `paragraphId`, `section`, `subheading`, `oldText` (the text when Inia proposed it), `newText`, `explanation`, and `sources[]`, one per figure the change adds: `figure`, `fromYou` (the analyst gave it in the conversation), or `document` and `page` |
+| `figureNotice` | A short plain text for the analyst: how many places of the report and cells of other workbooks still show a figure the set replaces after Inia's extra rounds, with one old figure, what to do next, and up to three places by name. It stays after Accept. The places where Inia left a long replaced number on purpose follow in a sentence of their own, then a workbook that could not be read. After Undo, the places that still show a figure the Undo replaced. While the set is open or accepted, one more sentence for each workbook that stores figures the [final recalculation](../../features/report-agent.md#the-final-recalculation) could not confirm, with their count and the first cells. Null when there is neither ([Figures a change replaces](../../features/report-agent.md#figures-a-change-replaces)) |
+| `items[]` | Each change in report order: `id`, `kind` (`paragraph` or `workbook`), `paragraphId`, `section`, `subheading`, `oldText` (the text when Inia proposed it), `newText`, `explanation`, `sources[]`, one per figure the change adds: `figure`, `fromYou` (the analyst gave it in the conversation), or `document` and `page`, and `workbook`. A workbook change, after the paragraph changes, has an empty `paragraphId`, a null `oldText`, an empty `newText`, and no sources |
+| `items[].workbook` | Null on a paragraph change. On a workbook change ([Workbook changes](../../features/report-agent.md#workbook-changes)): `documentId` and `name` (the output workbook), `paragraphIds` (the paragraphs Inia named as quoting it), `checked` (the platform checked Inia's file at the end of a round), `passed`, `recalculated` (the [final recalculation](../../features/report-agent.md#the-final-recalculation) gave a result; false when it was unavailable), `pendingDocumentId` (the checked file, which downloads through `GET /api/v1/files/{pendingDocumentId}`; null until a file passes), `cells[]` (each changed cell: `cell`, `oldValue`, `newValue`, `oldFormula`, `newFormula`, `oldShown` and `newShown`, the values as the cell shows them, such as `18.4%`, null for an empty cell, before a check, and for a change checked before the platform kept them; `row`, the label of the cell's row, such as `Revenue`: the leftmost text before the cell in its row, or the readable text after it when that is an internal key, null when the row has none; and `column`, the heading of its column, such as `FY2026`, null when the sheet gives no clear one; until a check, the cells Inia listed with no values; empty after a check that could not compare the file) `movedResults[]` (the first 200 other formula cells whose result changed, in the same shape, its formula in both formula fields) `movedResultCount` (how many results moved in all; more than the length of `movedResults` when some are not listed), `keyResults[]` (the moved results to read first, in the same shape: the outcome cells the template marks, then the rows whose label names a credit measure, such as debt service cover, a covenant, leverage or a rating, without a cell that shows only a symbol such as an arrow; they are read past the limit of `movedResults`, so one can be in both lists or only here), `beside[]` (up to three filled cells before each empty cell Inia filled, in its row: `cell`, `shown` and `column`) and `keptCells[]` (each cell the recalculation cannot calculate, which keeps the result it stores: `cell`, `value` as the cell shows it, and `calculated`, such as `#NAME?`) and `headline[]` (each line this workbook puts in the set's `headlineWarning`, one warning each, in the same words; empty when it puts none) |
 
 The gate's findings on a set join this model with the check gate.
 
@@ -887,11 +1006,17 @@ The gate's findings on a set join this model with the check gate.
 Only the analyst who sent the request that made the set may accept it; anyone else in the
 organization gets 404, as for a set that does not exist. Writes every change of the set, or none,
 and answers **204**. In one transaction it locks the set's
-paragraphs and then the set, and checks that the set is still open at `version`, holds only
-paragraph changes, that no message that adds to it still waits or runs, that every message that
+paragraphs and then the set, and checks that the set is still open at `version`, that no message that adds to it still waits or runs, that every message that
 wrote one of its changes completed, that a headline warning is
 confirmed, and that every paragraph still has the text the change was proposed against and the new
 text still passes the proposal check. It then writes each paragraph through the paragraph writer.
+A workbook change makes the file the platform checked the workbook's next version
+([Workbook versions](../../features/report-agent.md#workbook-versions)): the change must have passed its
+check, and the workbook must still be at the version the change was proposed against. The checked
+file becomes a run document with the replaced version's name, class and **Hide from report
+outputs** setting; the replaced version and its Word copy leave the run's documents with the
+reason `ReplacedByEdit`; and when the run made a Word copy of the workbook, a new one is made from
+the new version, with the organization's footer. The next workflows then take only the new file.
 Each write records a revision with the request of the message that last proposed that paragraph,
 Inia's explanation, a hash of the set as shown, and each figure's source (an analyst's figure with
 that message). When a paragraph no longer has the text the draft first changed, the set goes stale
@@ -904,13 +1029,16 @@ the same version again writes nothing and answers 204. `confirmed` is needed onl
 | Status | Code | When |
 |---|---|---|
 | 400 | validation | No `version` |
-| 400 | `ReportProposalSet.NeedsConfirmation` | The set has a headline warning and `confirmed` is false |
+| 400 | `ReportProposalSet.NeedsConfirmation` | The set has a headline warning, or a workbook change's own check carries one, and `confirmed` is false |
 | 404 | `ReportProposalSet.NotFound` | No such set on this report in the caller's organization, or another analyst sent the request that made it |
 | 409 | `ReportProposalSet.Changed` | "The report changed since this was proposed": a paragraph changed (the message names it by section and subheading, and the set goes stale) or was removed, or the set went stale; nothing is written |
 | 409 | `ReportProposalSet.Revised` | The set is open but Inia added to it after the analyst opened it (a later message joined the draft): open the conversation again, review, then accept |
 | 409 | `ReportProposalSet.Incomplete` | A message that wrote one of the set's changes failed or was stopped: the set stays open, to be discarded or asked again. A later message that proposes the same change again takes it over and clears the block |
 | 409 | `ReportProposalSet.InProgress` | A message that adds to the set still waits or runs |
-| 409 | `ReportProposalSet.HasWorkbook` | The set holds a workbook change, which Accept cannot write yet |
+| 409 | `ReportProposalSet.WorkbookNotChecked` | A workbook change did not pass the platform's check, or its checked file is gone: discard the set, or ask Inia again |
+| 409 | `ReportWorkbook.Busy` | The set or a workbook changed at the same moment as the Accept, between reading the checked file and the transaction: accept again |
+| 500 | | A workbook change's checked file could not be read from the file store: accept again in a moment |
+| 500 | `ReportWorkbook.WordCopyFailed` | The Word copy of a changed workbook could not be made from the new version |
 | 409 | `ReportProposalSet.Discarded` | The set was discarded |
 
 ### Discard a Set
@@ -935,13 +1063,14 @@ report and its Word and Markdown downloads hold the old text at once. Only the a
 request that made the set may undo it; anyone else gets 404. Undoing a restored set again writes
 nothing and answers 204. When another place still states a figure the Undo replaced, the set's
 `figureNotice` names it. A numerical citation whose marker the accepted text removed comes back with
-the old text.
+the old text. A workbook the set changed gets its version from before the Accept back as its next
+version, with that version's own file and Word copy.
 
 | Status | Code | When |
 |---|---|---|
 | 404 | `ReportProposalSet.NotFound` | No such set on this report in the caller's organization, or another analyst sent the request that made it |
 | 409 | `ReportProposalSet.NotAccepted` | The set is open, stale or discarded, so there is nothing to undo |
-| 409 | `ReportProposalSet.ChangedAfterAccept` | A paragraph changed after the Accept, or was removed ("was removed after these changes were accepted, so nothing was undone"); the message names it by section and subheading, and nothing is written |
+| 409 | `ReportProposalSet.ChangedAfterAccept` | A paragraph changed after the Accept, or was removed ("was removed after these changes were accepted, so nothing was undone"); the message names it by section and subheading, and nothing is written. Also when a workbook the set changed got a newer version after the Accept, named by its file name |
 
 ### Stop a Message
 
@@ -950,8 +1079,10 @@ the old text.
 Stops one of the caller's own messages that waits or runs, in the named conversation about the
 report, and answers **204**. What the message spent so far is recorded. A message that already
 ended is left as it is (204). A message that is not one of the caller's in that conversation about
-this report answers 404 (`AgentConversation.NotFound`), an admin's request included; one still
-starting on another server answers 409 (`AgentConversation.StartingElsewhere`).
+this report answers 404 (`AgentConversation.NotFound`), an admin's request included. One still
+starting on another server is stopped by that server as soon as its run has started (204). A server
+without an agent runtime answers 409 (`AgentConversation.StartingElsewhere`) for a message that runs
+on another server.
 
 ## Report Model
 

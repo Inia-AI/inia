@@ -16,6 +16,7 @@ using IniaAi.Core.AugmentedSearch.Exa.Interfaces;
 using IniaAi.Core.Rag;
 using IniaAi.Core.Services;
 using IniaAi.Core.Services.Abstraction;
+using IniaAi.Core.Services.MarketData;
 using IniaAi.Core.Services.Models;
 using IniaAi.Core.Workflows;
 using IniaAi.Core.Workflows.BlockExtensions;
@@ -118,7 +119,11 @@ public static class ApplicationServicesConfiguration
           .AddSingleton<IActingUser, ApiActingUser>()
           .AddSingleton<IWorkflowVariableValidationService, WorkflowVariableValidationService>()
           .AddMemoryCache()
-          .AddHttpClient<IExchangeRateService, ExchangeRateService>();
+          .AddHttpClient<IExchangeRateService, ExchangeRateService>()
+          .RemoveAllLoggers();
+        // Both lookup clients' request addresses carry a key and the looked-up currency or ticker,
+        // so neither writes a request log of its own.
+        _ = services.AddHttpClient<IMarketDataClient, FmpMarketDataClient>().RemoveAllLoggers();
 
         services.TryAddSingleton<ITenantAccessPolicy, MembershipTenantAccessPolicy>();
 

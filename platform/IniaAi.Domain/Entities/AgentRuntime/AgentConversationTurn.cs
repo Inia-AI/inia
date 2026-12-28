@@ -48,7 +48,10 @@ public class AgentConversationTurn
     [Required]
     public string UserMessage { get; set; } = string.Empty;
 
-    /// <summary>The agent's answer as markdown, set when the turn completes.</summary>
+    /// <summary>
+    /// The agent's answer as markdown. While the turn runs, the settled answer of its last round that
+    /// was reviewed and went on to another, which recovery keeps; nobody is shown it until the turn completes.
+    /// </summary>
     public string? AnswerMarkdown { get; set; }
 
     /// <summary>
@@ -62,7 +65,11 @@ public class AgentConversationTurn
     [StringLength(256)]
     public string ModelId { get; set; } = string.Empty;
 
-    /// <summary>The run id of the turn's latest pass; null until a run starts.</summary>
+    /// <summary>
+    /// The run id of the turn's latest pass; null until a run starts, and again between two runs, once
+    /// the ended run's cost is in <see cref="CostUsd"/>. So a run named here on a turn in flight is
+    /// never counted yet. A settled turn names its last run.
+    /// </summary>
     [StringLength(128)]
     public string? RunExecutionId { get; set; }
 
@@ -72,6 +79,10 @@ public class AgentConversationTurn
     /// <summary>Whether the turn resumed the previous turn's session rather than starting fresh.</summary>
     public bool ResumedSession { get; set; }
 
+    /// <summary>
+    /// What the turn cost. While it is in flight, what its ended runs cost so far, which is billed
+    /// only when the turn settles.
+    /// </summary>
     [Precision(18, 6)]
     public decimal CostUsd { get; set; }
 

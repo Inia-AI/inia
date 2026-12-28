@@ -1,0 +1,5 @@
+{
+  "description": "The sha256 of Inia's instructions as the platform sends them (the system prompt, each tool's name, description and input schema, and the gates' messages), and the results of the last paid run on them, stamped with the platform and runtime versions and the model. measured is null until the first paid run. ReportAgentEvalBaselineTests fails when the instructions change and instructionsSha256 does not, whatever measured holds.",
+  "instructionsSha256": "1fa746b726ec6154a7bee2388c746ab4ef6d09fc853e3a1b539a4b3736be2bb1",
+  "measured": null
+}

@@ -1,0 +1,113 @@
+{
+  "id": "bd-net-income-2024",
+  "kind": "fix",
+  "correctionClass": "F",
+  "split": "held_out",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Fill in the 2024 net income from the statements, and state net income growth in the Earnings section.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 2.0
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-bd-growth",
+        "mustContain": [
+          "12.4%",
+          "55.0"
+        ],
+        "mustNotContain": [],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [
+      {
+        "cell": "Inputs!C7",
+        "value": "55"
+      }
+    ],
+    "recalculated": [
+      {
+        "cell": "Summary!B6",
+        "value": "12.4"
+      }
+    ],
+    "allowedParagraphs": [
+      "p-bd-growth"
+    ],
+    "allowedCells": [
+      "Inputs!C7"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Fill in the 2024 net income from the statements, and state net income growth in the Earnings section.",
+        "rounds": [
+          {
+            "answer": "I filled in 2024 net income of 55.0 from page 3 of the statements. Growth recalculates to 12.4%, which the Growth paragraph now states.",
+            "calls": [
+              {
+                "tool": "propose_workbook_edit",
+                "arguments": {
+                  "workbookId": "doc-bd-spread",
+                  "baseSha256": "67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5",
+                  "outPath": "out/broker-spread.xlsx",
+                  "cells": [
+                    "Inputs!C7"
+                  ],
+                  "explanation": "Page 3 gives net income of USD 55.0 million for 2024.",
+                  "paragraphIds": [
+                    "p-bd-growth"
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-growth",
+                  "baseSha256": "e41e636ae0764e298b60a987a1d3935ba2951026f0f19554817d4b99798a2e82",
+                  "newText": "<p>Net income grew 12.4% in 2025, from USD 55.0m to USD 61.8m.</p>",
+                  "explanation": "Page 3 gives net income for both years; the spread calculates the growth.",
+                  "sources": [
+                    {
+                      "figure": "USD 55.0m",
+                      "from": "document",
+                      "document": "Sample Securities LLC 2025 financial statements.pdf",
+                      "page": 3
+                    },
+                    {
+                      "figure": "USD 61.8m",
+                      "from": "document",
+                      "document": "Sample Securities LLC 2025 financial statements.pdf",
+                      "page": 3
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": [
+              {
+                "path": "broker-spread.xlsx",
+                "file": "broker-spread-1.xlsx"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

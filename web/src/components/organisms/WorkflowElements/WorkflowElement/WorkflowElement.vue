@@ -1,11 +1,12 @@
 <script lang="ts" setup>
-import { PropType, computed } from 'vue'
+import { PropType, computed, inject, nextTick, useTemplateRef } from 'vue'
 import WorkflowContent from '../WorkflowContent/WorkflowContent.vue'
 import DynamicChartRenderer from '@/components/organisms/DynamicChart/DynamicChartRenderer.vue'
 import { ReportParagraph } from '@/api/schema'
 import type { SaveReportParagraph } from '@/api/workflowReports/schema'
 import { ReportParagraphKind } from '@/enums'
 import { whereOf } from '@/lib/iniaWorkspace'
+import { PARAGRAPH_EDITS_KEY, paragraphEditKey } from '@/lib/paragraphEdits'
 
 const props = defineProps({
   sectionId: {
@@ -40,15 +41,34 @@ const isDivider = computed(
 
 const place = computed(() => whereOf(props.sectionTitle, props.element?.subtitle) ?? '')
 
+// A colleague can clear the heading or the body while it is being edited here: its editor stays until it is saved or cancelled.
+const edits = inject(PARAGRAPH_EDITS_KEY, null)
+const isBeingEdited = (field: string) => !!props.element && !!edits?.has(paragraphEditKey(props.element.id, field))
+const showsHeading = computed(() => !!props.element?.subtitle || isBeingEdited('subtitle'))
+const showsBody = computed(() => !!props.element?.content || isBeingEdited('content'))
+
+const root = useTemplateRef<HTMLElement>('root')
+const onEditing = async (editing: boolean, hasField: boolean) => {
+  $emits('editing', editing)
+  if (editing || hasField) {
+    return
+  }
+  await nextTick()
+  if (root.value?.isConnected && document.activeElement === document.body) {
+    root.value.tabIndex = -1
+    root.value.focus({ preventScroll: true })
+  }
+}
+
 const chartConfig = computed(() => props.element?.chartPayload?.chartConfig ?? null)
 const table = computed(() => props.element?.tablePayload ?? null)
 </script>
 
 <template>
-  <div>
+  <div ref="root">
     <!-- Element Subtitle -->
     <WorkflowContent
-      v-if="!!props.element?.subtitle"
+      v-if="showsHeading"
       prop-key="subtitle"
       content-class="element-subtitle"
       :element-id="props.element?.id"
@@ -60,7 +80,7 @@ const table = computed(() => props.element?.tablePayload ?? null)
       :use-editor="false"
       :base-sha256="props.element?.baseSha256"
       :on-save="props.onSave"
-      @editing="$emits('editing', $event)"
+      @editing="onEditing($event, !!props.element?.subtitle)"
     />
 
     <!-- Divider -->
@@ -94,7 +114,7 @@ const table = computed(() => props.element?.tablePayload ?? null)
 
     <!-- Regular Text Content -->
     <WorkflowContent
-      v-else-if="!!props.element?.content"
+      v-else-if="showsBody"
       :element-id="props.element?.id"
       :workflow-id="props.executionId"
       :content="props.element?.content ?? undefined"
@@ -108,7 +128,7 @@ const table = computed(() => props.element?.tablePayload ?? null)
       :place="place"
       :on-save="props.onSave"
       @remove="$emits('remove')"
-      @editing="$emits('editing', $event)"
+      @editing="onEditing($event, !!props.element?.content)"
     />
   </div>
 </template>

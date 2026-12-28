@@ -22,6 +22,13 @@ public class Document : Entity<Document>
 
     /// <summary>The first of <see cref="Sources"/> on the copy a confidential run makes of a document it anonymises.</summary>
     public const string ANONYMISER_SOURCE = "Anonymiser";
+
+    /// <summary>
+    /// The one entry of <see cref="Sources"/> on a workbook Inia proposed and the platform checked,
+    /// kept until the analyst decides on it. Such a pending file is in no document list and is never
+    /// reused for an upload of the same name and size.
+    /// </summary>
+    public const string PENDING_WORKBOOK_SOURCE = "Inia's proposed workbook";
     public const int MAX_PROCESSING_ERROR_LENGTH = 4000;
 
     /// <summary>

@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Security.Cryptography;
 using System.Text;
 using IniaAi.Common;
 using IniaAi.Common.Extensions;
@@ -215,6 +216,37 @@ public sealed class RunDocumentStager
 
     private sealed record RunDocumentPageRow(
         string Id, string DocumentId, int PageNumber, int FilePageNumber, PageLocation Location, PageStatus Status, string? Text);
+
+    /// <summary>The document's stored original; null when it cannot be read.</summary>
+    public Task<byte[]?> ReadOriginalAsync(RunDocument document, CancellationToken cancellationToken)
+    {
+        return ReadAsync(document, cancellationToken);
+    }
+
+    /// <summary>The SHA-256, in lowercase hex, of the document's stored original, read as a stream; null when it cannot be read.</summary>
+    public async Task<string?> Sha256Async(RunDocument document, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(document.StoragePath) || document.StorageProvider is null || document.OrganizationId is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            await using Stream content = await _storage.RetrieveFileAsync(
+                document.StorageProvider, document.OrganizationId, StorageCategories.Documents, document.StoragePath);
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(content, cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Could not read document {DocumentId} to hash it", document.Id);
+            return null;
+        }
+    }
 
     private async Task<byte[]?> ReadAsync(RunDocument document, CancellationToken cancellationToken)
     {

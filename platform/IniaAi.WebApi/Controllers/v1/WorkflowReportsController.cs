@@ -497,6 +497,128 @@ public sealed class WorkflowReportsController : ApiController
     }
 
     /// <summary>
+    /// Lists the versions of an output workbook of a report.
+    /// </summary>
+    /// <remarks>
+    /// Name the workbook by any of its versions' files. Version 1 is the workbook the run made, and
+    /// each accepted set of Inia's that changed it, each Undo of one and each restore adds the next
+    /// version; no version is ever deleted. Each says what made it, who and when, the input cells it
+    /// changed from the version before, and its file and Word copy, which the file route downloads.
+    /// The newest is the current version, the only one the run's documents and the next workflows hold.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="fileId">A file of the workbook: its current version or an earlier one.</param>
+    /// <response code="200">The versions, newest first.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The file is not an output workbook of this report.</response>
+    [HttpGet("{id}/workbooks/{fileId}/versions")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<ReportWorkbookVersionDto>))]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ListReportWorkbookVersions(string id, string fileId)
+    {
+        ErrorOr<List<ReportWorkbookVersionDto>> result = await _sender.Send(new ListReportWorkbookVersionsQuery(OrganizationId, id, fileId));
+
+        _logger.LogInformation(
+            "Workbook versions request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, FileId: {FileId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(fileId),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
+    /// Shows what differs between two files of an output workbook of a report, as the sheets show it.
+    /// </summary>
+    /// <remarks>
+    /// Compares a version of the workbook with a workbook Inia proposed for that version, or with
+    /// another version, and answers a read-only window of each sheet that differs: the rows and
+    /// columns around the changed cells with their values as the cells show them, their formulas and
+    /// their look. Each changed cell carries its value before. A window holds at most 80 rows and 30
+    /// columns, at most 10 sheets have one, and all windows together hold at most a million characters;
+    /// what is left out is counted. The files are read when asked for, a few at once, and nothing is
+    /// stored.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="fileId">The file before: a version of the workbook.</param>
+    /// <param name="changedFileId">The file after: the file of an open draft of Inia's for that version, or another version of the workbook.</param>
+    /// <response code="200">The preview.</response>
+    /// <response code="400">The two files are the same one, or one is not named.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The first file is not an output workbook of this report, or the second was not made from it.</response>
+    /// <response code="409">A file cannot be read as a workbook.</response>
+    /// <response code="503">As many previews as the platform prepares at once were still being prepared after a wait of 15 seconds. <c>Retry-After</c> says when to try again.</response>
+    [HttpGet("{id}/workbooks/{fileId}/preview")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(ReportWorkbookPreviewDto))]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetReportWorkbookPreview(string id, string fileId, [FromQuery] string changedFileId)
+    {
+        ErrorOr<ReportWorkbookPreviewDto> result = await _sender.Send(new GetReportWorkbookPreviewQuery(OrganizationId, id, fileId, changedFileId), HttpContext.RequestAborted);
+
+        _logger.LogInformation(
+            "Workbook preview request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, FileId: {FileId}, ChangedFileId: {ChangedFileId}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(fileId),
+            LogSanitizer.ForLog(changedFileId),
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(Ok, Problem);
+    }
+
+    /// <summary>
+    /// Makes an earlier version of an output workbook of a report current again.
+    /// </summary>
+    /// <remarks>
+    /// The version becomes the workbook's next version, in one transaction: the current version and
+    /// its Word copy leave the run's documents, and the restored version and its Word copy come back,
+    /// so the next workflows take only the restored file. Nothing is deleted. An open set of Inia's
+    /// that changes the workbook goes stale. Restoring the current version writes nothing.
+    /// </remarks>
+    /// <param name="id">The report's run.</param>
+    /// <param name="fileId">A file of the workbook: its current version or an earlier one.</param>
+    /// <param name="number">The version's number, from the workbook's versions.</param>
+    /// <param name="request">Optional: the version the analyst saw as current, so a newer version is not replaced unseen. An empty body restores without the check.</param>
+    /// <response code="204">The version is current.</response>
+    /// <response code="403">The report's content is hidden.</response>
+    /// <response code="404">The file is not an output workbook of this report, or the workbook has no such version.</response>
+    /// <response code="409">The workbook got a newer version since the one the request names, or the version can no longer be opened; nothing was written.</response>
+    [HttpPost("{id}/workbooks/{fileId}/versions/{number:int}/restore")]
+    [ReportContent]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RestoreReportWorkbookVersion(string id, string fileId, int number, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RestoreReportWorkbookVersionRequest? request)
+    {
+        ErrorOr<Success> result = await _sender.Send(new RestoreReportWorkbookVersionCommand(OrganizationId, UserId, id, fileId, number, request?.CurrentVersion));
+
+        _logger.LogInformation(
+            "Workbook version restore request processed for OrganizationId: {OrganizationId}, UserId: {UserId}, WorkflowExecutionId: {WorkflowExecutionId}, FileId: {FileId}, Version: {Version}, Success: {Success}",
+            OrganizationId,
+            UserId,
+            LogSanitizer.ForLog(id),
+            LogSanitizer.ForLog(fileId),
+            number,
+            result.IsError ? "No" : "Yes");
+
+        return result.Match<IActionResult>(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
     /// Deletes a workflow report by ID.
     /// </summary>
     /// <param name="id">The ID of the workflow report to delete.</param>
@@ -861,7 +983,7 @@ public sealed class WorkflowReportsController : ApiController
     /// <response code="204">The message is stopped, or had already ended.</response>
     /// <response code="403">The report's content is hidden.</response>
     /// <response code="404">The message is not one of the caller's in that conversation about this report.</response>
-    /// <response code="409">The message is still starting on another server.</response>
+    /// <response code="409">The message runs on another server, and this one has no agent runtime to stop it with.</response>
     [HttpPost("{id}/conversations/{conversationId}/messages/{messageId}/cancel")]
     [ReportContent]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -898,8 +1020,11 @@ public sealed class WorkflowReportsController : ApiController
     /// records the request, Inia's explanation and the set as the analyst saw it; or nothing is
     /// written. Another open set that changes one of the same paragraphs goes stale. Accepting the
     /// same version again writes nothing and succeeds. A set with a headline warning needs
-    /// <c>confirmed</c>. The Word export holds the new text at once. Only the analyst who sent the
-    /// request that made the set may accept it.
+    /// <c>confirmed</c>. The Word export holds the new text at once. A workbook change makes the
+    /// checked file the workbook's next version in the same transaction: the replaced version and its
+    /// Word copy leave the run's documents, a new Word copy is made when the run made one, and the
+    /// next workflows take only the new file. Only the analyst who sent the request that made the set
+    /// may accept it.
     /// </remarks>
     /// <param name="id">The report's run.</param>
     /// <param name="setId">The set, from the conversation.</param>
@@ -974,15 +1099,17 @@ public sealed class WorkflowReportsController : ApiController
     /// Writes back each paragraph's text from before the Accept, in one transaction, with a restore
     /// revision of each paragraph; no revision is deleted. Refused, writing nothing, when a paragraph
     /// changed after the Accept; the refusal names it by section and subheading. Another open set
-    /// that changes one of the same paragraphs goes stale. Undoing a restored set again succeeds.
-    /// Only the analyst who sent the request that made the set may undo it.
+    /// that changes one of the same paragraphs goes stale. A workbook the set changed gets the version
+    /// before the Accept back as its next version; refused when the workbook got a newer version
+    /// since. Undoing a restored set again succeeds. Only the analyst who sent the request that made
+    /// the set may undo it.
     /// </remarks>
     /// <param name="id">The report's run.</param>
     /// <param name="setId">The set, from the conversation.</param>
     /// <response code="204">Every paragraph is back as it was before the Accept, or already was.</response>
     /// <response code="403">The report's content is hidden.</response>
     /// <response code="404">The set is not one of this report's, or another analyst sent the request that made it.</response>
-    /// <response code="409">The set was not accepted, or a paragraph changed after the Accept; nothing was written.</response>
+    /// <response code="409">The set was not accepted, or a paragraph or workbook changed after the Accept; nothing was written.</response>
     [HttpPost("{id}/proposal-sets/{setId}/restore")]
     [ReportContent]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

@@ -96,13 +96,14 @@ public sealed class GetWorkflowExecutionQueryHandler : IRequestHandler<GetWorkfl
         WorkflowSnapshotForReport snapshot = await LoadWorkflowSnapshotAsync(mapped.WorkflowId, cancellationToken);
         List<DocumentInfo> documentInfos = await LoadDocumentInfosAsync(mapped.JobId);
 
+        List<ReportFileRevision> revisions = await LoadWorkbookRevisionsAsync(mapped.Id, request.OrganizationId, cancellationToken);
         List<(DocumentInfo Info, WorkflowExecutionDocumentDto Shown)> documents = [.. documentInfos
-            .Select(di => (di, CreateExecutionDocumentDto(di, snapshot)))];
+            .Select(di => (di, WithWorkbookVersions(CreateExecutionDocumentDto(di, snapshot), di, revisions)))];
         List<WorkflowExecutionDocumentDto> executionDocuments = [.. documents
             .Where(document => !document.Info.IsExcludedFromRun)
             .Select(document => document.Shown)];
         List<WorkflowExecutionDocumentDto> excludedDocuments = [.. documents
-            .Where(document => document.Info.IsExcludedFromRun)
+            .Where(document => document.Info.IsExcludedFromRun && !document.Info.IsReplacedByEdit)
             .Select(document => document.Shown)];
 
         List<WorkflowExecutionVariableValueDto> variableValues =
@@ -331,6 +332,36 @@ public sealed class GetWorkflowExecutionQueryHandler : IRequestHandler<GetWorkfl
             _logger.LogError(ex, "Could not load workflow snapshot for WorkflowId: {WorkflowId}", workflowId);
             return WorkflowSnapshotForReport.CreateEmpty();
         }
+    }
+
+    /// <summary>The run's workbook revisions, oldest first, so each output workbook can name its versions.</summary>
+    private Task<List<ReportFileRevision>> LoadWorkbookRevisionsAsync(string executionId, string organizationId, CancellationToken cancellationToken)
+    {
+        return _userDataUnitOfWork.Repository<ReportFileRevision>()
+            .GetAll()
+            .AsNoTracking()
+            .Where(revision => revision.WorkflowExecutionId == executionId && revision.OrganizationId == organizationId)
+            .OrderBy(static revision => revision.Version)
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>An output workbook the run holds, with its current version's number and every version's file.</summary>
+    private static WorkflowExecutionDocumentDto WithWorkbookVersions(WorkflowExecutionDocumentDto shown, DocumentInfo info, List<ReportFileRevision> revisions)
+    {
+        if (!shown.IsOutputDocument || info.IsExcludedFromRun || info.Document?.MediaType.IsWorkbook() is not true)
+        {
+            return shown;
+        }
+
+        string firstId = revisions.LastOrDefault(revision => revision.ReplacementDocumentId == info.DocumentId)?.FirstDocumentId ?? info.DocumentId;
+        List<WorkbookVersionFileDto> versions =
+        [
+            new WorkbookVersionFileDto { Number = 1, FileId = firstId },
+            .. revisions
+                .Where(revision => revision.FirstDocumentId == firstId)
+                .Select(static revision => new WorkbookVersionFileDto { Number = revision.Version, FileId = revision.ReplacementDocumentId }),
+        ];
+        return shown with { WorkbookVersion = versions[^1].Number, WorkbookVersions = versions };
     }
 
     /// <summary>

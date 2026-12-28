@@ -15,9 +15,10 @@ namespace IniaAi.Application.ReportAgent;
 /// as the viewer shows it, and the sanitizer drops only what the viewer drops, so no visible
 /// character is lost (both apps test the allowlist against <c>report-html-allowlist.json</c>).
 /// <see cref="Problems"/>, for text Inia proposes, refuses rather than cleans: it names each link,
-/// image, style, other attribute, unknown tag, character reference, Markdown link, web address and
-/// invisible character with its position, and never quotes the text. A proposal keeps the
-/// direction (<c>dir</c>) and language (<c>lang</c>) marks of right-to-left text.
+/// image, style, other attribute, unknown tag, character reference, Markdown link or link definition
+/// (<see cref="ReportLinks"/>), web or email address and invisible character with its position, and
+/// never quotes the text. A proposal keeps the direction (<c>dir</c>) and language (<c>lang</c>)
+/// marks of right-to-left text.
 /// </summary>
 public static partial class ReportHtml
 {
@@ -52,6 +53,11 @@ public static partial class ReportHtml
     private const int ZERO_WIDTH_NON_JOINER = 0x200C;
     private const int ZERO_WIDTH_JOINER = 0x200D;
     private const int MAX_PROBLEMS = 20;
+    private const string NAME_GROUP = "name";
+    private const string CLOSED_GROUP = "closed";
+    private const string FIX_DEFINITION = "The report would hide this line. Drop the brackets or the colon, such as \"Outlook: Stable\"";
+    private const string FIX_AT_SIGN = "Remove an email address. In a price or rate, write \"at\" or put spaces around the @";
+    private const string FIX_MARKS = "If you cannot use fewer, leave this paragraph as it is and tell the analyst. Otherwise write it with fewer of them";
 
     /// <summary>The tags the web app's report renderer keeps (<c>HTML_ALLOWLIST</c> in <c>renderContent.ts</c>).</summary>
     private static readonly string[] _reportTags =
@@ -120,10 +126,16 @@ public static partial class ReportHtml
     /// </summary>
     public static string Clean(string html)
     {
-        string escaped = EscapeAnEndingTag(EscapeTagsOutsideTheAllowlist(html));
+        string escaped = Escape(html);
         _removals = 0;
         string sanitized = _sanitizer.Sanitize(escaped);
         return _removals > 0 || TagStartRegex().Count(sanitized) < TagStartRegex().Count(escaped) ? sanitized : escaped;
+    }
+
+    /// <summary><paramref name="html"/> with every tag outside the allowlist as text, as the web app reads a draft that is not stored yet.</summary>
+    public static string Escape(string html)
+    {
+        return EscapeAnEndingTag(EscapeTagsOutsideTheAllowlist(html));
     }
 
     /// <summary>
@@ -203,8 +215,14 @@ public static partial class ReportHtml
     /// <summary>
     /// Every construct in <paramref name="html"/> that a proposal may not carry, in order, up to
     /// twenty; empty when the text passes. Character references are decoded before the text is read.
+    /// An email address or another address without a web scheme that <paramref name="current"/>, the
+    /// paragraph's text before the change, already holds may stay. Every other link is refused even
+    /// when the paragraph already holds it. The text is read as sent first; when that passes, it is
+    /// read again in each form a renderer reads it in (<see cref="ReportTextForms"/>), and a link
+    /// that only one of those forms holds is refused too. Text with more marks than
+    /// <see cref="ReportMarks"/> allows is not read, unless <paramref name="current"/> holds as many.
     /// </summary>
-    public static IReadOnlyList<ReportHtmlProblem> Problems(string html)
+    public static IReadOnlyList<ReportHtmlProblem> Problems(string html, string? current = null)
     {
         if (html.Length > MAX_LENGTH)
         {
@@ -216,9 +234,29 @@ public static partial class ReportHtml
             return [new ReportHtmlProblem(TEXT_TOO_DEEP, $"tags nested more than {MAX_NESTING} deep", 1)];
         }
 
+        if (ReportMarks.AddedOverALimit(html, current) is string marks)
+        {
+            return [new ReportHtmlProblem(TEXT_TOO_LONG, marks, null, FIX_MARKS)];
+        }
+
         var problems = new List<ReportHtmlProblem>();
+        try
+        {
+            problems.AddRange(ReportLinks.InMarkdown(html).Select(static link => new ReportHtmlProblem(LINK_NOT_ALLOWED, link.Value, link.Key + 1, link.Value == ReportLinks.DEFINITION ? FIX_DEFINITION : null)));
+        }
+        catch (ArgumentException)
+        {
+            return [new ReportHtmlProblem(TEXT_TOO_DEEP, "Markdown nested too deep to read", 1)];
+        }
+
         AddTagProblems(html, problems);
-        AddTextProblems(html, problems);
+        AddEndTagProblems(html, current, problems);
+        AddTextProblems(html, current, problems);
+        if (problems.Count == 0)
+        {
+            AddFormProblems(html, current, problems);
+        }
+
         return [.. problems.OrderBy(static problem => problem.Character).Take(MAX_PROBLEMS)];
     }
 
@@ -367,8 +405,92 @@ public static partial class ReportHtml
         }
     }
 
-    /// <summary>Invisible characters, Markdown links and images, and web addresses, read after character references are decoded.</summary>
-    private static void AddTextProblems(string html, List<ReportHtmlProblem> problems)
+    /// <summary>
+    /// End tags that close nothing, which a write or an export drops, so the text on both sides joins,
+    /// and end tags with anything but a name. A paragraph that already holds as many may keep them.
+    /// </summary>
+    private static void AddEndTagProblems(string html, string? current, List<ReportHtmlProblem> problems)
+    {
+        List<int> unmatched = UnmatchedEndTags(html);
+        if (unmatched.Count > 0 && unmatched.Count > UnmatchedEndTags(current ?? string.Empty).Count)
+        {
+            problems.AddRange(unmatched.Select(static index => new ReportHtmlProblem(TAG_NOT_ALLOWED, "an end tag with no open tag to close, or out of order", index + 1)));
+        }
+    }
+
+    private static List<int> UnmatchedEndTags(string html)
+    {
+        var unmatched = new List<int>();
+        var open = new Stack<string>();
+        var openCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match tag in StartOrEndTagRegex().Matches(html))
+        {
+            string name = tag.Groups[NAME_GROUP].Value;
+            if (html[tag.Index + 1] != '/')
+            {
+                if (!_voidElements.Contains(name))
+                {
+                    open.Push(name);
+                    openCounts[name] = openCounts.GetValueOrDefault(name) + 1;
+                }
+
+                continue;
+            }
+
+            if (!tag.Groups[CLOSED_GROUP].Success || openCounts.GetValueOrDefault(name) == 0)
+            {
+                unmatched.Add(tag.Index);
+                continue;
+            }
+
+            string closed;
+            do
+            {
+                closed = open.Pop();
+                openCounts[closed]--;
+            }
+            while (!closed.Equals(name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return unmatched;
+    }
+
+    /// <summary>
+    /// A link that only a later form of the text holds. The position in the text as sent is not
+    /// known, so none is given.
+    /// </summary>
+    private static void AddFormProblems(string html, string? current, List<ReportHtmlProblem> problems)
+    {
+        try
+        {
+            if (ReportTextForms.Of(html).AddsALink(ReportTextForms.OfCurrent(current)))
+            {
+                problems.Add(new ReportHtmlProblem(
+                    LINK_NOT_ALLOWED,
+                    "a link or an address once the report is shown or exported, because a tag, a fact marker or a backslash stands inside it",
+                    null,
+                    "Take the link or address out, or, if it is only brackets such as [1] before (412.6), put a space between them"));
+            }
+
+            string exported = FactTags.Strip(Clean(html)) ?? string.Empty;
+            var inExport = new List<ReportHtmlProblem>();
+            AddTagProblems(exported, inExport);
+            AddEndTagProblems(exported, FactTags.Strip(current), inExport);
+            problems.AddRange(inExport.Select(static problem => problem with
+            {
+                What = $"{problem.What} once the fact markers are taken out",
+                Character = null,
+                Fix = "Write a < that is text as &lt;",
+            }));
+        }
+        catch (ArgumentException)
+        {
+            problems.Add(new ReportHtmlProblem(TEXT_TOO_DEEP, "Markdown nested too deep to read", 1));
+        }
+    }
+
+    /// <summary>Invisible characters and addresses, read after character references are decoded.</summary>
+    private static void AddTextProblems(string html, string? current, List<ReportHtmlProblem> problems)
     {
         var plainReferences = new Dictionary<int, string>();
         foreach (Match reference in CharacterReferenceRegex().Matches(html))
@@ -396,15 +518,16 @@ public static partial class ReportHtml
             index += rune.Utf16SequenceLength;
         }
 
-        foreach (Match link in MarkdownLinkRegex().Matches(text))
+        HashSet<string> kept = [.. ReportLinks.Addresses(WebUtility.HtmlDecode(current ?? string.Empty)).Select(static address => address.Value)];
+        foreach (ReportAddress address in ReportLinks.Addresses(text))
         {
-            string what = link.Value.StartsWith('!') ? "a Markdown image" : "a Markdown link";
-            problems.Add(new ReportHtmlProblem(LINK_NOT_ALLOWED, what, rawIndex[link.Index] + 1));
-        }
-
-        foreach (Match address in WebAddressRegex().Matches(text))
-        {
-            problems.Add(new ReportHtmlProblem(LINK_NOT_ALLOWED, "a web address", rawIndex[address.Index] + 1));
+            if (address.IsWeb || !kept.Contains(address.Value))
+            {
+                int character = rawIndex[address.Index] + 1;
+                problems.Add(address.IsWeb
+                    ? new ReportHtmlProblem(LINK_NOT_ALLOWED, "a web address", character)
+                    : new ReportHtmlProblem(LINK_NOT_ALLOWED, "text the report shows as an email or other link address", character, address.Value.Contains('@') ? FIX_AT_SIGN : null));
+            }
         }
     }
 
@@ -485,6 +608,13 @@ public static partial class ReportHtml
     private static partial Regex TagStartRegex();
 
     /// <summary>
+    /// The start of a start tag, or an end tag, with its name; <c>closed</c> is set when an end tag
+    /// holds nothing but its name. A <c>&lt;/</c> that no letter follows is an end tag without one.
+    /// </summary>
+    [GeneratedRegex(@"<(?<name>[a-zA-Z][^\s/>]*)|</(?:(?<name>[a-zA-Z][^\s/>]*)(?<closed>\s*>)?)?")]
+    private static partial Regex StartOrEndTagRegex();
+
+    /// <summary>
     /// A character reference as a browser decodes it: a numeric one, with or without its <c>;</c>, a
     /// named one with its <c>;</c>, or one of the legacy names the HTML standard decodes without it,
     /// read as a prefix, so <c>&amp;notit</c> holds <c>&amp;not</c> while <c>T&amp;Cs</c> holds none.
@@ -503,19 +633,14 @@ public static partial class ReportHtml
     /// <summary>A plain language tag: a language of two or three letters, then up to three subtags such as a script or a region.</summary>
     [GeneratedRegex(@"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8}){0,3}\z")]
     private static partial Regex LanguageTagRegex();
-
-    [GeneratedRegex(@"!?\[[^\]\r\n]{0,1000}\]\(")]
-    private static partial Regex MarkdownLinkRegex();
-
-    [GeneratedRegex(@"(?:\b(?:https?|ftp)://|\bwww\.)", RegexOptions.IgnoreCase)]
-    private static partial Regex WebAddressRegex();
 }
 
 /// <summary>
 /// One construct a proposal may not carry: its kind, what it is in words that never quote the text,
-/// and the position of its first character, counted from 1.
+/// the position of its first character, counted from 1, or null when only a later form of the text
+/// holds it, and how to write the text instead, or null when it has to go.
 /// </summary>
-public sealed record ReportHtmlProblem(string Kind, string What, int Character)
+public sealed record ReportHtmlProblem(string Kind, string What, int? Character, string? Fix = null)
 {
-    public string Message => $"{Kind}: new text has {What} at character {Character}. Remove it and call again.";
+    public string Message => $"{Kind}: new text has {What}{(Character is int character ? $" at character {character}" : string.Empty)}. {Fix ?? "Remove it"}{(Fix is null ? " and" : ", then")} call again.";
 }

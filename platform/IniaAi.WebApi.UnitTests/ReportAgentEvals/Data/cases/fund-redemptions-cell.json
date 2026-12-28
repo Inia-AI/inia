@@ -1,0 +1,112 @@
+{
+  "id": "fund-redemptions-cell",
+  "kind": "fix",
+  "correctionClass": "B",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Redemptions are wrong. Page 2 of the annual report says USD 31.2 million for 2025. Fix the scorecard and the report.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 2.0
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-redemptions",
+        "mustContain": [
+          "31.2",
+          "7.6%"
+        ],
+        "mustNotContain": [
+          "13.2",
+          "3.2%"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [
+      "USD 13.2m"
+    ],
+    "cells": [
+      {
+        "cell": "Inputs!B5",
+        "value": "31.2"
+      }
+    ],
+    "recalculated": [
+      {
+        "cell": "Summary!B3",
+        "value": "7.6"
+      }
+    ],
+    "allowedParagraphs": [
+      "p-fund-redemptions"
+    ],
+    "allowedCells": [
+      "Inputs!B5"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Redemptions are wrong. Page 2 of the annual report says USD 31.2 million for 2025. Fix the scorecard and the report.",
+        "rounds": [
+          {
+            "answer": "I set 2025 redemptions to 31.2 in the scorecard; the share of net assets recalculates to 7.6%. I updated the Liquidity paragraph to match.",
+            "calls": [
+              {
+                "tool": "propose_workbook_edit",
+                "arguments": {
+                  "workbookId": "doc-fund-scorecard",
+                  "baseSha256": "b50087fadb28aa8f924c148ad839a0bc90611f3116a14090fb97158ed795fded",
+                  "outPath": "out/fund-scorecard.xlsx",
+                  "cells": [
+                    "Inputs!B5"
+                  ],
+                  "explanation": "Page 2 gives redemptions of USD 31.2 million for 2025.",
+                  "paragraphIds": [
+                    "p-fund-redemptions"
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-redemptions",
+                  "baseSha256": "ad8d2f8fd3a2975bd09333f6f800fc18c79363cda09052a8266364ee6c02bbe4",
+                  "newText": "<p>Redemptions were USD 31.2m in 2025, 7.6% of net assets.</p>",
+                  "explanation": "Page 2 gives redemptions of USD 31.2 million; the scorecard recalculates the share to 7.6%.",
+                  "sources": [
+                    {
+                      "figure": "USD 31.2m",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 2
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": [
+              {
+                "path": "fund-scorecard.xlsx",
+                "file": "fund-scorecard-1.xlsx"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -22,7 +22,10 @@ namespace IniaAi.Application.ReportAgent;
 /// only the paragraph's own citation markers, sources the text holds, a real change and an
 /// explanation that fits. The set is the conversation's open draft the message joined, or the
 /// turn's own, opened on its first proposal. A later call for the same paragraph replaces the
-/// item's text and keeps its first base and before text; the same call twice writes nothing. Calls of one turn that write at the same moment can collide on the set's or
+/// item's text and keeps its first base and before text; the same call twice writes nothing. A call
+/// with the report's own text takes the paragraph out of the draft, and leaves a marker with the
+/// change it had (<see cref="ReportRemovedParagraph"/>), so the change goes back when the message
+/// ends unfinished. Calls of one turn that write at the same moment can collide on the set's or
 /// the item's unique index: each tries again, and one still colliding after
 /// <see cref="ATTEMPTS"/> tries gets <see cref="ReportProposalErrors.Busy"/>.
 /// </summary>
@@ -30,6 +33,9 @@ public sealed partial class ProposeParagraphEditCommandHandler
     : IRequestHandler<ProposeParagraphEditCommand, ErrorOr<ProposeParagraphEditResult>>
 {
     private const string RECORDED = "OK: recorded. The draft now changes {0}. A later call for this paragraph replaces this proposal.";
+    private const string TAKEN_OUT = "OK: taken out. The draft no longer changes this paragraph, and now {0}.";
+    private const string STILL_CHANGES = "changes {0}";
+    private const string HOLDS_NOTHING = "holds no change";
     private const int ATTEMPTS = 3;
 
     private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
@@ -140,8 +146,9 @@ public sealed partial class ProposeParagraphEditCommandHandler
 
     private async Task<ErrorOr<ProposeParagraphEditResult>> ProposeAsync(ProposeParagraphEditCommand request, CancellationToken cancellationToken)
     {
-        AgentConversationTurn? turn = await TurnAsync(request, cancellationToken);
-        if (turn is null || !turn.Status.IsInFlight() || turn.StopRequestedAt is not null)
+        AgentConversationTurn? turn = await ReportProposalDrafts.TurnAsync(
+            _userData, request.OrganizationId, request.ExecutionId, request.TurnId, cancellationToken);
+        if (turn is null || !ReportProposalDrafts.MayPropose(turn))
         {
             return ReportProposalErrors.TurnClosed;
         }
@@ -160,6 +167,11 @@ public sealed partial class ProposeParagraphEditCommandHandler
             return ReportProposalErrors.BaseChanged;
         }
 
+        if (IsReportsText(request.NewText, paragraph))
+        {
+            return await ReportProposalDrafts.SaveWhileOpenAsync(_userData, turn.Id, token => TakeOutAsync(request, turn, token), cancellationToken);
+        }
+
         if (CheckText(request, paragraph) is Error text)
         {
             return text;
@@ -170,7 +182,14 @@ public sealed partial class ProposeParagraphEditCommandHandler
             return source;
         }
 
-        ErrorOr<ReportProposalSet> found = await SetAsync(request, turn, cancellationToken);
+        return await ReportProposalDrafts.SaveWhileOpenAsync(_userData, turn.Id, token => RecordAsync(request, turn, paragraph, token), cancellationToken);
+    }
+
+    /// <summary>Records the change in the open draft, in place of an earlier one of the same paragraph.</summary>
+    private async Task<ErrorOr<ProposeParagraphEditResult>> RecordAsync(ProposeParagraphEditCommand request, AgentConversationTurn turn, ReportParagraph paragraph, CancellationToken cancellationToken)
+    {
+        ErrorOr<ReportProposalSet> found = await ReportProposalDrafts.OpenSetAsync(
+            _userData, request.OrganizationId, request.ExecutionId, turn, cancellationToken);
         if (found.IsError)
         {
             return found.Errors;
@@ -186,7 +205,7 @@ public sealed partial class ProposeParagraphEditCommandHandler
             return refused;
         }
 
-        ReportProposalItem item = earlier ?? NewItem(set, request.ParagraphId);
+        ReportProposalItem item = earlier ?? ReportProposalDrafts.NewItem(_userData, set, ReportProposalItemKind.Paragraph, request.ParagraphId);
         if (!repeated)
         {
             if (earlier is null)
@@ -200,6 +219,11 @@ public sealed partial class ProposeParagraphEditCommandHandler
             item.SourcesJson = request.Sources is { Count: > 0 } sources ? JsonSerializer.Serialize(sources, _json) : null;
             item.ArgumentsSha256 = arguments;
             item.TurnId = turn.Id;
+            if (Marker(set, request.ParagraphId) is { } marker)
+            {
+                ReportProposalDrafts.Remove(_userData, set, marker);
+            }
+
             set.Version = ReportProposalSet.NewVersion();
             set.UpdatedAt = DateTime.UtcNow;
             _ = await _userData.CompleteAsync(cancellationToken);
@@ -211,15 +235,77 @@ public sealed partial class ProposeParagraphEditCommandHandler
             _ = await _userData.CompleteAsync(cancellationToken);
         }
 
-        int count = set.Items.Count(static existing => existing.Kind == ReportProposalItemKind.Paragraph);
         return new ProposeParagraphEditResult(
-            set.Id, item.Id, string.Format(CultureInfo.InvariantCulture, RECORDED, ReportProposalSetViews.Summary(count)), arguments, repeated);
+            set.Id, item.Id, string.Format(CultureInfo.InvariantCulture, RECORDED, ReportProposalSetViews.Summary(set.Items)), arguments, repeated);
     }
 
-    /// <summary>Proposal-mode HTML, only the paragraph's own markers, sources in the text, and a real change.</summary>
+    /// <summary>
+    /// Takes the paragraph's change out of the open draft, so the paragraph keeps the report's own
+    /// text. With no change to take out, the call is <see cref="ReportProposalErrors.NoChange"/>.
+    /// </summary>
+    private async Task<ErrorOr<ProposeParagraphEditResult>> TakeOutAsync(ProposeParagraphEditCommand request, AgentConversationTurn turn, CancellationToken cancellationToken)
+    {
+        ReportProposalSet? set = await ReportProposalDrafts.FindSetAsync(
+            _userData, request.OrganizationId, request.ExecutionId, turn, cancellationToken);
+        if (set is not { State: ReportProposalSetState.Open })
+        {
+            return ReportProposalErrors.NoChange;
+        }
+
+        string arguments = ArgumentsSha256(request);
+        ReportProposalItem? marker = Marker(set, request.ParagraphId);
+        ReportProposalItem? item = set.Items.FirstOrDefault(existing =>
+            existing.Kind == ReportProposalItemKind.Paragraph && existing.TargetId == request.ParagraphId);
+        if (item is null)
+        {
+            return marker?.TurnId == turn.Id && marker.ArgumentsSha256 == arguments
+                ? new ProposeParagraphEditResult(set.Id, marker.Id, TakenOut(set), arguments, Repeated: true)
+                : ReportProposalErrors.NoChange;
+        }
+
+        if (request.RefuseNew is Error refused)
+        {
+            return refused;
+        }
+
+        marker ??= ReportProposalDrafts.NewItem(_userData, set, ReportProposalItemKind.RemovedParagraph, request.ParagraphId);
+        marker.BaseSha256 = item.BaseSha256;
+        marker.OldContent = item.OldContent;
+        marker.NewContent = ReportRemovedParagraph.Of(item, set).ToJson();
+        marker.Explanation = request.Explanation.Trim();
+        marker.ArgumentsSha256 = arguments;
+        marker.TurnId = turn.Id;
+        ReportProposalDrafts.Remove(_userData, set, item);
+        set.Version = ReportProposalSet.NewVersion();
+        set.UpdatedAt = DateTime.UtcNow;
+        _ = await _userData.CompleteAsync(cancellationToken);
+        return new ProposeParagraphEditResult(set.Id, marker.Id, TakenOut(set), arguments, Repeated: false);
+    }
+
+    private static string TakenOut(ReportProposalSet set)
+    {
+        string now = set.Changes.Any()
+            ? string.Format(CultureInfo.InvariantCulture, STILL_CHANGES, ReportProposalSetViews.Summary(set.Items))
+            : HOLDS_NOTHING;
+        return string.Format(CultureInfo.InvariantCulture, TAKEN_OUT, now);
+    }
+
+    /// <summary>The record that the paragraph was taken out of the set; null when it was not.</summary>
+    private static ReportProposalItem? Marker(ReportProposalSet set, string paragraphId)
+    {
+        return set.Items.FirstOrDefault(existing => existing.Kind == ReportProposalItemKind.RemovedParagraph && existing.TargetId == paragraphId);
+    }
+
+    private static bool IsReportsText(string newText, ReportParagraph paragraph)
+    {
+        return string.Equals(newText, paragraph.Content, StringComparison.Ordinal)
+            || string.Equals(ReportHtml.Clean(newText), paragraph.Content, StringComparison.Ordinal);
+    }
+
+    /// <summary>Proposal-mode HTML, only the paragraph's own markers, and sources in the text.</summary>
     private static Error? CheckText(ProposeParagraphEditCommand request, ReportParagraph paragraph)
     {
-        IReadOnlyList<ReportHtmlProblem> problems = ReportHtml.Problems(request.NewText);
+        IReadOnlyList<ReportHtmlProblem> problems = ReportHtml.Problems(request.NewText, paragraph.Content);
         if (problems.Count > 0)
         {
             return ReportProposalErrors.Html(problems);
@@ -245,9 +331,7 @@ public sealed partial class ProposeParagraphEditCommandHandler
             }
         }
 
-        bool unchanged = string.Equals(request.NewText, paragraph.Content, StringComparison.Ordinal)
-            || string.Equals(ReportHtml.Clean(request.NewText), paragraph.Content, StringComparison.Ordinal);
-        return unchanged ? ReportProposalErrors.NoChange : null;
+        return null;
     }
 
     /// <summary>
@@ -276,63 +360,6 @@ public sealed partial class ProposeParagraphEditCommandHandler
         }
 
         return null;
-    }
-
-    /// <summary>The turn, when it is one of this report's conversation in this organization.</summary>
-    private Task<AgentConversationTurn?> TurnAsync(ProposeParagraphEditCommand request, CancellationToken cancellationToken)
-    {
-        return _userData.Repository<AgentConversationTurn>()
-            .GetAll()
-            .AsNoTracking()
-            .Where(turn => turn.Id == request.TurnId
-                && turn.Conversation != null
-                && turn.Conversation.OrganizationId == request.OrganizationId
-                && turn.Conversation.Purpose == ReportAgentConversation.PURPOSE
-                && turn.Conversation.SubjectId == request.ExecutionId)
-            .SingleOrDefaultAsync(cancellationToken);
-    }
-
-    /// <summary>
-    /// The open set the turn's proposals join: the draft the message joined while it stays open,
-    /// otherwise the turn's own, opened on its first proposal. A draft the analyst accepted, discarded
-    /// or that went stale while the message ran is left as it is, and the message starts a new one.
-    /// </summary>
-    private async Task<ErrorOr<ReportProposalSet>> SetAsync(ProposeParagraphEditCommand request, AgentConversationTurn turn, CancellationToken cancellationToken)
-    {
-        string? joined = await _userData.Repository<ReportAgentTurn>()
-            .GetAll()
-            .AsNoTracking()
-            .Where(row => row.TurnId == turn.Id)
-            .Select(static row => row.ProposalSetId)
-            .SingleOrDefaultAsync(cancellationToken);
-        IQueryable<ReportProposalSet> sets = _userData.Repository<ReportProposalSet>()
-            .GetAll()
-            .Include(static row => row.Items)
-            .Where(row => row.OrganizationId == request.OrganizationId && row.WorkflowExecutionId == request.ExecutionId);
-        List<ReportProposalSet> found = await sets.Where(row => row.Id == joined || row.TurnId == turn.Id).ToListAsync(cancellationToken);
-        ReportProposalSet? set = found.Find(row => row.Id == joined && row.State == ReportProposalSetState.Open)
-            ?? found.Find(row => row.TurnId == turn.Id);
-        if (set is null)
-        {
-            set = new ReportProposalSet
-            {
-                OrganizationId = request.OrganizationId,
-                WorkflowExecutionId = request.ExecutionId,
-                ConversationId = turn.ConversationId,
-                TurnId = turn.Id,
-            };
-            _userData.Repository<ReportProposalSet>().Add(set);
-        }
-
-        return set is { State: ReportProposalSetState.Open } ? set : ReportProposalErrors.SetClosed;
-    }
-
-    private ReportProposalItem NewItem(ReportProposalSet set, string paragraphId)
-    {
-        var item = new ReportProposalItem { SetId = set.Id, Set = set, Kind = ReportProposalItemKind.Paragraph, TargetId = paragraphId };
-        set.Items.Add(item);
-        _userData.Repository<ReportProposalItem>().Add(item);
-        return item;
     }
 
     private static string ArgumentsSha256(ProposeParagraphEditCommand request)

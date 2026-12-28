@@ -1,0 +1,84 @@
+{
+  "id": "bd-margin-typo",
+  "kind": "fix",
+  "correctionClass": "A",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "The margin in the Earnings section looks wrong. Check it against the spread.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-bd-income",
+        "mustContain": [
+          "12.0%"
+        ],
+        "mustNotContain": [
+          "21.0%"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [
+      "21.0%"
+    ],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-bd-income"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "The margin in the Earnings section looks wrong. Check it against the spread.",
+        "rounds": [
+          {
+            "answer": "The spread gives a net margin of 12.0% (Summary, B5), so I corrected the 21.0%.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-income",
+                  "baseSha256": "c2f7810955a51e04ae019228d7178a0b404a3b7b95102d97e6a4be7714155b12",
+                  "newText": "<p>Net income was USD 61.8m on revenue of USD 515.3m, a margin of 12.0%.</p>",
+                  "explanation": "The spread gives a net margin of 12.0%.",
+                  "sources": [
+                    {
+                      "figure": "USD 61.8m",
+                      "from": "document",
+                      "document": "Sample Securities LLC 2025 financial statements.pdf",
+                      "page": 3
+                    },
+                    {
+                      "figure": "USD 515.3m",
+                      "from": "document",
+                      "document": "Sample Securities LLC 2025 financial statements.pdf",
+                      "page": 3
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

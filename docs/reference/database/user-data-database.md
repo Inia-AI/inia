@@ -737,11 +737,11 @@ There is no `FileName`, `ContentType`, `Size`, `Hash`, or `StoragePath` column �
 | `DocumentClass` | string | The class the run reads the document under; stamped by the caller, the mouth, or, in the full edition, the screening stage |
 | `ShouldUseOcr` | boolean | Whether the document is transcribed by OCR |
 | `ShouldBeDisplayedInOutput` | boolean | Whether the document is listed in the output (default `true`) |
-| `ExcludedAt` | datetime | When a stage that runs before document processing took the document out of the run; `null` while it is run input |
-| `ExclusionReason` | string (≤64) | The stable code the excluding stage gave, today a `ScreeningReasonCodes` value (`Unreadable`, `NotExpectedDocument`, `NotNeeded`); `null` while the document is run input |
+| `ExcludedAt` | datetime | When the document was taken out of the run: by a stage that runs before document processing, or, for an output workbook and its Word copy, by a newer version of the workbook (`ReportFileRevisions`); `null` while it is run input. A restore of that version sets it back to `null` |
+| `ExclusionReason` | string (≤64) | The stable code: a `ScreeningReasonCodes` value from the excluding stage (`Unreadable`, `NotExpectedDocument`, `NotNeeded`), or `ReplacedByEdit` for an earlier version of an output workbook or its Word copy; `null` while the document is run input |
 | `CreatedAt` | datetime | Creation timestamp |
 
-The readers that filter by it: the report poll (`GetWorkflowExecutionQueryHandler`, which lists the dropped rows apart as `excludedDocuments`), the documents query (`PaginatedResponseDocumentsQueryHandler`), the Blazor documents list (`DocumentRepository.GetRunInputByJobIdAsync`), the re-run recipe of validation and of a stored-baseline regression re-run (`ValidationExecutionInputDocuments`), and the graph query's uploaded-class filter (`GraphQueryService`). A reader that needs every row on purpose reads the job's rows unfiltered: email intake, replay inheritance, the purge and the regression delete.
+The readers that filter by it: the report poll (`GetWorkflowExecutionQueryHandler`, which lists the dropped rows apart as `excludedDocuments`, leaving out the `ReplacedByEdit` rows, which are versions, not dropped files), the documents query (`PaginatedResponseDocumentsQueryHandler`), the Blazor documents list (`DocumentRepository.GetRunInputByJobIdAsync`), the re-run recipe of validation and of a stored-baseline regression re-run (`ValidationExecutionInputDocuments`), and the graph query's uploaded-class filter (`GraphQueryService`). A reader that needs every row on purpose reads the job's rows unfiltered: email intake, replay inheritance, the purge and the regression delete.
 
 The exclusion columns are platform vocabulary, not screening fields, and stay when the screening module is removed.
 
@@ -1007,13 +1007,13 @@ Note the FK direction: `Page` carries an `EmbeddingVectorId` pointing at `Embedd
 | `UserId` | string | The user who sent the message: the turn's spend is recorded under them, and the per-user running cap counts their turns. Indexed with `Status` |
 | `Number` | integer | Position in the conversation, from one |
 | `UserMessage` | text | The message as the user wrote it |
-| `AnswerMarkdown` | text (nullable) | The agent's answer, set when the turn completes |
+| `AnswerMarkdown` | text (nullable) | The agent's answer. While the turn is in flight, the settled answer of its last round that answered and went on to another (a round that only asked to open reports is not one), kept for recovery and shown to nobody |
 | `Status` | integer | `Queued` (0), `Running` (1), `Completed` (2), `Failed` (3), `Cancelled` (4). Indexed with `HostInstanceId` |
 | `ModelId` | string (≤256) | The model the turn ran on |
-| `RunExecutionId` | string (≤128, nullable) | Run id of the turn's latest pass; null until a run starts |
+| `RunExecutionId` | string (≤128, nullable) | Run id of the turn's latest pass; null until a run starts, and between two runs once the ended run's cost is in `CostUsd` |
 | `RunCount` | integer | Runs the turn bought, retries and continuation fallbacks included |
 | `ResumedSession` | boolean | Whether the turn continued the previous turn's session |
-| `CostUsd` | decimal(18,6) | The turn's billed spend |
+| `CostUsd` | decimal(18,6) | The turn's billed spend. While the turn is in flight, what its ended runs cost so far, billed when it settles |
 | `Error` | string (≤2000, nullable) | Plain-language reason a turn did not complete |
 | `LimitReached` | integer (nullable) | The limit the run stopped at before it answered: `Spending` (0) or `Time` (1); null when it hit none, also when the reaper abandoned it |
 | `StoppedByUserId` | string (≤450, nullable) | No longer written or read: since conversations are personal, only the sender stops a turn. Release 2.2.30 wrote the user who stopped a turn here and reads it with every turn, so the column stays while 2.2.30 can be a rollback target; a later release drops it |
@@ -1287,6 +1287,30 @@ There is no `Justification` or `Rating` column.
 | `RestoredVersion` | integer | For a restore from History, the version it made current; versions number the writes that changed `NewContent`, with 1 for the text before the first ([List a Paragraph's Versions](../api/reports.md#list-a-paragraphs-versions)) (nullable) |
 | `DroppedCitations` | jsonb | Serialized `List<Citation>`: the numerical citations this write dropped because their markers left the text, so an Undo or restore that brings a marker back brings the citation back. `[]` for rows written before the column existed |
 | `CreatedAt` | datetime | When the write happened |
+
+### ReportFileRevisions
+**Purpose**: One row for every new version of an output workbook of a run: an accepted set of Inia's that changed it, the Undo of one, or a restore of an earlier version ([Workbook versions](../../features/report-agent.md#workbook-versions)). It is written in the same transaction as the swap of the run's documents: the replaced version and its Word copy get `ExcludedAt` with the reason `ReplacedByEdit` in `DocumentInfos`, and the new version and its Word copy become run input. No version is ever deleted. The run's own document of the workbook is version 1 and names the workbook across its versions (`FirstDocumentId`); each row adds the next. The unique index on `(WorkflowExecutionId, FirstDocumentId, Version)` lets one writer make a version, and a second writer at the same moment is refused. Also indexed on `(OrganizationId, WorkflowExecutionId)`. The document ids are loose ids with no foreign key. A plain row, not an `Entity<T>`: never edited and never soft-deleted. The rows go only with their run: the soft-delete cleanup deletes them when it purges the run, and the account purge deletes an organization's rows.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `Id` | string (PK) | Unique revision identifier |
+| `OrganizationId` | string (≤450) | Owning organization |
+| `WorkflowExecutionId` | string (≤450) | The run that made the workbook (loose id, no FK) |
+| `DocumentClass` | string (≤450) | The document class the run filed the workbook under |
+| `FirstDocumentId` | string (≤450) | The run's own document of the workbook, its version 1 |
+| `Version` | integer | The version this row made current: 2 for a workbook's first row, one more for each after |
+| `ReplacedDocumentId` | string (≤450) | The document that was current until this row and left the run |
+| `ReplacementDocumentId` | string (≤450) | The document this row made current: the checked file for an Accept, an earlier version's own document for an Undo or a restore |
+| `ReplacedWordDocumentId`, `ReplacementWordDocumentId` | string (≤450) | The Word copy of each; null when the run made none |
+| `Origin` | integer | `ReportFileRevisionOrigin` enum (Accept=0, Undo=1, Restore=2) |
+| `UserId` | string (≤450) | Who made the version |
+| `ProposalSetId` | string (≤450) | The set of Inia's proposals this row accepted or undid; null for a restore |
+| `TurnId` | string (≤450) | The conversation turn that proposed the workbook change (nullable) |
+| `Request` | text | The analyst's request that led to the accepted set, copied in (nullable) |
+| `Explanation` | text | Inia's explanation of the workbook change, copied in (nullable) |
+| `RestoredVersion` | integer | For a restore, the version it made current again (nullable) |
+| `Cells` | text | JSON: the input cells this version changed from the version before, each with its value and formula before and after (nullable) |
+| `CreatedAt` | datetime | When the version was made |
 
 ### ReportDataOutputs
 **Purpose**: One block's JSON that a run returns beside its report ([Get Report Data Outputs](../api/reports.md#get-report-data-outputs)), written by the per-block writer when the block finishes. Never edited. Indexed on `(WorkflowReportId, Name)`.

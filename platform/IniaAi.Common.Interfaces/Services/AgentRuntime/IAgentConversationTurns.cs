@@ -60,8 +60,10 @@ public interface IAgentConversationTurns
     /// <summary>
     /// Stops a turn of a conversation the user holds. A waiting turn is marked Cancelled. A turn this host runs is cancelled
     /// through its job, which bills the spend and settles the row. A turn another host runs is
-    /// cancelled on the runtime by its run id, and that host settles it; one that has no run id
-    /// yet is refused with <see cref="AgentConversationErrors.StartingElsewhere"/>. A turn whose
+    /// cancelled on the runtime by its run id, and that host settles it. While that turn's first or next run
+    /// is still starting, the stop is recorded, and that host cancels the run once it has recorded it.
+    /// Refused with <see cref="AgentConversationErrors.StartingElsewhere"/> only when this host has no
+    /// agent runtime to cancel another host's run with. A turn whose
     /// host is this one but whose job is gone is settled here, its run cancelled and billed.
     /// </summary>
     Task<ErrorOr<Success>> CancelAsync(AgentConversationTurnKey key, CancellationToken cancellationToken = default);
@@ -129,9 +131,11 @@ public interface IAgentConversationConsumer
 
     /// <summary>
     /// Admits a message before its turn is recorded, or refuses it with the reason its sender
-    /// reads. Called under the shared layer's lock, after the busy refusal and the running caps,
-    /// so messages sent at the same moment are admitted one at a time and each turn admitted is
-    /// recorded, waiting or running, before the next message is admitted. Admits every message
+    /// reads. Called under the shared layer's lock of the purpose and organization, which holds on
+    /// every host and in a transaction of the scope's own UserData context, after the busy refusal
+    /// and the running caps, so messages sent at the same moment are admitted one at a time and each
+    /// turn admitted is recorded, waiting or running, before the next message is admitted. It may
+    /// run again when a transient database fault retries the transaction. Admits every message
     /// unless the consumer says otherwise.
     /// </summary>
     Task<ErrorOr<Success>> AdmitAsync(AgentConversationSubmission submission, AgentConversation conversation, CancellationToken cancellationToken)
@@ -146,11 +150,42 @@ public interface IAgentConversationConsumer
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Undoes what a turn left half done, once it settled without an answer: stopped, failed or
+    /// declined. A turn that keeps an earlier round's answer completed, so it is not undone. Called
+    /// at most once per turn, before anyone is told the turn changed. A fault here is logged and
+    /// changes nothing about how the turn settled.
+    /// </summary>
+    Task TurnUnfinishedAsync(string turnId, CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// Drops what the consumer keeps of turns settled before the retention window that may hold
     /// what the agent read, for turns of a conversation still in use. Called once per turn; a sweep
     /// that fails before it marks the turn pruned calls it again, so it must be safe to repeat.
     /// </summary>
     Task PruneTurnsAsync(IReadOnlyList<string> turnIds, CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Drops what the consumer keeps outside the conversation's own rows, just before the ended
+    /// conversation is deleted with everything that hangs off it. A fault here is logged and does not
+    /// hold the conversation back; what is left behind is for <see cref="SweepLeftoversAsync"/>. A
+    /// sweep that fails to delete the conversation calls it again, so it must be safe to repeat.
+    /// </summary>
+    Task ConversationDeletingAsync(AgentConversation conversation, CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Drops what the consumer kept for conversations that are gone, such as those deleted with their
+    /// subject. Called once per retention sweep; a fault here is logged.
+    /// </summary>
+    Task SweepLeftoversAsync(CancellationToken cancellationToken)
     {
         return Task.CompletedTask;
     }
@@ -249,7 +284,7 @@ public static class AgentConversationErrors
         BUSY_CODE, "Another message was being recorded at the same moment. Send it again.");
 
     public static Error StartingElsewhere => Error.Conflict(
-        STARTING_ELSEWHERE_CODE, "The message is still starting on another server. Try again in a moment.");
+        STARTING_ELSEWHERE_CODE, "The message runs on another server and could not be stopped from here. Try again in a moment.");
 
     public static Error AlreadyRunning => Error.Conflict(
         ALREADY_RUNNING_CODE, "Inia is still answering your message in this or another of your conversations on this report. Wait for its answer or stop it, then send this one.");

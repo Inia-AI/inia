@@ -28,18 +28,28 @@ public sealed class StoredKeyResolver : IStoredKeyResolver
 
     public async Task<string?> ResolveAsync(string organizationId, string name, CancellationToken cancellationToken)
     {
-        string? protectedValue = await _coreUnitOfWork.Repository<OrganizationStoredKey>()
+        string? protectedValue = await ProtectedValueAsync(organizationId, name, cancellationToken);
+        return protectedValue is null ? _storedKeySettings.DeploymentValue(name) : Unprotect(protectedValue, name);
+    }
+
+    public async Task<string?> ResolveOwnAsync(string organizationId, string name, CancellationToken cancellationToken)
+    {
+        string? protectedValue = await ProtectedValueAsync(organizationId, name, cancellationToken);
+        return protectedValue is null ? null : Unprotect(protectedValue, name);
+    }
+
+    private Task<string?> ProtectedValueAsync(string organizationId, string name, CancellationToken cancellationToken)
+    {
+        return _coreUnitOfWork.Repository<OrganizationStoredKey>()
             .GetAll()
             .AsNoTracking()
             .Where(key => key.OrganizationId == organizationId && key.Name == name)
             .Select(key => key.ProtectedValue)
             .FirstOrDefaultAsync(cancellationToken);
+    }
 
-        if (protectedValue is null)
-        {
-            return _storedKeySettings.DeploymentValue(name);
-        }
-
+    private string Unprotect(string protectedValue, string name)
+    {
         try
         {
             return _cipher.Unprotect(protectedValue);

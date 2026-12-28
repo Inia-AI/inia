@@ -7,6 +7,8 @@ using IniaAi.Common.Enums;
 using IniaAi.Domain.Core.Interfaces;
 using IniaAi.Domain.Entities.Documents;
 using IniaAi.Domain.Entities.WorkflowExecutions;
+using IniaAi.Domain.Entities.Workflows;
+using IniaAi.Domain.Enums;
 using IniaAi.Domain.Specifications.Documents;
 using IniaAi.Domain.UserData.Interfaces;
 using IniaAi.Infrastructure.Persistence.Core.Repositories;
@@ -32,6 +34,7 @@ public class GetWorkflowExecutionQueryHandlerExcludedDocumentsTests : IDisposabl
     private const string USER_ID = "user-test";
     private const string JOB_ID = "job-excluded-documents";
     private const string REASON = "NotExpectedDocument";
+    private const string OUTPUT_CLASS = "spread";
 
     private readonly Microsoft.Extensions.DependencyInjection.ServiceProvider _serviceProvider;
     private readonly UserDataDbContext _context;
@@ -74,6 +77,40 @@ public class GetWorkflowExecutionQueryHandlerExcludedDocumentsTests : IDisposabl
         Assert.Equal("holiday-photo", excluded.Name);
         Assert.Equal(REASON, excluded.ExclusionReason);
         Assert.NotNull(excluded.ExcludedAt);
+    }
+
+    [Fact]
+    public async Task Handle_AnEarlierVersionOfAnOutputWorkbook_IsInNeitherList_AndTheCurrentOneNamesEveryVersion()
+    {
+        var workflow = new Workflow("Spread") { OrganizationId = ORG_ID };
+        _ = new DocumentClass(workflow, OUTPUT_CLASS) { DisplayName = "Spread", IsOutputDocument = true };
+        _ = await _context.Workflows.AddAsync(workflow, TestContext.Current.CancellationToken);
+        WorkflowExecution execution = await SeedExecutionAsync(workflowId: workflow.Id);
+        Document first = await SeedDocumentInfoAsync("spread.xlsx", excluded: false, OUTPUT_CLASS, MediaType.ApplicationVndOpenXmlFormatsOfficeDocumentSpreadsheetMlSheet, DocumentInfo.REPLACED_BY_EDIT);
+        Document current = await SeedDocumentInfoAsync("spread.xlsx", excluded: false, OUTPUT_CLASS, MediaType.ApplicationVndOpenXmlFormatsOfficeDocumentSpreadsheetMlSheet);
+        _ = await _context.ReportFileRevisions.AddAsync(
+            new ReportFileRevision
+            {
+                OrganizationId = ORG_ID,
+                WorkflowExecutionId = execution.Id,
+                DocumentClass = OUTPUT_CLASS,
+                FirstDocumentId = first.Id,
+                Version = 2,
+                ReplacedDocumentId = first.Id,
+                ReplacementDocumentId = current.Id,
+                Origin = ReportFileRevisionOrigin.Accept,
+                UserId = USER_ID,
+            },
+            TestContext.Current.CancellationToken);
+        _ = await _context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        _context.ChangeTracker.Clear();
+
+        WorkflowExecutionDto result = await HandleAsync(execution.Id);
+
+        WorkflowExecutionDocumentDto shown = Assert.Single(result.WorkflowExecutionDocuments!);
+        Assert.Equal((current.Id, (int?)2), (shown.FileId, shown.WorkbookVersion));
+        Assert.Equal([(1, first.Id), (2, current.Id)], shown.WorkbookVersions!.Select(static version => (version.Number, version.FileId)));
+        Assert.Empty(result.ExcludedDocuments!);
     }
 
     [Fact]
@@ -150,13 +187,14 @@ public class GetWorkflowExecutionQueryHandlerExcludedDocumentsTests : IDisposabl
         return result.Value;
     }
 
-    private async Task<WorkflowExecution> SeedExecutionAsync(string? failureKind = null, string? failureDetail = null)
+    private async Task<WorkflowExecution> SeedExecutionAsync(string? failureKind = null, string? failureDetail = null, string? workflowId = null)
     {
         var execution = new WorkflowExecution
         {
             OrganizationId = ORG_ID,
             WorkflowTypeId = "workflow-type-1",
             JobId = JOB_ID,
+            WorkflowId = workflowId,
         };
 
         if (failureKind is not null)
@@ -173,16 +211,26 @@ public class GetWorkflowExecutionQueryHandlerExcludedDocumentsTests : IDisposabl
         return execution;
     }
 
-    private async Task<Document> SeedDocumentInfoAsync(string fileName, bool excluded)
+    private async Task<Document> SeedDocumentInfoAsync(
+        string fileName,
+        bool excluded,
+        string documentClass = "",
+        MediaType mediaType = MediaType.ApplicationPdf,
+        string? replacedBy = null)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(fileName);
         var fileMetadata = new FileMetadata(ORG_ID, fileName, bytes);
-        var document = new Document(fileMetadata, MediaType.ApplicationPdf);
-        var documentInfo = new DocumentInfo(document.Id) { Document = document, JobId = JOB_ID };
+        var document = new Document(fileMetadata, mediaType) { OrganizationId = ORG_ID };
+        var documentInfo = new DocumentInfo(document.Id) { Document = document, JobId = JOB_ID, DocumentClass = documentClass };
 
         if (excluded)
         {
             documentInfo.ExcludeFromRun(REASON, DateTime.UtcNow);
+        }
+
+        if (replacedBy is not null)
+        {
+            documentInfo.ExcludeFromRun(replacedBy, DateTime.UtcNow);
         }
 
         _ = await _context.Set<DocumentInfo>().AddAsync(documentInfo, TestContext.Current.CancellationToken);

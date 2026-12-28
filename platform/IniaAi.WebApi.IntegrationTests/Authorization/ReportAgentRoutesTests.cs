@@ -29,6 +29,7 @@ namespace IniaAi.WebApi.IntegrationTests.Authorization;
 /// conversations; a running report and another run's document are refused, and another
 /// organization's report answers 404.
 /// </summary>
+[Collection(ReportMessageHost.COLLECTION)]
 public sealed class ReportAgentRoutesTests : IAsyncLifetime
 {
     private const string MODEL = "us.anthropic.claude-sonnet-5-5";
@@ -38,7 +39,7 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
     private const string CANCEL = "api/v1/workflow-reports/{0}/conversations/{1}/messages/{2}/cancel";
     private const string MISSING = "missing";
 
-    private readonly StubAgentRuntimeClient _runtime = new();
+    private readonly StubAgentRuntimeClient _runtime = ReportMessageHost.HoldingRuntime();
     private readonly List<string> _executionIds = [];
     private ClientBuilder _api = default!;
     private TestAccount _account = default!;
@@ -48,9 +49,6 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _runtime.OnStartRun = static request => new AgentRunMonitor { ExecutionId = request.ExecutionId, Status = AgentRunStatus.Running, PollInterval = TimeSpan.FromMilliseconds(50) };
-        _runtime.OnGetRun = static id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Running, PollInterval = TimeSpan.FromMilliseconds(50) };
-        _runtime.OnCancelRun = static id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled };
         _api = ClientBuilder.WithSettings(
             new Dictionary<string, string>
             {
@@ -64,6 +62,7 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
             {
                 _ = services.RemoveAll<IAgentRuntimeClient>();
                 _ = services.AddSingleton<IAgentRuntimeClient>(_runtime);
+                services.RunReportMessages();
             });
         _account = await TestAccount.CreateAsync(_api, ("other", true, false));
         (_accessToken, _) = await _account.SignInAsync();
@@ -80,25 +79,32 @@ public sealed class ReportAgentRoutesTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        using (IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope())
+        try
         {
-            UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
-            _ = await db.AgentConversations.Where(row => row.SubjectId != null && _executionIds.Contains(row.SubjectId)).ExecuteDeleteAsync();
-            List<string> jobIds = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).Select(static row => row.JobId!).ToListAsync();
-            List<string> documentIds = await db.DocumentInfos.Where(row => jobIds.Contains(row.JobId!)).Select(static row => row.DocumentId).ToListAsync();
-            _ = await db.Pages.Where(row => documentIds.Contains(row.DocumentId)).ExecuteDeleteAsync();
-            _ = await db.DocumentInfos.Where(row => documentIds.Contains(row.DocumentId)).ExecuteDeleteAsync();
-            List<string> fileIds = await db.Documents.IgnoreQueryFilters().Where(row => documentIds.Contains(row.Id)).Select(static row => row.FileMetadataId).ToListAsync();
-            _ = await db.Documents.IgnoreQueryFilters().Where(row => documentIds.Contains(row.Id)).ExecuteDeleteAsync();
-            _ = await db.FileMetadata.IgnoreQueryFilters().Where(row => fileIds.Contains(row.Id)).ExecuteDeleteAsync();
-            _ = await db.ReportParagraphs.Where(row => _executionIds.Contains(row.Section.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
-            _ = await db.ReportSections.Where(row => _executionIds.Contains(row.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
-            _ = await db.WorkflowReports.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.WorkflowExecutionId!)).ExecuteDeleteAsync();
-            _ = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).ExecuteDeleteAsync();
-        }
+            using (IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope())
+            {
+                UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+                _ = await db.AgentConversations.Where(row => row.SubjectId != null && _executionIds.Contains(row.SubjectId)).ExecuteDeleteAsync();
+                List<string> jobIds = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).Select(static row => row.JobId!).ToListAsync();
+                List<string> documentIds = await db.DocumentInfos.Where(row => jobIds.Contains(row.JobId!)).Select(static row => row.DocumentId).ToListAsync();
+                _ = await db.Pages.Where(row => documentIds.Contains(row.DocumentId)).ExecuteDeleteAsync();
+                _ = await db.DocumentInfos.Where(row => documentIds.Contains(row.DocumentId)).ExecuteDeleteAsync();
+                List<string> fileIds = await db.Documents.IgnoreQueryFilters().Where(row => documentIds.Contains(row.Id)).Select(static row => row.FileMetadataId).ToListAsync();
+                _ = await db.Documents.IgnoreQueryFilters().Where(row => documentIds.Contains(row.Id)).ExecuteDeleteAsync();
+                _ = await db.FileMetadata.IgnoreQueryFilters().Where(row => fileIds.Contains(row.Id)).ExecuteDeleteAsync();
+                _ = await db.ReportParagraphs.Where(row => _executionIds.Contains(row.Section.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
+                _ = await db.ReportSections.Where(row => _executionIds.Contains(row.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
+                _ = await db.WorkflowReports.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.WorkflowExecutionId!)).ExecuteDeleteAsync();
+                _ = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).ExecuteDeleteAsync();
+            }
 
-        await _colleague.DisposeAsync();
-        await _account.DisposeAsync();
+            await _colleague.DisposeAsync();
+            await _account.DisposeAsync();
+        }
+        finally
+        {
+            await _api.DisposeAsync();
+        }
     }
 
     [Fact]

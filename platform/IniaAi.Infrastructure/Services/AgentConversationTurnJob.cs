@@ -96,14 +96,15 @@ public sealed class AgentConversationTurnJob
     }
 
     /// <summary>
-    /// The last line of defence: the runner settles its own faults with the spend it saw, so a
-    /// turn still in flight here never reached a run, and settles at no cost.
+    /// The last line of defence: the runner settles its own faults with the spend it saw, so a turn
+    /// still in flight here never reached a run or could not be settled. It is abandoned as recovery
+    /// would: whatever it bought is stopped and billed, and an answer it holds is kept.
     /// </summary>
     private async Task SettleQuietlyAsync(string turnId, AgentConversationTurnStatus status, string error)
     {
         try
         {
-            _ = await _ledger.SettleAsync(turnId, new AgentConversationVerdict(status, null, 0m, error));
+            _ = await _ledger.AbandonAsync(turnId, status, error);
         }
         catch (Exception exception)
         {

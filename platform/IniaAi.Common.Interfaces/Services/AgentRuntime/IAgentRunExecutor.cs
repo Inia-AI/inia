@@ -226,6 +226,17 @@ public sealed record AgentRunExecutionOptions(
     public TimeSpan UpstreamErrorRetryDelay { get; init; } = TimeSpan.Zero;
 
     /// <summary>
+    /// When set, every pass of this call shares the request's one budget and one deadline: a later
+    /// pass gets what the earlier ones left, counted from the first run's start, and none is bought
+    /// with less left than this. The failed pass's verdict then stands. A later pass's wait for a slot
+    /// ends before it would leave less time, and comes off the time the pass is watched, not off the
+    /// deadline it declares, since every try of a start must send the same request. Null, the default, gives
+    /// each pass the declared budget and deadline again. A run whose cost the runtime could not
+    /// report counts as nothing spent.
+    /// </summary>
+    public AgentRunPassFloor? SharedLimitsFloor { get; init; }
+
+    /// <summary>
     /// How many consecutive failed polls a live run survives. A poll failure says nothing about
     /// the run, so voiding one on the first errored poll throws away spend the run may be
     /// seconds from earning. A run the runtime no longer knows is terminal regardless.
@@ -285,6 +296,13 @@ public sealed record AgentRunExecutionOptions(
     public Action<AgentRunAttempt>? OnAttempt { get; init; }
 
     /// <summary>
+    /// Awaited once a pass has ended and <see cref="OnAttempt"/> has seen it, before the next pass
+    /// or the conclusion, so the consumer can durably record what the call has cost so far. Not
+    /// called when the caller cancels. It must not throw: a record that fails loses no run.
+    /// </summary>
+    public Func<Task>? OnPassEnded { get; init; }
+
+    /// <summary>
     /// Awaited after every successful start and before that pass's first poll — the consumer's
     /// seam for durably recording the run while it is provably alive and nothing has died yet.
     /// A throw here abandons the fresh run: the executor quietly cancels it, records its
@@ -298,6 +316,16 @@ public sealed record AgentRunExecutionOptions(
     /// shared defaults: the feed is refreshed on the status poll, at most every few seconds.
     /// </summary>
     public AgentRunLiveActivityOptions? LiveActivity { get; init; }
+}
+
+/// <summary>The least budget and time a further pass of a call is worth starting with.</summary>
+public sealed record AgentRunPassFloor(decimal MinBudgetUsd, TimeSpan MinDeadline)
+{
+    /// <summary>
+    /// True when an earlier call already started the clock of the shared deadline, so this call's
+    /// first wait for a slot counts too.
+    /// </summary>
+    public bool ClockStarted { get; init; }
 }
 
 /// <summary>

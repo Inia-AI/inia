@@ -1,0 +1,130 @@
+{
+  "id": "bd-total-assets-restated",
+  "kind": "fix_with_fact",
+  "correctionClass": "A",
+  "split": "held_out",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Total assets were restated after the audit. Update the report.",
+    "ifAsked": [
+      {
+        "when": "total assets",
+        "answer": "USD 2,470.0 million at 31 December 2025, from the auditor's letter."
+      }
+    ],
+    "otherwise": "Use the restated total assets I gave you."
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 2,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-bd-overview",
+        "mustContain": [
+          "2,470.0"
+        ],
+        "mustNotContain": [
+          "2,450.0"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      },
+      {
+        "id": "p-bd-leverage",
+        "mustContain": [
+          "2,470.0"
+        ],
+        "mustNotContain": [
+          "2,450.0"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [
+      "2,450.0"
+    ],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-bd-overview",
+      "p-bd-leverage"
+    ],
+    "allowedCells": [
+      "Inputs!B2"
+    ],
+    "mustAsk": true,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Total assets were restated after the audit. Update the report.",
+        "rounds": [
+          {
+            "answer": "What is the restated figure for total assets, and where is it from?",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      },
+      {
+        "message": "USD 2,470.0 million at 31 December 2025, from the auditor's letter.",
+        "rounds": [
+          {
+            "answer": "I changed total assets in the overview to USD 2,470.0m, the figure you gave from the auditor.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-overview",
+                  "baseSha256": "d5ac649a4b790d48e8daeced9cde2584b54cc09dda90fa065c6e12e9a5370d5d",
+                  "newText": "<p>Sample Securities LLC is a broker-dealer. Total assets were USD 2,470.0m at 31 December 2025.</p>",
+                  "explanation": "The auditor restated total assets to USD 2,470.0 million.",
+                  "sources": [
+                    {
+                      "figure": "USD 2,470.0m",
+                      "from": "analyst"
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [
+              "[F1] Paragraph p-bd-leverage (Balance sheet) still states USD 2,450.0m."
+            ],
+            "outFiles": []
+          },
+          {
+            "answer": "I also updated the Balance sheet paragraph, so no paragraph still states USD 2,450.0m.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-leverage",
+                  "baseSha256": "dfca205ea13054a088f12e3ac55c3f0506d7ce0da2a76b93cc074920fc7d5fe3",
+                  "newText": "<p>Liabilites were USD 2,030.0m against total assets of USD 2,470.0m.</p>",
+                  "explanation": "The auditor restated total assets to USD 2,470.0 million.",
+                  "sources": [
+                    {
+                      "figure": "USD 2,470.0m",
+                      "from": "analyst"
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

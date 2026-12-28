@@ -165,15 +165,18 @@ const wrapWithCitedTooltip = (html: string, citedText: string | null): string =>
 const pageButtonHtml = (safeLabel: string, safePageId: string, source?: DocumentCitationSource): string => {
   const filePage = source?.filePageNumber || source?.pageNumber || 0
   const place = source?.documentId && filePage > 0
-    ? ` data-document-id="${escapeHtml(source.documentId)}" data-document-name="${escapeHtml(source.documentName || t('shared.citations.sources.document'))}" data-file-page="${filePage}"`
+    ? ` data-document-id="${escapeHtml(source.documentId)}" data-document-name="${escapeHtml(source.documentName || t('shared.citations.sources.document'))}" data-file-page="${filePage}"${source.filePageNumber ? '' : ` data-run-page="${filePage}"`}`
     : ''
   return `<button type="button" class="fact-document-link fact-source-link cursor-pointer text-left" aria-haspopup="dialog" data-doc-name="${safeLabel}" data-page-id="${safePageId}"${place}>${safeLabel}</button>`
 }
 
 const iniaSourceOf = (pageButton: HTMLElement, fact: HTMLElement | null): IniaPageSource | undefined => {
-  const { documentId, documentName, filePage } = pageButton.dataset
+  const { documentId, documentName, filePage, runPage } = pageButton.dataset
   const page = Number(filePage)
-  return fact && documentId && documentName && page > 0 ? { fact, page: { documentId, documentName, page } } : undefined
+  if (!fact || !documentId || !documentName || !(page > 0)) {
+    return undefined
+  }
+  return { fact, page: { documentId, documentName, page, ...(runPage ? { runPage: Number(runPage) } : {}) } }
 }
 
 const truncateUrl = (url: string, maxLength = 50): string => {

@@ -27,6 +27,10 @@ export interface WorkflowExecutionDocument {
   excludedAt?: string | null
   /** Why the run took this document out of its input, such as Unreadable, NotExpectedDocument or NotNeeded. Null for a document the run used. */
   exclusionReason?: string | null
+  /** The number of the version in use, on an output workbook of the run. Absent on every other document. */
+  workbookVersion?: number | null
+  /** Every version of an output workbook, version 1 first, each with its file. Absent on every other document. */
+  workbookVersions?: { number: number; fileId: string }[] | null
 }
 
 export interface WorkflowExecutionVariableValue {
@@ -264,6 +268,34 @@ export interface ReportParagraphVersion {
   current: boolean
 }
 
+export type ReportWorkbookVersionKind = 'original' | 'accept' | 'undo' | 'restore'
+
+export interface ReportWorkbookCellChange {
+  cell: string
+  oldValue: string | null
+  newValue: string | null
+  oldFormula?: string | null
+  newFormula?: string | null
+  oldShown?: string | null
+  newShown?: string | null
+  row?: string | null
+  column?: string | null
+}
+
+export interface ReportWorkbookVersion {
+  number: number
+  kind: ReportWorkbookVersionKind
+  by: string | null
+  at: string
+  fileId: string
+  wordFileId: string | null
+  request: string | null
+  explanation: string | null
+  restoredVersion: number | null
+  cells: ReportWorkbookCellChange[]
+  current: boolean
+}
+
 export interface ReportParagraphSave extends UpdateReportParagraphRequest {
   id: string
 }
@@ -321,4 +353,79 @@ export interface UpdateReportFeedbackStatusRequest {
   status: ReportFeedbackStatus
   /** Required when `status` is Dismissed, ignored otherwise. */
   dismissReason?: string | null
+}
+
+export type WorkbookPreviewMark = 'edited' | 'moved'
+
+export interface WorkbookPreviewCell {
+  column: number
+  /** The value as the cell shows it, after the change. Absent on an empty cell, and where the file stores no result for the cell's formula. */
+  shown?: string | null
+  formula?: string | null
+  /** Set on a cell that differs between the two files: Inia changed it, or its result moved. */
+  mark?: WorkbookPreviewMark | null
+  /** The value before the change. Absent on a cell with no mark, and on one that was empty. */
+  wasShown?: string | null
+  wasFormula?: string | null
+  isNumber?: boolean
+  /** The place of the cell's look in the preview's `styles`. */
+  style?: number | null
+}
+
+export interface WorkbookPreviewRow {
+  index: number
+  hidden?: boolean
+  cells: WorkbookPreviewCell[]
+}
+
+export interface WorkbookPreviewColumn {
+  index: number
+  /** In characters, as Excel states a width. */
+  width: number
+  hidden?: boolean
+}
+
+/** Rows or columns that hold something and are not in the preview, with the changed cells they hold. */
+export interface WorkbookPreviewGap {
+  first: number
+  last: number
+  edited: number
+  moved: number
+  /** Every one of them is hidden in the workbook. */
+  hidden?: boolean
+}
+
+export interface WorkbookPreviewSheet {
+  name: string
+  hidden?: boolean
+  rightToLeft?: boolean
+  edited: number
+  moved: number
+  /** Results that may have moved or not: the file before stores no value for them, and no check lists every result that moved. */
+  unknown?: number
+  frozenRows?: number
+  frozenColumns?: number
+  /** Empty on a sheet with no changed cell, and on one past the limit of the preview. */
+  columns: WorkbookPreviewColumn[]
+  rows: WorkbookPreviewRow[]
+  merges?: string[]
+  rowGaps?: WorkbookPreviewGap[]
+  columnGaps?: WorkbookPreviewGap[]
+}
+
+export interface WorkbookPreviewStyle {
+  bold?: boolean
+  /** The fill as #RRGGBB. */
+  fill?: string | null
+  align?: 'left' | 'center' | 'right' | null
+  wrap?: boolean
+  indent?: number
+  lineAbove?: boolean
+  lineBelow?: boolean
+}
+
+/** A read-only picture of the sheets around a workbook's changed cells, made from the file before and the file after. */
+export interface WorkbookPreview {
+  sheets: WorkbookPreviewSheet[]
+  styles: WorkbookPreviewStyle[]
 }

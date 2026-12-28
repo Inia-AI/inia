@@ -17,6 +17,7 @@ import { sha256Hex } from "../hash.js";
 import { CAPACITY_REASONS } from "../http-transport.js";
 import type { Logger } from "../logger.js";
 import { createNoopMetrics } from "../metrics.js";
+import type { RecalcFn, RecalcOutcome } from "../recalc.js";
 import type { StagedInput } from "../run-documents.js";
 import { createRunFilesView, publishRunArtifacts, type RunFilesView } from "../run-files.js";
 import { removeOwnTree } from "../run-files-test-helpers.js";
@@ -167,6 +168,7 @@ async function launch(input: {
   documentStore?: DocumentStore;
   runFiles?: RunFilesView;
   checkpointStore?: CheckpointStore;
+  recalc?: RecalcFn;
 }): Promise<Harness> {
   const clock = { ms: FIXED_NOW_MS };
   const server = startServer(input.config ?? fixtureConfig(), {
@@ -180,6 +182,7 @@ async function launch(input: {
     logger: silentLogger(),
     metrics: createNoopMetrics(),
     ...(input.admission === undefined ? {} : { admission: input.admission }),
+    ...(input.recalc === undefined ? {} : { recalc: input.recalc }),
   });
   openServers.push(server);
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
@@ -837,6 +840,118 @@ async function captureRefusalCases(): Promise<void> {
   });
 }
 
+const RECALC_ORIGINAL = Buffer.from("the original workbook's bytes");
+const RECALC_EDITED = Buffer.from("the edited workbook's bytes");
+
+function recalcBody(editedSha256 = sha256Hex(RECALC_EDITED)): unknown {
+  return {
+    original: { sha256: sha256Hex(RECALC_ORIGINAL), bytesBase64: RECALC_ORIGINAL.toString("base64") },
+    edited: { sha256: editedSha256, bytesBase64: RECALC_EDITED.toString("base64") },
+    format: "xlsx",
+    watch: ["Ratios!C9", "Ratios!C10"],
+  };
+}
+
+// The handler's real parsing, admission and answer around a stand-in for the sandbox, whose real
+// LibreOffice run src/contracts/recalc.test.ts covers.
+const RECALCULATED: RecalcOutcome = {
+  outcome: "recalculated",
+  engine: "LibreOffice 25.2.3.2",
+  formulaCells: 12,
+  changed: 2,
+  changes: [
+    { cell: "Ratios!C7", before: 0.18394, after: 0.19021, stored: 0.18394, formula: "C5/C6", format: "0.0%" },
+    { cell: "Ratios!C9", before: 3, after: 2, stored: 2, formula: "IF(C7>0.19,2,3)", format: "General" },
+  ],
+  errorCells: 1,
+  newErrors: [{ cell: "Ratios!D4", value: "#REF!", format: "#,##0" }],
+  uncalculatedCells: 1,
+  uncalculated: [{ cell: "Ratios!E2", value: 0.25, calculated: "#NAME?", format: "0%" }],
+  volatileCells: 1,
+  volatile: ["Ratios!B1"],
+  volatileChanged: 1,
+  volatileChanges: [
+    {
+      cell: "Ratios!B3",
+      before: 400,
+      after: 500,
+      stored: 500,
+      formula: "IF(B2>TODAY(),C2,0)",
+      format: "#,##0",
+      clock: "date",
+    },
+  ],
+  unconfirmedCells: 5,
+  unconfirmed: [
+    { cells: "Ratios!F2:F4", count: 3, reason: "data_table" },
+    { cells: "Ratios!G2", count: 1, reason: "not_reproduced" },
+    { cells: "Ratios!G3", count: 1, reason: "reads_unconfirmed" },
+  ],
+  watched: [
+    { cell: "Ratios!C9", before: 3, after: 2, stored: 2, formula: "IF(C7>0.19,2,3)", format: "General" },
+    {
+      cell: "Ratios!C10",
+      before: "BB",
+      after: "B",
+      stored: "BB",
+      formula: 'IF(B1-C2>365,"B","BB")',
+      format: "General",
+      volatile: true,
+      clock: "date",
+    },
+  ],
+  writeBack: { sha256: sha256Hex(Buffer.from("written")), sizeBytes: 7 },
+  totalSeconds: 0.94,
+  poolWaitSeconds: 0,
+  memoryLimitMb: 768,
+};
+
+async function captureRecalcCases(): Promise<void> {
+  const recalculating = await launch({ recalc: () => Promise.resolve(RECALCULATED) });
+  await record("recalc.recalculated", {
+    harness: recalculating,
+    method: "POST",
+    path: "/v1/recalc",
+    body: recalcBody(),
+  });
+  await record("recalc.sha256_mismatch", {
+    harness: recalculating,
+    method: "POST",
+    path: "/v1/recalc",
+    body: recalcBody(sha256Hex(RECALC_ORIGINAL)),
+  });
+  await record("recalc.method_not_allowed", { harness: recalculating, method: "GET", path: "/v1/recalc" });
+
+  const timingOut = await launch({
+    recalc: () =>
+      Promise.resolve({
+        outcome: "unavailable",
+        reason: "timeout",
+        message: "the recalculation did not finish in 60 seconds and was stopped",
+      }),
+  });
+  await record("recalc.unavailable_timeout", {
+    harness: timingOut,
+    method: "POST",
+    path: "/v1/recalc",
+    body: recalcBody(),
+  });
+
+  const chatDisabled = await launch({
+    recalc: () => Promise.resolve(RECALCULATED),
+    admission: createAdmissionQueue(
+      { poolSize: 32, chatReservedSlots: 0, chatMaxSlots: 0 },
+      { freeSlots: () => 32, random: () => 0 },
+    ),
+  });
+  await record("recalc.capacity_chat_disabled", {
+    harness: chatDisabled,
+    method: "POST",
+    path: "/v1/recalc",
+    body: recalcBody(),
+  });
+}
+
 async function captureScaledCapCases(): Promise<void> {
   const bodyLimitBytes = 1024;
   const tinyBody = await launch({ config: fixtureConfig({ bodyLimitBytes }) });
@@ -967,6 +1082,7 @@ describe("the published HTTP wire contract", () => {
       await captureFilesCases();
       await captureCheckpointCases();
       await captureRefusalCases();
+      await captureRecalcCases();
       await captureScaledCapCases();
     } finally {
       await closeServers();

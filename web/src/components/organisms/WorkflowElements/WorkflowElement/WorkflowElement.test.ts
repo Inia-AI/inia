@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { EN } from '@/assets/locales/en'
 import WorkflowElement from './WorkflowElement.vue'
+import { PARAGRAPH_EDITS_KEY, type ParagraphEdit } from '@/lib/paragraphEdits'
 import { answerCapabilities, EVERY_CAPABILITY, resetCapabilities, WITH_INIA } from '@/test/helpers/capabilities'
 
 describe('WorkflowElement actions', () => {
@@ -90,6 +91,44 @@ describe('WorkflowElement paragraph strip and Inia', () => {
     await flushPromises()
 
     expect(document.activeElement).toBe(history.element)
+    wrapper.unmount()
+  })
+})
+
+describe('WorkflowElement kept edits', () => {
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: EN }, missingWarn: false, fallbackWarn: false })
+  const FIELDS = [
+    { field: 'heading', label: 'Heading text', edit: 'Edit heading', cleared: { subtitle: '' }, value: 'Net revenue' },
+    { field: 'body', label: 'Paragraph text', edit: 'Edit paragraph', cleared: { content: null }, value: '<p>Typed for minutes.</p>' },
+  ]
+
+  it.each(FIELDS)('keeps the $field editor and its text when a colleague clears that $field, and lets it go on Cancel with focus in the paragraph', async ({ label, edit, cleared, value }) => {
+    const edits = reactive(new Map<string, ParagraphEdit>())
+    const element = { id: 'p1', subtitle: 'Revenue', content: '<p>Revenue grew.</p>', baseSha256: 'base-1' }
+    const TiptapStub = defineComponent({ name: 'TiptapEditor', props: ['modelValue', 'label'], template: '<textarea :aria-label="label" :value="modelValue" />' })
+    const wrapper = mount(WorkflowElement, {
+      props: { sectionId: 's1', executionId: 'run-1', element },
+      global: {
+        plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
+        stubs: { AiPanel: true, TiptapEditor: TiptapStub, DynamicChartRenderer: true },
+        provide: { [PARAGRAPH_EDITS_KEY as symbol]: edits },
+      },
+      attachTo: document.body,
+    })
+    ;(wrapper.get(`button[aria-label="${edit}"]`).element as HTMLButtonElement).click()
+    await flushPromises()
+    ;[...edits.values()][0]!.text = value
+
+    await wrapper.setProps({ element: { ...element, ...cleared } })
+    await flushPromises()
+
+    expect((wrapper.get(`[aria-label="${label}"]`).element as HTMLInputElement).value).toBe(value)
+    const cancel = wrapper.findAll('button').find(button => button.text() === 'Cancel')!.element
+    cancel.focus()
+    cancel.click()
+    await flushPromises()
+    expect(wrapper.find(`[aria-label="${label}"]`).exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.element)
     wrapper.unmount()
   })
 })

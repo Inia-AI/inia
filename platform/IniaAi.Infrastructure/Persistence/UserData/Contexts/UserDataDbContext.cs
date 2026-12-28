@@ -115,6 +115,7 @@ public class UserDataDbContext(DbContextOptions<UserDataDbContext> options)
     public DbSet<ReportSection> ReportSections { get; set; } = default!;
     public DbSet<ReportParagraph> ReportParagraphs { get; set; } = default!;
     public DbSet<ReportParagraphRevision> ReportParagraphRevisions { get; set; } = default!;
+    public DbSet<ReportFileRevision> ReportFileRevisions { get; set; } = default!;
     public DbSet<ReportDataOutput> ReportDataOutputs { get; set; } = default!;
     public DbSet<ReportFeedbackItem> ReportFeedbackItems { get; set; } = default!;
     public DbSet<WorkflowExecutionCounterparty> WorkflowExecutionCounterparties { get; set; } = default!;

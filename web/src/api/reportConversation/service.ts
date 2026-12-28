@@ -36,8 +36,8 @@ export default class Service extends BaseService {
     await this.instance.post(this.getApiPath(`workflow-reports/${executionId}/conversations/${conversationId}/messages/${messageId}/cancel`))
   }
 
-  async acceptSet(executionId: string, setId: string, version: string) {
-    await this.instance.post(this.getApiPath(`workflow-reports/${executionId}/proposal-sets/${setId}/accept`), { version })
+  async acceptSet(executionId: string, setId: string, version: string, confirmed: boolean) {
+    await this.instance.post(this.getApiPath(`workflow-reports/${executionId}/proposal-sets/${setId}/accept`), { version, confirmed })
   }
 
   async discardSet(executionId: string, setId: string) {

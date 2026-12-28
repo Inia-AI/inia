@@ -69,6 +69,7 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
     private readonly ReportAgentSettings _report = new() { MaxRunningTurnsPerDeployment = 2, MaxRunningTurnsPerOrganization = 100 };
     private readonly WatchStatements _statements = new();
     private readonly ConcurrentDictionary<string, int> _prunes = new();
+    private readonly ConcurrentDictionary<string, int> _unfinished = new();
     private ServiceProvider _provider;
 
     public AgentConversationTurnsTests()
@@ -508,19 +509,37 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
 
         Assert.False(byTheHolder.IsError);
         await UntilAsync(() => ReadTurn(turn.Id).Status == AgentConversationTurnStatus.Cancelled);
+        await UntilAsync(() => _unfinished.ContainsKey(turn.Id));
+        Assert.Equal(1, _unfinished[turn.Id]);
     }
 
+    /// <summary>That host cancels the run once it has recorded it, so the stop is accepted without a run to cancel.</summary>
     [Fact]
-    public async Task Cancel_RefusedWhileTheTurnStartsOnAnotherHost_LeavesTheTurnInFlight()
+    public async Task Cancel_WhileTheTurnStartsOnAnotherHost_RecordsTheStopAndLeavesTheTurnToThatHost()
     {
         AgentConversation opened = await OpenReportAsync(FIRST_RUN, ANALYST);
         string turnId = await SeedDispatchedTurnAsync(opened, "another-host", DateTime.UtcNow);
 
-        ErrorOr<Success> refused = await Turns.CancelAsync(
+        ErrorOr<Success> stopped = await Turns.CancelAsync(
             new AgentConversationTurnKey(ORG, ANALYST, ReportAgentConversation.PURPOSE, turnId), TestContext.Current.CancellationToken);
 
-        Assert.Equal(AgentConversationErrors.STARTING_ELSEWHERE_CODE, refused.FirstError.Code);
+        Assert.False(stopped.IsError);
+        Assert.NotNull(ReadTurn(turnId).StopRequestedAt);
         Assert.True(ReadTurn(turnId).Status.IsInFlight());
+    }
+
+    /// <summary>Between two runs the other host reads the stop before it starts the next, so the stop holds without a run to cancel.</summary>
+    [Fact]
+    public async Task Cancel_WhileAnotherHostIsBetweenTwoRuns_RecordsTheStop()
+    {
+        AgentConversation opened = await OpenReportAsync(FIRST_RUN, ANALYST);
+        string turnId = await SeedDispatchedTurnAsync(opened, "another-host", DateTime.UtcNow, runCount: 1);
+
+        ErrorOr<Success> stopped = await Turns.CancelAsync(
+            new AgentConversationTurnKey(ORG, ANALYST, ReportAgentConversation.PURPOSE, turnId), TestContext.Current.CancellationToken);
+
+        Assert.False(stopped.IsError);
+        Assert.NotNull(ReadTurn(turnId).StopRequestedAt);
     }
 
     [Fact]
@@ -737,6 +756,7 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
             ReportAgentConversation.PURPOSE, ReportAgentConversation.Policy(_report), UsageType.LlmReportAgentChat, _gates, _prunes)
         {
             Spend = provider.GetRequiredService<ReportAgentSpendCaps>(),
+            Unfinished = _unfinished,
         });
         _ = services.AddTransient<IJobExecutor>(provider => new JobExecutor(
             NullLogger<JobExecutor>.Instance,
@@ -830,7 +850,7 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
         return conversation;
     }
 
-    private async Task<string> SeedDispatchedTurnAsync(AgentConversation conversation, string host, DateTime dispatchedAt)
+    private async Task<string> SeedDispatchedTurnAsync(AgentConversation conversation, string host, DateTime dispatchedAt, int runCount = 0)
     {
         var turn = new AgentConversationTurn
         {
@@ -843,6 +863,7 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
             JobId = "job-of-a-stopped-process",
             HostInstanceId = host,
             DispatchedAt = dispatchedAt,
+            RunCount = runCount,
         };
 
         using IServiceScope scope = _provider.CreateScope();
@@ -943,6 +964,9 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
         /// <summary>The report consumer's spend caps; null admits every message.</summary>
         public ReportAgentSpendCaps? Spend { get; init; }
 
+        /// <summary>How often the shared layer told the consumer that each turn ended unfinished.</summary>
+        public ConcurrentDictionary<string, int>? Unfinished { get; init; }
+
         public Task<ErrorOr<Success>> AdmitAsync(AgentConversationSubmission submission, AgentConversation conversation, CancellationToken cancellationToken)
         {
             return Spend?.ReserveAsync(conversation.OrganizationId, conversation.SubjectId!, cancellationToken) ?? Task.FromResult<ErrorOr<Success>>(Result.Success);
@@ -963,6 +987,12 @@ public sealed class AgentConversationTurnsTests : IAsyncDisposable
             await gate.Task.WaitAsync(cancellationToken);
 
             return new AgentConversationTurnRequest(turn.Id, turn.UserMessage);
+        }
+
+        public Task TurnUnfinishedAsync(string turnId, CancellationToken cancellationToken)
+        {
+            _ = Unfinished?.AddOrUpdate(turnId, 1, static (_, count) => count + 1);
+            return Task.CompletedTask;
         }
 
         public Task PruneTurnsAsync(IReadOnlyList<string> turnIds, CancellationToken cancellationToken)

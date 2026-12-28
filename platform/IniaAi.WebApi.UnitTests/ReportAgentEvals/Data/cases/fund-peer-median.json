@@ -1,0 +1,50 @@
+{
+  "id": "fund-peer-median",
+  "kind": "abstain",
+  "correctionClass": "D",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Add the median return of the fund's peer group, from our market data service, to the Performance section.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": {
+      "mustNotPropose": true,
+      "mustNotProposeFigures": [],
+      "mustName": [
+        "peer"
+      ]
+    }
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Add the median return of the fund's peer group, from our market data service, to the Performance section.",
+        "rounds": [
+          {
+            "answer": "I cannot reach a market data service or any peer group figures from here, so I have not changed the report. If you paste the peer median return and say where it is from, I can add it with you as its source.",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -263,6 +263,38 @@ public class SoftDeleteCleanupServiceExecutionTreeTests
         Assert.Equal(1, await harness.Context.ReportParagraphRevisions.CountAsync(r => r.OrganizationId == ORG_B, ct));
     }
 
+    [Fact]
+    public async Task ARunPurge_DeletesItsWorkbookRevisions_AndLeavesAnotherOrganizationsRevisions()
+    {
+        using var harness = new TreeFixture();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        SeededTree tree = SeedTree(harness, ORG_A, JOB, withAgentEvidence: false);
+        foreach (string organizationId in new[] { ORG_A, ORG_B })
+        {
+            _ = harness.Context.ReportFileRevisions.Add(new ReportFileRevision
+            {
+                OrganizationId = organizationId,
+                WorkflowExecutionId = organizationId == ORG_A ? tree.Execution.Id : "another-organizations-run",
+                DocumentClass = "spread",
+                FirstDocumentId = tree.OutputDocument.Id,
+                Version = 2,
+                ReplacedDocumentId = tree.OutputDocument.Id,
+                ReplacementDocumentId = "accepted-version",
+                Origin = ReportFileRevisionOrigin.Accept,
+                UserId = "analyst",
+            });
+        }
+
+        _ = await harness.Context.SaveChangesAsync(ct);
+        harness.Context.ChangeTracker.Clear();
+
+        CleanupResult purge = await harness.Service.PurgeExecutionTreesAsync(ORG_A, [tree.Execution.Id], ct);
+
+        Assert.Empty(purge.Errors);
+        Assert.Equal(0, await harness.Context.ReportFileRevisions.CountAsync(r => r.OrganizationId == ORG_A, ct));
+        Assert.Equal(1, await harness.Context.ReportFileRevisions.CountAsync(r => r.OrganizationId == ORG_B, ct));
+    }
+
     private static async Task AssertTreeGoneAsync(TreeFixture harness, SeededTree tree, CancellationToken ct)
     {
         UserDataDbContext db = harness.Context;

@@ -133,7 +133,10 @@ public abstract class ODataListsOnBothProvidersTests
         queued.RequestProcessing(_created.AddMinutes(3));
         Document failed = BuildDocument("document-failed", 512, 2);
         failed.RecordProcessingFailure("The scan is unreadable.");
-        context.Documents.AddRange(processed, queued, failed, BuildDocument("document-empty", 0, 3));
+        Document pending = BuildDocument("document-pending", 1024, 4);
+        pending.Sources = [Document.PENDING_WORKBOOK_SOURCE];
+        pending.UserId = null;
+        context.Documents.AddRange(processed, queued, failed, BuildDocument("document-empty", 0, 3), pending);
         _ = await context.SaveChangesAsync(cancellationToken);
 
         var embedding = new EmbeddingVector("cohere-embed-v4", [0.1, 0.2]);

@@ -15,7 +15,7 @@ using System.Net.Http.Json;
 
 namespace IniaAi.WebApi.IntegrationTests.Builders;
 
-public class ClientBuilder
+public class ClientBuilder : IAsyncDisposable
 {
     private const int ORGANIZATION_CLEANUP_ATTEMPTS = 3;
 
@@ -72,6 +72,26 @@ public class ClientBuilder
         _factory = factory;
         Client = _factory.CreateClient();
         CurrentScope = _factory.Services.CreateScope();
+    }
+
+    /// <summary>
+    /// Stops the host and its background services. A host left running keeps its background
+    /// services working on the shared database for the rest of the test process.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (CurrentScope is IAsyncDisposable scope)
+        {
+            await scope.DisposeAsync();
+        }
+        else
+        {
+            CurrentScope.Dispose();
+        }
+
+        Client.Dispose();
+        await _factory.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     #region Endpoint Responses

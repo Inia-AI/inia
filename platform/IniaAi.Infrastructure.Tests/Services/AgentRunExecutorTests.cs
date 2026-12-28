@@ -906,6 +906,40 @@ public class AgentRunExecutorTests
         }
     }
 
+    /// <summary>
+    /// A clock that stands still until the test moves it; timers fire at once, and with
+    /// <see cref="TimersAdvance"/> each moves the clock by its delay.
+    /// </summary>
+    private sealed class SteppedClock : TimeProvider
+    {
+        private long _ticks;
+
+        public bool TimersAdvance { get; init; }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp()
+        {
+            return Interlocked.Read(ref _ticks);
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            _ = Interlocked.Add(ref _ticks, by.Ticks);
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (TimersAdvance)
+            {
+                Advance(dueTime);
+            }
+
+            _ = ThreadPool.QueueUserWorkItem(_ => callback(state));
+            return new SpentTimer();
+        }
+    }
+
     private sealed class SpentTimer : ITimer
     {
         public bool Change(TimeSpan dueTime, TimeSpan period)
@@ -1116,6 +1150,129 @@ public class AgentRunExecutorTests
         _ = Assert.Single(_stub.StartRequests);
     }
 
+    /// <summary>
+    /// Passes that share the request's limits: the second gets the budget and time the first left,
+    /// and a third is not bought once less than the floor's time is left.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SharedLimits_ALaterPassGetsWhatIsLeft_AndNoneStartsBelowTheFloor()
+    {
+        var clock = new SteppedClock();
+        _stub.OnStartRun = request => Monitor(request.ExecutionId, AgentRunStatus.Running, _instantPoll);
+        _stub.OnGetRun = executionId =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(4.5));
+            return Monitor(executionId, AgentRunStatus.Failed, pollInterval: null, error: new AgentRunError(AgentRunSubtypes.RUNTIME_SHUTDOWN)) with
+            { EstimatedCostUsd = 1m };
+        };
+        _stub.OnCompleteRun = executionId => Monitor(executionId, AgentRunStatus.Failed, pollInterval: null);
+        var executor = new AgentRunExecutor(_stub, new AgentRunPollGate(), NullLogger<AgentRunExecutor>.Instance, _collector, timeProvider: clock);
+        int passesEnded = 0;
+
+        ErrorOr<AgentRunConclusion> conclusion = await executor.ExecuteAsync(
+            Request() with { MaxBudgetUsd = 10m, DeadlineMs = 600_000 },
+            PatientOptions(maxPasses: 5, deadline: TimeSpan.FromMinutes(11)) with
+            {
+                SharedLimitsFloor = new AgentRunPassFloor(0.05m, TimeSpan.FromMinutes(1.5)),
+                OnPassEnded = () =>
+                {
+                    passesEnded++;
+                    return Task.CompletedTask;
+                },
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([10m, 9m], _stub.StartRequests.Select(static request => request.MaxBudgetUsd));
+        Assert.Equal([600_000, 330_000], _stub.StartRequests.Select(static request => request.DeadlineMs));
+        Assert.Equal(2, passesEnded);
+        Assert.Equal(AgentRunStatus.Failed, conclusion.Value.Monitor.Status);
+    }
+
+    /// <summary>
+    /// The shared time is one clock from the first run's start: a retry declares what is left when
+    /// it first asks for a slot and is stopped when the shared time ends, its wait included. It
+    /// gives up waiting while the floor still fits.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 300_000)]
+    [InlineData(4, null)]
+    public async Task ExecuteAsync_SharedLimits_ARetrysWaitForASlotComesOffItsDeadline(int waitMinutes, int? retryDeadlineMs)
+    {
+        var clock = new SteppedClock { TimersAdvance = true };
+        _stub.OnStartRun = request => _stub.StartRequests.Count is 1 or 3
+            ? CapacityRefusal(TimeSpan.FromMinutes(waitMinutes))
+            : Monitor(request.ExecutionId, AgentRunStatus.Running, _instantPoll);
+        _stub.OnGetRun = executionId =>
+        {
+            clock.Advance(TimeSpan.FromMinutes(5));
+            return Monitor(executionId, AgentRunStatus.Failed, pollInterval: null, error: new AgentRunError(AgentRunSubtypes.RUNTIME_SHUTDOWN));
+        };
+        _stub.OnCompleteRun = executionId => Monitor(executionId, AgentRunStatus.Failed, pollInterval: null);
+        var executor = new AgentRunExecutor(_stub, new AgentRunPollGate(), NullLogger<AgentRunExecutor>.Instance, _collector, timeProvider: clock);
+
+        ErrorOr<AgentRunConclusion> conclusion = await executor.ExecuteAsync(
+            Request() with { DeadlineMs = 600_000 },
+            PatientOptions(maxPasses: 2, admissionPatience: TimeSpan.FromMinutes(4.5), deadline: TimeSpan.FromMinutes(11)) with
+            {
+                SharedLimitsFloor = new AgentRunPassFloor(0.05m, TimeSpan.FromMinutes(1.5)),
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(600_000, _stub.StartRequests[1].DeadlineMs);
+        if (retryDeadlineMs is int expected)
+        {
+            Assert.InRange(_stub.StartRequests[2].DeadlineMs!.Value, expected - 5_000, expected);
+            Assert.Equal(_stub.StartRequests[2].DeadlineMs, _stub.StartRequests[3].DeadlineMs);
+        }
+        else
+        {
+            Assert.Equal(3, _stub.StartRequests.Count);
+            Assert.Equal(AgentRunExecutorErrors.ADMISSION_EXHAUSTED, conclusion.FirstError.Code);
+        }
+    }
+
+    /// <summary>
+    /// The runtime can refuse a run after registering it, and then refuses the same run id with any
+    /// other payload, its deadline included. So a pass sends one request through its whole wait,
+    /// whether it is a retry or the first pass of a further round.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_SharedLimits_RefusedAfterRegistering_SendsTheSameRequestAgain(bool furtherRound)
+    {
+        var clock = new SteppedClock { TimersAdvance = true };
+        var registered = new Dictionary<string, long?>();
+        string waitingRun = furtherRound ? EXECUTION_ID : "wfexec1_block1_w_2";
+        _stub.OnStartRun = request =>
+        {
+            if (request.ExecutionId == waitingRun && registered.TryAdd(request.ExecutionId, request.DeadlineMs))
+            {
+                return CapacityRefusal(TimeSpan.FromSeconds(30));
+            }
+
+            return registered.TryGetValue(request.ExecutionId, out long? deadlineMs) && deadlineMs != request.DeadlineMs
+                ? Error.Conflict("AgentRun.PayloadConflict", "The run id is registered with another payload.")
+                : Monitor(request.ExecutionId, AgentRunStatus.Running, _instantPoll);
+        };
+        _stub.OnGetRun = executionId => executionId == waitingRun
+            ? Monitor(executionId, AgentRunStatus.Succeeded, pollInterval: null, result: new AgentRunResult("done", null))
+            : Monitor(executionId, AgentRunStatus.Failed, pollInterval: null, error: new AgentRunError(AgentRunSubtypes.RUNTIME_SHUTDOWN));
+        _stub.OnCompleteRun = executionId => Monitor(executionId, AgentRunStatus.Succeeded, pollInterval: null);
+        var executor = new AgentRunExecutor(_stub, new AgentRunPollGate(), NullLogger<AgentRunExecutor>.Instance, _collector, timeProvider: clock);
+
+        ErrorOr<AgentRunConclusion> conclusion = await executor.ExecuteAsync(
+            Request() with { DeadlineMs = 600_000 },
+            PatientOptions(maxPasses: 2, admissionPatience: TimeSpan.FromMinutes(2), deadline: TimeSpan.FromMinutes(11)) with
+            {
+                SharedLimitsFloor = new AgentRunPassFloor(0.05m, TimeSpan.FromMinutes(1)) { ClockStarted = furtherRound },
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.False(conclusion.IsError, conclusion.IsError ? conclusion.FirstError.Description : "");
+        Assert.True(conclusion.Value.Monitor.TryGetResult(out _));
+    }
+
     [Fact]
     public async Task ExecuteAsync_MaxPassesOne_NeverRetriesEvenARetryableFailure()
     {
@@ -1295,12 +1452,26 @@ public class AgentRunExecutorTests
             executionId, AgentRunStatus.Succeeded, pollInterval: null, result: new AgentRunResult("done", null));
         _stub.OnCompleteRun = executionId => Monitor(executionId, AgentRunStatus.Succeeded, pollInterval: null);
 
+        List<string> order = [];
         ErrorOr<AgentRunConclusion> conclusion = await CreateExecutor(_collector).ExecuteAsync(
             Request(),
-            PatientOptions(maxPasses: 2, admissionPatience: TimeSpan.FromSeconds(1)),
+            PatientOptions(maxPasses: 2, admissionPatience: TimeSpan.FromSeconds(1)) with
+            {
+                OnRunStarted = (started, _) =>
+                {
+                    order.Add($"started {started.Pass}");
+                    return Task.CompletedTask;
+                },
+                OnPassEnded = () =>
+                {
+                    order.Add("ended");
+                    return Task.CompletedTask;
+                },
+            },
             TestContext.Current.CancellationToken);
 
         Assert.False(conclusion.IsError);
+        Assert.Equal(["started 1", "ended", "started 2", "ended"], order);
         Assert.Equal(2, conclusion.Value.Attempts.Count);
         Assert.Equal(AgentRunSubtypes.ABORTED, conclusion.Value.Attempts[0].FailureSubtype);
         Assert.True(conclusion.Value.Attempts[0].Unacknowledged);

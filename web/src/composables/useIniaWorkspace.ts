@@ -1,6 +1,7 @@
-import { computed, nextTick, ref, type Ref } from 'vue'
+import { computed, nextTick, ref, shallowRef, toRaw, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useEventListener } from '@vueuse/core'
+import api from '@/api'
 import { hideFactTooltip } from '@/composables/useFactTooltip'
 import {
   figureOf,
@@ -16,6 +17,7 @@ import {
   type IniaDraft,
   type IniaPlace,
 } from '@/lib/iniaWorkspace'
+import type { CitedPage, SourcePage } from '@/utils/pagePreviewEvents'
 
 interface Focusable {
   focus: () => void
@@ -117,15 +119,36 @@ export function useIniaWorkspace(canOpen: Readonly<Ref<boolean>>, reportBody: Re
     { capture: true },
   )
 
-  useEventListener(window, INIA_ASK_EVENT, (event: Event) => {
+  // The run's page number can name another page of the file, so a page the platform cannot name is left out.
+  const pageOfFile = async ({ runPage, ...page }: CitedPage): Promise<SourcePage | undefined> => {
+    const pages = await api.Documents.service.getDocumentPages(page.documentId, { $filter: `pageNumber eq ${runPage}`, $top: 1 })
+    const filePage = pages?.value[0]?.filePageNumber
+    return filePage ? { ...page, page: filePage } : undefined
+  }
+
+  const placeAwaitingPage = shallowRef<IniaPlace | null>(null)
+  const isPlaceOf = (at: IniaPlace) => toRaw(place.value) === at
+  const isFindingPage = computed(() => !!placeAwaitingPage.value && isPlaceOf(placeAwaitingPage.value))
+
+  useEventListener(window, INIA_ASK_EVENT, async (event: Event) => {
     const { fact, page } = (event as CustomEvent<IniaAskEventDetail>).detail
     if (!canOpen.value || !reportBody.value?.contains(fact)) {
       return
     }
     event.preventDefault()
     hideFactTooltip()
-    void open({ quote: figureOf(fact), paragraphId: paragraphIdOf(fact), page })
+    const at: IniaPlace = { quote: figureOf(fact), paragraphId: paragraphIdOf(fact) }
+    if (!page.runPage) {
+      void open({ ...at, page })
+      return
+    }
+    placeAwaitingPage.value = at
+    void open(at)
+    const filePage = await pageOfFile(page)
+    if (isPlaceOf(at)) {
+      place.value = { ...at, page: filePage }
+    }
   })
 
-  return { isOpen, place, draft, panel, button, open, close }
+  return { isOpen, place, isFindingPage, draft, panel, button, open, close }
 }

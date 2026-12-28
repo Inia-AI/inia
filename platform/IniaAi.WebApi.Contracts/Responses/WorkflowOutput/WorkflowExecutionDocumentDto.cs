@@ -82,4 +82,26 @@ public record WorkflowExecutionDocumentDto
     /// list when the deleted document's record is purged.
     /// </summary>
     public bool IsDeleted { get; init; }
+
+    /// <summary>
+    /// For an output workbook, the number of its current version: 1 until an accepted set of
+    /// Inia's, an Undo or a restore makes the next. Null for any other document.
+    /// </summary>
+    public int? WorkbookVersion { get; init; }
+
+    /// <summary>
+    /// For an output workbook, every version of it, oldest first, each with the file that the file
+    /// route downloads; the workbook's versions read says what made each. Null for any other document.
+    /// </summary>
+    public List<WorkbookVersionFileDto>? WorkbookVersions { get; init; }
+}
+
+/// <summary>One version of an output workbook and its file.</summary>
+public sealed record WorkbookVersionFileDto
+{
+    /// <summary>The version's number, 1 for the workbook the run made.</summary>
+    public int Number { get; init; }
+
+    /// <summary>The version's file, which the file route downloads.</summary>
+    public string FileId { get; init; } = string.Empty;
 }

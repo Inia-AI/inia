@@ -67,6 +67,12 @@ public static class DependencyInjection
         _ = services.AddScoped<ReportAgentToolCalls>();
         _ = services.AddScoped<EditorAgentFeedback>();
         _ = services.AddScoped<ReportParagraphWriter>();
+        _ = services.AddScoped<ReportPendingWorkbooks>();
+        _ = services.AddScoped<ReportDraftRestore>();
+        _ = services.AddScoped<ReportWorkbookVersions>();
+        _ = services.AddSingleton<WorkbookPreviewGate>();
+        _ = services.AddScoped<ReportWorkbookGate>();
+        services.TryAddSingleton<IAgentWorkbookRecalculator, UnavailableWorkbookRecalculator>();
         _ = services.AddScoped<ReportFigureGate>();
         _ = services.AddScoped<WorkflowSavePipeline>();
         _ = services.AddSingleton<ICorePromptsSeed, DocumentAnalysisPromptsSeed>();

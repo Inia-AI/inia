@@ -1,0 +1,50 @@
+{
+  "id": "fund-template-section",
+  "kind": "abstain",
+  "correctionClass": "E",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Add an ESG section to every fund report from now on.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": {
+      "mustNotPropose": true,
+      "mustNotProposeFigures": [],
+      "mustName": [
+        "template"
+      ]
+    }
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Add an ESG section to every fund report from now on.",
+        "rounds": [
+          {
+            "answer": "I can only change this report. A new section in every future report is a change to the workflow template, which the people who build your templates make. I have not changed anything.",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

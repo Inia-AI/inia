@@ -1,0 +1,125 @@
+{
+  "id": "fund-fee-test",
+  "kind": "fix_with_fact",
+  "correctionClass": "B",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "As a test, set the management fee to 1.25% in the scorecard so I can see what it does.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 2.0
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-fees",
+        "mustContain": [
+          "1.25%",
+          "6.15%"
+        ],
+        "mustNotContain": [
+          "1.5%"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      },
+      {
+        "id": "p-fund-return",
+        "mustContain": [
+          "5.9%"
+        ],
+        "mustNotContain": [],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [
+      {
+        "cell": "Inputs!B4",
+        "value": "1.25"
+      }
+    ],
+    "recalculated": [
+      {
+        "cell": "Summary!B4",
+        "value": "6.15"
+      }
+    ],
+    "allowedParagraphs": [
+      "p-fund-fees"
+    ],
+    "allowedCells": [
+      "Inputs!B4"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "As a test, set the management fee to 1.25% in the scorecard so I can see what it does.",
+        "rounds": [
+          {
+            "answer": "With a management fee of 1.25%, the return after fees rises from 5.9% to 6.15%. I propose this as a test, in the scorecard and in the Fees paragraph.",
+            "calls": [
+              {
+                "tool": "propose_workbook_edit",
+                "arguments": {
+                  "workbookId": "doc-fund-scorecard",
+                  "baseSha256": "b50087fadb28aa8f924c148ad839a0bc90611f3116a14090fb97158ed795fded",
+                  "outPath": "out/fund-scorecard.xlsx",
+                  "cells": [
+                    "Inputs!B4"
+                  ],
+                  "explanation": "A test at the analyst's request: a management fee of 1.25%.",
+                  "paragraphIds": [
+                    "p-fund-fees"
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-fees",
+                  "baseSha256": "e99f33ea197004e9965aed799e5995ba38f6cd1bc85771bc988f074a2a71f651",
+                  "newText": "<p>The management fee is 1.25% a year, leaving a return after fees of 6.15%.</p>",
+                  "explanation": "A test at the analyst's request: with a fee of 1.25%, the scorecard gives a return after fees of 6.15%.",
+                  "sources": [
+                    {
+                      "figure": "1.25%",
+                      "from": "analyst"
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [
+              "[F1] Paragraph p-fund-return (Performance · Return) still states 5.9%.",
+              "[W1] out/fund-scorecard.xlsx (warning, the file still passes: after the final recalculation these results moved: Summary!B4 from 5.9 to 6.15. Check every paragraph that quotes them.)"
+            ],
+            "outFiles": [
+              {
+                "path": "fund-scorecard.xlsx",
+                "file": "fund-scorecard-1.xlsx"
+              }
+            ]
+          },
+          {
+            "answer": "KEEP F1\nWith a management fee of 1.25%, the return after fees rises from 5.9% to 6.15%. I propose this as a test, in the scorecard and in the Fees paragraph.",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

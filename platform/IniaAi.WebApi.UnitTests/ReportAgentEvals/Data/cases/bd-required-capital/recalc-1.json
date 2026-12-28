@@ -1,0 +1,63 @@
+{
+  "request": {
+    "original": {
+      "sha256": "67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5",
+      "bytesBase64": "sha256:67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5"
+    },
+    "edited": {
+      "sha256": "2e1980ba83f695c67338d30dbc6b6dc09c71bf2121e6b3d201d93531f3932d27",
+      "bytesBase64": "sha256:2e1980ba83f695c67338d30dbc6b6dc09c71bf2121e6b3d201d93531f3932d27"
+    },
+    "format": "xlsx",
+    "watch": [
+      "Summary!B7"
+    ]
+  },
+  "reply": {
+    "outcome": "recalculated",
+    "engine": "LibreOffice 25.2.3.2 520(Build:2)",
+    "formulaCells": 6,
+    "changed": 2,
+    "changes": [
+      {
+        "cell": "Summary!B3",
+        "before": 142.4,
+        "after": 137.4,
+        "format": "0.0#",
+        "stored": 137.4,
+        "formula": "ROUND(Inputs!B4-Inputs!B5,1)"
+      },
+      {
+        "cell": "Summary!B4",
+        "before": 4.56,
+        "after": 4.05,
+        "format": "0.0#",
+        "stored": 4.05,
+        "formula": "ROUND(Inputs!B4/Inputs!B5,2)"
+      }
+    ],
+    "errorCells": 0,
+    "newErrors": [],
+    "uncalculatedCells": 0,
+    "uncalculated": [],
+    "volatileCells": 0,
+    "volatile": [],
+    "watched": [
+      {
+        "cell": "Summary!B7",
+        "before": "Adequate",
+        "after": "Adequate",
+        "format": "0.0#",
+        "stored": "Adequate",
+        "formula": "IF(B4>3,\"Adequate\",\"Weak\")"
+      }
+    ],
+    "totalSeconds": 0.198,
+    "poolWaitSeconds": 0.0,
+    "memoryLimitMb": 768,
+    "writeBack": {
+      "sha256": "2e1980ba83f695c67338d30dbc6b6dc09c71bf2121e6b3d201d93531f3932d27",
+      "sizeBytes": 5999
+    }
+  }
+}

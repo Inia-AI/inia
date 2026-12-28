@@ -50,10 +50,11 @@ public sealed class ReportProposalTestHookController : ApiController
         ErrorOr<ReportAgentTurnDto> result = await _sender.Send(new SeedReportProposalSetCommand(OrganizationId, UserId, id, request));
 
         _logger.LogInformation(
-            "Test hook seeded an Inia set for OrganizationId: {OrganizationId}, WorkflowExecutionId: {WorkflowExecutionId}, Items: {Items}, Success: {Success}",
+            "Test hook seeded an Inia set for OrganizationId: {OrganizationId}, WorkflowExecutionId: {WorkflowExecutionId}, Items: {Items}, Workbooks: {Workbooks}, Success: {Success}",
             OrganizationId,
             LogSanitizer.ForLog(id),
             request.Items.Count,
+            request.Workbooks.Count,
             result.IsError ? "No" : "Yes");
 
         return result.Match<IActionResult>(Ok, Problem);

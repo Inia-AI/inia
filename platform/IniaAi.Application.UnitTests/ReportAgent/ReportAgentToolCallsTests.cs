@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using ErrorOr;
 using IniaAi.Application.Common.Dispatching;
@@ -51,6 +52,7 @@ public sealed class ReportAgentToolCallsTests : IDisposable
         _ = services.AddTestFileStorage()
             .AddLogging(logging => logging.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace))
             .AddScoped<RunDocumentStager>()
+            .AddScoped<ReportPendingWorkbooks>()
             .AddScoped<ReportAgentToolCalls>()
             .AddSingleton<InProcessReportAgentToolLocks>()
             .AddScoped<IReportAgentToolGate, ReportAgentToolGate>()
@@ -354,6 +356,47 @@ public sealed class ReportAgentToolCallsTests : IDisposable
         Assert.Empty(await _context.ReportProposalItems.AsNoTracking().ToListAsync(_ct));
     }
 
+    [Fact]
+    public async Task AWorkbookProposal_IsDispatchedToItsOwnTool_AndItsAuditRowNamesTheWorkbook()
+    {
+        string turnId = await SeedAsync();
+        JsonElement arguments = JsonSerializer.SerializeToElement(new
+        {
+            workbookId = "no-such-workbook",
+            baseSha256 = Base(),
+            outPath = "out/spread.xlsx",
+            cells = new[] { "Inputs!B2" },
+            withdrawnCells = new[] { "Inputs!B3" },
+            explanation = EXPLANATION,
+        });
+
+        ErrorOr<ReportAgentToolAnswer> answer = await CallRawAsync(Caller(turnId), ReportAgentTools.PROPOSE_WORKBOOK_EDIT, arguments);
+
+        Assert.True(answer.Value.IsError);
+        Assert.StartsWith("WORKBOOK_NOT_FOUND:", answer.Value.Text, StringComparison.Ordinal);
+        ReportAgentToolCall audit = await _context.ReportAgentToolCalls.AsNoTracking().SingleAsync(call => call.Tool == ReportAgentTools.PROPOSE_WORKBOOK_EDIT, _ct);
+        Assert.Equal(("no-such-workbook", Base(), (string?)null, ReportProposalErrors.WORKBOOK_NOT_FOUND), (audit.WorkbookId, audit.BaseSha256, audit.ParagraphId, audit.Outcome));
+    }
+
+    [Fact]
+    public async Task AWorkbookProposalThatCarriesAFile_IsMalformed()
+    {
+        string turnId = await SeedAsync();
+        JsonElement arguments = JsonSerializer.SerializeToElement(new
+        {
+            workbookId = "workbook",
+            baseSha256 = Base(),
+            outPath = "out/spread.xlsx",
+            cells = new[] { "Inputs!B2" },
+            explanation = EXPLANATION,
+            file = "UEsDBA==",
+        });
+
+        ErrorOr<ReportAgentToolAnswer> answer = await CallRawAsync(Caller(turnId), ReportAgentTools.PROPOSE_WORKBOOK_EDIT, arguments);
+
+        Assert.Equal(ReportAgentToolCalls.MALFORMED_ARGUMENTS, answer.FirstError.Code);
+    }
+
     private async Task<ReportAgentToolAnswer> CallAsync(string turnId, string newText = NEW_TEXT)
     {
         ErrorOr<ReportAgentToolAnswer> answer = await CallRawAsync(Caller(turnId), ReportAgentTools.PROPOSE_PARAGRAPH_EDIT, Arguments(newText));
@@ -457,27 +500,25 @@ public sealed class ReportAgentToolCallsTests : IDisposable
         return turn.Id;
     }
 
-    /// <summary>Cancels the armed request once a save has written a proposal, as the runtime's tool timeout would after the tool recorded it.</summary>
-    private sealed class CancelWhenAProposalIsSaved : SaveChangesInterceptor
+    /// <summary>Cancels the armed request once a proposal is committed, as the runtime's tool timeout would after the tool recorded it.</summary>
+    private sealed class CancelWhenAProposalIsSaved : DbTransactionInterceptor, ISaveChangesInterceptor
     {
         private bool _proposalSaving;
 
         public CancellationTokenSource? Armed { get; set; }
 
-        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        public ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             _proposalSaving = eventData.Context?.ChangeTracker.Entries<ReportProposalItem>().Any(static entry => entry.State is EntityState.Added or EntityState.Modified) == true;
-            return base.SavingChangesAsync(eventData, result, cancellationToken);
+            return ValueTask.FromResult(result);
         }
 
-        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
         {
             if (_proposalSaving && Armed is not null)
             {
                 await Armed.CancelAsync();
             }
-
-            return await base.SavedChangesAsync(eventData, result, cancellationToken);
         }
     }
 }

@@ -105,7 +105,9 @@ public record WorkflowExecutionDto
     /// <summary>
     /// Gets the documents the caller sent that the run took out of its input before processing
     /// them, each with <see cref="WorkflowExecutionDocumentDto.ExclusionReason"/> set. They are
-    /// not in <see cref="WorkflowExecutionDocuments"/>. Populated only by the GET endpoint.
+    /// not in <see cref="WorkflowExecutionDocuments"/>. An earlier version of an output workbook,
+    /// and its Word copy, is in neither list: the workbook's versions read lists it. Populated only
+    /// by the GET endpoint.
     /// </summary>
     public List<WorkflowExecutionDocumentDto>? ExcludedDocuments { get; init; }
 

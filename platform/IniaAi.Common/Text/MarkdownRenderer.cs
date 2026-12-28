@@ -72,6 +72,16 @@ public static partial class MarkdownRenderer
     }
 
     /// <summary>
+    /// A report paragraph's stored text as every export reads it: without its fact markers, then as
+    /// HTML. The check of the text Inia proposes reads this same form, so a link the export would
+    /// make is refused before it is stored.
+    /// </summary>
+    public static string ParagraphForExport(string? content)
+    {
+        return ToHtmlForWordExport(FactTags.Strip(content)?.Trim());
+    }
+
+    /// <summary>
     /// The HTML for a file the reader downloads, such as a Word report: a link with no address of its own, such as
     /// "/reports/42", keeps its text and loses its address, because the file has no page of the platform to resolve it
     /// against.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, provide, ref, watch } from 'vue'
+import { computed, nextTick, provide, reactive, ref, watch } from 'vue'
 import { fullFileName } from '@/lib/fileName'
 import { WorkflowElement } from '@/components/organisms'
 import { WorkflowCredits, FilePreviewDialog } from '@/components/molecules'
@@ -35,6 +35,7 @@ import {
   IniaWorkspaceBar,
 } from '@/components/molecules'
 import IniaPanel from '@/components/organisms/IniaPanel/IniaPanel.vue'
+import IniaWorkbookChip from '@/components/molecules/IniaWorkbookChip/IniaWorkbookChip.vue'
 import { INIA_PANEL_HANDLE_WIDTH, INIA_PANEL_MIN_WIDTH, INIA_REPORT_MIN_WIDTH, useIniaPanelWidth } from '@/composables/useIniaPanelWidth'
 import { useCancelExecution, isCancellableState } from '@/composables/useCancelExecution'
 import { useDeleteReport } from '@/composables/useDeleteReport'
@@ -90,14 +91,19 @@ import {
   paragraphsTouchedSince,
   proposalSetsOf,
   proposedTexts,
+  unreadParagraphsOf,
 } from '@/lib/proposalSets'
+import { BASE_AFTER_SAVE_KEY, isEditChanged, isParagraphChanged, isParagraphEdited, PARAGRAPH_EDITS_KEY, type ParagraphEdit } from '@/lib/paragraphEdits'
+import { useLeaveConfirmation } from '@/composables/useLeaveConfirmation'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { barChipsOf, outputWorkbooksOf } from '@/lib/workbookChanges'
 import type { ChangeView } from '@/lib/proposalChanges'
 import { isTurnInFlight } from '@/api/reportConversation/schema'
 import { CAPABILITIES } from '@/constants/capabilities'
 import { useItemTitle } from '@/composables/useDocumentTitle'
 
 const router = useRouter()
-const { t: $t } = useI18n()
+const { t: $t, locale } = useI18n()
 const { toast } = useToast()
 
 const id = router?.currentRoute?.value?.params?.id?.toString()
@@ -111,6 +117,7 @@ const {
   isLoading: isLoadingOutput,
   isError: isErrorOutput,
   error: outputError,
+  isFetching: isFetchingOutput,
   refetch: refetchOutput,
 } = API.WorkflowReports.useGetWorkflowReportSections(id)
 const { data: dataOutputData, refetch: refetchDataOutputs } =
@@ -159,7 +166,10 @@ const cancelExecution = useCancelExecution({
 // progress. After delete, route to the reports list (the detail page would
 // 404).
 const deleteReport = useDeleteReport({
-  onSuccess: () => router.push({ name: 'WorkflowReports' }),
+  onSuccess: () => {
+    paragraphEdits.clear()
+    router.push({ name: 'WorkflowReports' })
+  },
 })
 
 const canCancel = computed(() =>
@@ -405,18 +415,35 @@ const onRemoveParagraph = async (paragraph: ReportParagraph) => {
   }
 }
 
-const openEditors = ref(new Map<string, { sectionId: string; paragraph: ReportParagraph; open: number }>())
+// The text of every open editor lives here, not in the paragraph, so showing another section never loses it.
+const paragraphEdits = reactive(new Map<string, ParagraphEdit>())
+provide(PARAGRAPH_EDITS_KEY, paragraphEdits)
 
-const onEditing = (sectionId: string, paragraph: ReportParagraph, editing: boolean) => {
-  const held = openEditors.value.get(paragraph.id) ?? { sectionId, paragraph, open: 0 }
-  held.open += editing ? 1 : -1
-  if (held.open > 0) openEditors.value.set(paragraph.id, held)
-  else openEditors.value.delete(paragraph.id)
+const visibleText = (html: string | null | undefined) => new DOMParser().parseFromString(html ?? '', 'text/html').body.textContent
+// The platform can clean the markup of a saved text, so what it holds is told from a colleague's text by its words.
+provide(BASE_AFTER_SAVE_KEY, async (paragraphId, savedText) => {
+  const report = await refetchOutput()
+  const paragraph = report?.data?.flatMap(section => section.paragraphs ?? []).find(candidate => candidate.id === paragraphId)
+  return paragraph && visibleText(paragraph.content) === visibleText(savedText) ? paragraph.baseSha256 : undefined
+})
+const editedParagraphs = ref(new Map<string, { sectionId: string; paragraph: ReportParagraph; shown: boolean }>())
+const openEditors = computed(() =>
+  [...editedParagraphs.value.values()].filter(({ paragraph, shown }) => shown || isParagraphEdited(paragraphEdits, paragraph.id)),
+)
+
+// A paragraph leaving for a data output reports its editor closed when no section is on screen any more.
+const onEditing = (sectionId: string | undefined, paragraph: ReportParagraph, editing: boolean) => {
+  const known = editedParagraphs.value.get(paragraph.id)
+  if (editing || isParagraphEdited(paragraphEdits, paragraph.id)) {
+    editedParagraphs.value.set(paragraph.id, { sectionId: sectionId ?? '', paragraph, ...known, shown: editing })
+  } else {
+    editedParagraphs.value.delete(paragraph.id)
+  }
 }
 
 const withOpenEditors = (section: ReportSection): ReportSection => {
   const shown = section.paragraphs ?? []
-  const held = [...openEditors.value.values()]
+  const held = openEditors.value
     .filter(editor => editor.sectionId === section.id && !shown.some(paragraph => paragraph.id === editor.paragraph.id))
     .map(editor => editor.paragraph)
   if (held.length === 0) return section
@@ -551,11 +578,42 @@ const {
   draft: iniaDraft,
   panel: iniaPanel,
   button: iniaButton,
+  isFindingPage: isFindingIniaPage,
   open: openInia,
   close: closeInia,
 } = useIniaWorkspace(canOpenInia, reportBodyRef)
 const isPanelOverReport = useMediaQuery('(max-width: 767px)')
 provide(OPEN_INIA_KEY, { canOpen: canOpenInia, isOpen: isIniaOpen, open: place => void openInia(place) })
+
+const {
+  isAsking: isLeaveAsked,
+  stay: stayOnReport,
+  leave: leaveReport,
+} = useLeaveConfirmation(() => [...paragraphEdits.values()].some(isEditChanged))
+const leaveDescription = computed(() => {
+  const titles = sections.value
+    .filter(section => section.paragraphs?.some(paragraph => isParagraphChanged(paragraphEdits, paragraph.id)))
+    .flatMap(section => section.title || [])
+  return titles.length > 0
+    ? $t('page.workflowDetails.leave.descriptionIn', { sections: new Intl.ListFormat(locale.value, { type: 'conjunction' }).format(titles) })
+    : $t('page.workflowDetails.leave.description')
+})
+
+// Each section left with text typed in it, with the first paragraph being edited there.
+const keptEdits = computed(() =>
+  sections.value.flatMap(section => {
+    const held = section.id === activeSection.value?.id ? undefined : openEditors.value.find(editor => editor.sectionId === section.id && isParagraphChanged(paragraphEdits, editor.paragraph.id))
+    return held ? [{ sectionId: section.id, section: section.title ?? '', paragraphId: held.paragraph.id }] : []
+  }),
+)
+
+const EDITOR = '[contenteditable="true"], input'
+
+const goToEdit = async (sectionId: string, paragraphId: string) => {
+  const paragraph = await showParagraph(sectionId, paragraphId)
+  paragraph?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  paragraph?.querySelector<HTMLElement>(EDITOR)?.focus({ preventScroll: true })
+}
 
 const goToIniaPlace = async (paragraphId: string) => {
   const section = sections.value.find(candidate => candidate.paragraphs?.some(paragraph => paragraph.id === paragraphId))
@@ -580,6 +638,43 @@ const currentContentOf = (paragraphId: string) => currentContents.value.get(para
 const paragraphChanges = computed(() => paragraphChangesOf(proposalSets.value.values(), currentContentOf))
 const openChanges = computed(() => openChangesInReportOrder(sections.value, paragraphChanges.value))
 const draft = computed(() => draftOf(proposalSets.value))
+
+const unreadParagraphs = computed(() => unreadParagraphsOf(proposalSets.value.values(), currentContentOf))
+const readAgainFor = new Set<string>()
+const rereads = ref(0)
+const readReportAgain = async () => {
+  const keys = unreadParagraphs.value.map(({ key }) => key)
+  keys.forEach(key => readAgainFor.add(key))
+  rereads.value += 1
+  try {
+    const read = await refetchOutput({ cancelRefetch: false })
+    if (read?.isError) {
+      keys.forEach(key => readAgainFor.delete(key))
+    }
+    // The query hands its new data to this page in a timer of its own, set before this one.
+    await new Promise(resolve => setTimeout(resolve))
+  } finally {
+    rereads.value -= 1
+  }
+}
+watch(
+  unreadParagraphs,
+  unread => {
+    if (unread.some(({ key }) => !readAgainFor.has(key))) {
+      void readReportAgain()
+    }
+  },
+  { immediate: true },
+)
+const unreadOf = (setId: string) => {
+  if (!unreadParagraphs.value.some(unread => unread.setId === setId)) {
+    return null
+  }
+  if (rereads.value > 0 || isFetchingOutput.value) {
+    return 'reading'
+  }
+  return isErrorOutput.value ? 'failed' : 'differs'
+}
 
 // The change the reader went to, kept by paragraph so a change added before it keeps the count right. It belongs to
 // one conversation and one draft, and starts again when either changes or no change is left to review.
@@ -619,8 +714,26 @@ const stepChange = (by: number) => {
   }
 }
 
-// When an answer that changed the draft arrives, the report goes to its first change, as Review does. Only an answer
+// When an answer that changed the draft arrives, the report goes to its first change. Only an answer
 // this page saw working, in the conversation open throughout, on data read after that conversation opened, counts.
+// The report is read again first, since the answer may rest on a colleague's edit, and stays put while an editor is open
+// or once the reader went to a change on their own.
+const goToAnswer = async (conversationId: string | null, turnId: string, before: ReadonlyMap<string, string>) => {
+  const position = changePosition.value
+  await refetchOutput()
+  // The query hands its new data to this page in a timer of its own, set before this one.
+  await new Promise(resolve => setTimeout(resolve))
+  const isSuperseded = openConversationId.value !== conversationId || newestTurn.value?.id !== turnId || changePosition.value !== position
+  if (isSuperseded || isPanelOverReport.value || openEditors.value.length > 0) {
+    return
+  }
+  const touched = paragraphsTouchedSince(before, draft.value)
+  const index = openChanges.value.findIndex(paragraphId => touched.has(paragraphId))
+  if (index >= 0) {
+    goToChange(index)
+  }
+}
+
 const newestTurn = computed(() => openConversation.data.value?.turns.at(-1) ?? null)
 let watched = { conversationId: openConversationId.value, since: Date.now() }
 let answerStart: { turnId: string; texts: Map<string, string> } | null = null
@@ -643,13 +756,8 @@ watch(
     }
     const start = answerStart
     answerStart = null
-    if (start?.turnId !== turnId || isPanelOverReport.value) {
-      return
-    }
-    const touched = paragraphsTouchedSince(start.texts, draft.value)
-    const index = openChanges.value.findIndex(paragraphId => touched.has(paragraphId))
-    if (index >= 0) {
-      goToChange(index)
+    if (start?.turnId === turnId) {
+      void goToAnswer(conversationId, turnId, start.texts)
     }
   },
 )
@@ -660,15 +768,14 @@ watch(openConversationId, () => {
   changeView.value = 'changes'
 })
 
-const reviewDraft = () => {
-  if (openChanges.value.length > 0) {
-    goToChange(0)
+const openChangeReason = ref<string | null>(null)
+const goToParagraph = (paragraphId: string) => {
+  const index = openChanges.value.indexOf(paragraphId)
+  if (index >= 0) {
+    goToChange(index)
     return
   }
-  const first = draft.value?.set.items[0]?.paragraphId
-  if (first) {
-    void goToIniaPlace(first)
-  }
+  void goToIniaPlace(paragraphId)
 }
 
 provide(INIA_REVIEW_KEY, {
@@ -677,16 +784,16 @@ provide(INIA_REVIEW_KEY, {
   changeAt: paragraphId => paragraphChanges.value.get(paragraphId) ?? null,
   entryOf: setId => proposalSets.value.get(setId) ?? null,
   currentContentOf,
-  goToParagraph: paragraphId => void goToIniaPlace(paragraphId),
+  goToParagraph,
+  openChange: openChangeReason,
   draft: () => draft.value,
-  reviewDraft,
-  changeStep: () => changeStep.value,
-  stepChange,
   changeView: () => changeView.value,
-  setChangeView: view => {
-    changeView.value = view
-  },
+  unreadOf,
+  readAgain: readReportAgain,
 })
+
+const outputWorkbooks = computed(() => outputWorkbooksOf(executionData.value?.workflowExecutionDocuments))
+const barWorkbookChips = computed(() => barChipsOf(outputWorkbooks.value, draft.value?.set ?? null))
 
 const iniaPlaceLabel = computed(() => {
   const place = iniaPlace.value
@@ -700,11 +807,12 @@ const isLoading = computed(
   () => isLoadingOutput.value || isLoadingExecution.value,
 )
 
-const isError = computed(
-  () => isErrorOutput.value || isErrorExecution.value,
-)
-
 const contentRefusal = computed(() => refusalDetail(outputError.value))
+
+// Reading a loaded report again can fail: the report stays, with any text being typed in it.
+const isError = computed(
+  () => (isErrorOutput.value && (!outputData.value || !!contentRefusal.value)) || (isErrorExecution.value && !executionData.value),
+)
 
 const runFailed = computed(() => executionData.value?.workflowState === WorkflowState.Failed)
 
@@ -886,10 +994,22 @@ const onReRun = async () => {
         v-if="isIniaOpen"
         :title="workflowOutput?.title ?? ''"
         :type-name="executionData?.title ? workflowOutput?.workflowTypeName : null"
+        v-model:change-view="changeView"
         :change-step="changeStep"
         @close="closeInia()"
         @step-change="stepChange"
-      />
+      >
+        <IniaWorkbookChip
+          v-for="chip in barWorkbookChips"
+          :key="chip.key"
+          :execution-id="id"
+          :file-id="chip.fileId"
+          :workbook-id="chip.key"
+          :name="chip.name"
+          :shown-name="chip.shownName"
+          :proposed="chip.proposed"
+        />
+      </IniaWorkspaceBar>
       <div v-else class="workflow-header-section">
         <div class="workflow-info">
           <div class="title-row">
@@ -1183,6 +1303,19 @@ const onReRun = async () => {
 
         <div class="report-column w-full md:w-[calc(100%-336px)] pb-20" :inert="isIniaOpen && isPanelOverReport">
           <div class="card-panel" data-report-part="body">
+          <div class="kept-edits" role="status" data-testid="kept-edits">
+            <p v-for="kept in keptEdits" :key="kept.sectionId" class="kept-edits__edit">
+              <span>{{ $t('page.workflowDetails.keptEdit.text', { section: kept.section }) }}</span>
+              <button
+                type="button"
+                class="kept-edits__go focus-ring"
+                :aria-label="$t('page.workflowDetails.keptEdit.goFor', { section: kept.section })"
+                @click="goToEdit(kept.sectionId, kept.paragraphId)"
+              >
+                {{ $t('page.workflowDetails.keptEdit.go') }}
+              </button>
+            </p>
+          </div>
           <div v-if="activeDataOutput" class="data-output-panel">
             <div class="section-heading-row">
               <h2 class="section-heading">
@@ -1235,7 +1368,7 @@ const onReRun = async () => {
                 class="grid-item scroll-mt-8"
                 :on-save="onSaveParagraph"
                 @remove="onRemoveParagraph(element)"
-                @editing="(editing: boolean) => onEditing(activeSection!.id, element, editing)"
+                @editing="(editing: boolean) => onEditing(activeSection?.id, element, editing)"
               />
             </div>
 
@@ -1253,7 +1386,7 @@ const onReRun = async () => {
                 class="workflow-element-spacing scroll-mt-8"
                 :on-save="onSaveParagraph"
                 @remove="onRemoveParagraph(element)"
-                @editing="(editing: boolean) => onEditing(activeSection!.id, element, editing)"
+                @editing="(editing: boolean) => onEditing(activeSection?.id, element, editing)"
               />
             </div>
           </div>
@@ -1280,6 +1413,7 @@ const onReRun = async () => {
             :draft="iniaDraft"
             :execution-id="id ?? ''"
             :place-label="iniaPlaceLabel"
+            :finding-page="isFindingIniaPage"
             :report-title="workflowOutput?.title ?? null"
             @close="closeInia()"
             @go-to-paragraph="goToIniaPlace"
@@ -1322,6 +1456,16 @@ const onReRun = async () => {
     <DeleteReportDialog
       v-model="deleteReport.showDialog.value"
       @confirm="deleteReport.confirm"
+    />
+
+    <ConfirmDialog
+      :model-value="isLeaveAsked"
+      :title="$t('page.workflowDetails.leave.title')"
+      :description="leaveDescription"
+      :cancel-label="$t('page.workflowDetails.leave.stay')"
+      :confirm-label="$t('page.workflowDetails.leave.confirm')"
+      @update:model-value="open => open || stayOnReport()"
+      @confirm="leaveReport"
     />
   </div>
 </template>
@@ -1621,6 +1765,35 @@ const onReRun = async () => {
     max-height: none;
     overflow: visible;
   }
+}
+
+.kept-edits {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.kept-edits__edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-small);
+  background: var(--bg-2);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.kept-edits__go {
+  border-radius: var(--radius-small);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Section Heading */

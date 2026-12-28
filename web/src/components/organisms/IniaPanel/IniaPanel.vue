@@ -27,8 +27,9 @@ const {
   executionId,
   draft,
   placeLabel = null,
+  findingPage = false,
   reportTitle = null,
-} = defineProps<{ executionId: string; draft: IniaDraft; placeLabel?: string | null; reportTitle?: string | null }>()
+} = defineProps<{ executionId: string; draft: IniaDraft; placeLabel?: string | null; findingPage?: boolean; reportTitle?: string | null }>()
 const { text, problem, place } = draft
 const emit = defineEmits<{ close: []; goToParagraph: [paragraphId: string] }>()
 
@@ -114,6 +115,10 @@ const onChangesDecided = (text: string) => {
 }
 const onChangesFailed = (text: string) => {
   problem.value = text
+}
+const onChangesLeft = (text: string) => {
+  problem.value = text
+  focusBox()
 }
 
 const FOLLOW_DISTANCE_PX = 48
@@ -406,7 +411,7 @@ defineExpose({ focusBox })
       </div>
     </div>
     <div v-if="!showingConversations" class="inia-panel__foot">
-      <IniaProposalSet v-if="changes" :set="changes.set" pinned :on-decided="onChangesDecided" :on-failed="onChangesFailed" />
+      <IniaProposalSet v-if="changes" :set="changes.set" pinned :busy-id="busy ? busyId : null" :on-decided="onChangesDecided" :on-failed="onChangesFailed" :on-left="onChangesLeft" />
       <p role="alert" class="inia-panel__problem" :class="problem ? 'banner banner-error' : 'sr-only'" data-testid="inia-problem">{{ problem }}</p>
       <p v-if="busy" :id="busyId" class="inia-panel__busy" data-testid="inia-busy">
         <AgentPresenceDot class="inia-panel__busy-dot" :fresh="1" />
@@ -415,7 +420,7 @@ defineExpose({ focusBox })
       <form class="inia-panel__field" :class="{ 'inia-panel__field--tall': tall || !!placeLabel }" data-testid="inia-field" @submit.prevent="onAction">
         <span v-if="placeLabel" class="inia-panel__place" data-testid="inia-place">
           <MapPin class="inia-panel__place-icon" aria-hidden="true" />
-          <span class="inia-panel__place-label">{{ placeLabel }}</span>
+          <span class="inia-panel__place-label">{{ placeLabel }}<span v-if="findingPage" class="inia-panel__place-finding">{{ ` ${t('shared.inia.place.findingPage')}` }}</span></span>
           <button type="button" class="inia-panel__place-remove focus-ring" :aria-label="t('shared.inia.place.remove')" :title="t('shared.inia.place.remove')" @click="onClearPlace">
             <X class="inia-panel__place-icon" aria-hidden="true" />
           </button>
@@ -664,6 +669,11 @@ defineExpose({ focusBox })
 .inia-panel__place-label {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.inia-panel__place-finding {
+  color: var(--text-secondary);
+  font-weight: 400;
 }
 
 .inia-panel__place-icon {

@@ -1,6 +1,7 @@
 ﻿using FluentValidation;
 using IniaAi.AiConnection.Abstractions;
 using IniaAi.Application.Commands.WorkflowExecutions.StartWorkflowExecution;
+using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Configuration.Platform;
 using IniaAi.Core.Services;
 using IniaAi.Core.Services.Abstraction;
@@ -75,6 +76,11 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
             //    options.UseInMemoryDatabase("CoreDb"));
 
             _ = services.AddTransient<IValidator<StartWorkflowExecutionCommand>, StartWorkflowExecutionCommandValidator_NoFileCheck>();
+
+            // Every test host shares one database, and a host that runs Inia's messages starts any
+            // waiting one at startup, so a host starting for another test would take this test's
+            // message and fail it on its own runtime stand-in. A test that sends messages opts in.
+            _ = services.Replace(ServiceDescriptor.Singleton(new AgentConversationHostPurposes([])));
 
             _ = services.RemoveAll<IChatConnector>();
             _ = services.AddSingleton<IChatConnector>(ScriptedChatConnector.Answering("<answer>Yes</answer>"));

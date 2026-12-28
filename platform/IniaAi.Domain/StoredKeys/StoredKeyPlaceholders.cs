@@ -10,8 +10,11 @@ namespace IniaAi.Domain.StoredKeys;
 /// </summary>
 public static class StoredKeyPlaceholders
 {
+    /// <summary>The stored key of the organization's market data subscription.</summary>
+    public const string FMP_API_KEY = "FmpApiKey";
+
     public static IReadOnlyList<string> FormerTenantKeyNames { get; } =
-        ["ParallelApiKey", "PerplexityApiKey", "FmpApiKey"];
+        ["ParallelApiKey", "PerplexityApiKey", FMP_API_KEY];
 
     public static string Token(string name)
     {

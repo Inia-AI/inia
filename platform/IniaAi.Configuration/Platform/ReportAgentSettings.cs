@@ -58,4 +58,12 @@ public class ReportAgentSettings : AgentMessageSettings
     /// <summary>The most a message stages of the report's documents.</summary>
     [Range(1, 1024)]
     public int MaxDocumentsMegabytesPerMessage { get; set; } = 60;
+
+    /// <summary>
+    /// How many previews of a changed workbook the host works out at once, across every organization. Each
+    /// reads two whole files into memory. A request over it waits a few seconds for a place, then is
+    /// asked to try again.
+    /// </summary>
+    [Range(1, 20)]
+    public int MaxWorkbookPreviewsAtOnce { get; set; } = 2;
 }

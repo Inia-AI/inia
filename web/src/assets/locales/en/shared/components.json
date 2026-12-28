@@ -172,6 +172,7 @@
     "confidence": "Confidence {value}%",
     "sources": "No sources | 1 source | {n} sources",
     "saveFailed": "Your edit was not saved. Your text is still in the editor: save again.",
+    "partlySaved": "Saved up to the moment you pressed Save. What you typed after that is not saved yet: save again.",
     "removeFailed": "The paragraph was not removed. Remove it again."
   },
   "paragraphHistory": {

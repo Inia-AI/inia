@@ -375,7 +375,7 @@ usual `400`, whose message for that file is the refusal's text. So the quota and
 | `404` | `File metadata not found.` | The document has no file row |
 | `404` | `File storage path not found.` | The file row names no stored blob |
 | `404` | `File content is empty.` | The stored blob is empty |
-| `403` | the deployment's refusal | The file was produced by a report whose content the deployment hides (`IReportContentRule`), the same rule as the report reads in [Reports](reports.md). An upload is never refused this way. The platform's default, `EveryReportContent`, hides no report |
+| `403` | the deployment's refusal, or "This workbook change is no longer available, because the report it was proposed on was removed. Run the report again and ask Inia for the change." | The file was produced by a report whose content the deployment hides (`IReportContentRule`), the same rule as the report reads in [Reports](reports.md). A copy made from a produced file (a document that records the file it was made from), such as a workbook change Inia proposed, is refused also when the report of the file it was made from is hidden. A proposed workbook change whose file was made from a workbook with no report left is refused with the second message. An upload is never refused this way. The platform's default, `EveryReportContent`, hides no report |
 | `500` | `Error retrieving document content.` | The storage provider failed |
 
 ### 500 Internal Server Error — Storage Failure
@@ -399,7 +399,7 @@ An upload whose storage or database write fails answers `500` with `code: "File.
 - File metadata includes `organizationId` for verification
 
 ### Deduplication
-- Upload looks the file up first (`FindExistingDocumentAsync`): a file whose name (without its extension, and with control characters as spaces) and size match a document the organization already holds reuses that document record rather than storing the bytes twice, and the response reports the reuse with `created: false`. A reused file passes no [upload limit](#403-forbidden-and-429-too-many-requests--upload-limits). The content hash is logged, not compared.
+- Upload looks the file up first (`FindExistingDocumentAsync`): a file whose name (without its extension, and with control characters as spaces) and size match a document the organization already holds reuses that document record rather than storing the bytes twice (a workbook change Inia proposed is never reused), and the response reports the reuse with `created: false`. A reused file passes no [upload limit](#403-forbidden-and-429-too-many-requests--upload-limits). The content hash is logged, not compared.
 - Each tenant maintains its own document/metadata records.
 
 ### Access Control

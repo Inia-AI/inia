@@ -62,6 +62,9 @@ public class TestFileStorageService : IFileStorageService
         return _files.TryGetValue(fullKey, out byte[]? content) ? content : null;
     }
 
+    /// <summary>How many files are stored, for a test that checks nothing was left behind.</summary>
+    public int Count => _files.Count;
+
     /// <summary>
     /// Helper method for tests to clear all files
     /// </summary>

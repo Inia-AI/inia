@@ -24,6 +24,7 @@ export interface ReportTurnCitation {
   documentId?: string | null
   pageId?: string | null
   pageNumber?: number | null
+  filePageNumber?: number | null
 }
 
 export type ReportProposalSetState = 'open' | 'accepted' | 'discarded' | 'stale' | 'restored'
@@ -37,6 +38,50 @@ export interface ReportProposalSource {
   page?: number | null
 }
 
+export interface ReportProposalCell {
+  cell: string
+  oldValue?: string | null
+  newValue?: string | null
+  oldShown?: string | null
+  newShown?: string | null
+  oldFormula?: string | null
+  newFormula?: string | null
+  row?: string | null
+  /** The heading of the cell's column, such as FY2027. Absent when the sheet gives no clear one, and on an older draft. */
+  column?: string | null
+}
+
+export interface ReportProposalBesideCell {
+  cell: string
+  shown: string
+  column?: string | null
+}
+
+export interface ReportProposalKeptCell {
+  cell: string
+  value: string
+  calculated: string
+}
+
+export interface ReportProposalWorkbook {
+  documentId: string
+  name: string
+  paragraphIds: string[]
+  checked: boolean
+  passed: boolean
+  recalculated: boolean
+  pendingDocumentId?: string | null
+  cells: ReportProposalCell[]
+  movedResultCount: number
+  movedResults: ReportProposalCell[]
+  /** The moved results an analyst reads first, read past the limit of `movedResults`. Absent on an older draft. */
+  keyResults?: ReportProposalCell[]
+  /** The filled cells before each cell Inia filled, in its row. Absent on an older draft. */
+  beside?: ReportProposalBesideCell[]
+  keptCells: ReportProposalKeptCell[]
+  headline?: string[]
+}
+
 export interface ReportProposalItem {
   id: string
   kind: 'paragraph' | 'workbook'
@@ -47,6 +92,7 @@ export interface ReportProposalItem {
   newText: string
   explanation: string
   sources: ReportProposalSource[]
+  workbook?: ReportProposalWorkbook | null
 }
 
 export interface ReportProposalSet {

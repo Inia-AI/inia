@@ -80,7 +80,12 @@ public class ReportProposalSet : IOrganizationScoped
 
     public DateTime? DecidedAt { get; set; }
 
+    /// <summary>Everything stored with the set: its <see cref="Changes"/> and the platform's own records.</summary>
     public ICollection<ReportProposalItem> Items { get; set; } = [];
+
+    /// <summary>The changes the analyst accepts or discards: the paragraph and workbook items of <see cref="Items"/>.</summary>
+    [NotMapped]
+    public IEnumerable<ReportProposalItem> Changes => Items.Where(static item => item.Kind is ReportProposalItemKind.Paragraph or ReportProposalItemKind.Workbook);
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text;
 using ErrorOr;
@@ -8,6 +10,7 @@ using IniaAi.Common.Interfaces.Persistence;
 using IniaAi.Common.Interfaces.Services;
 using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Common.Interfaces.Services.AgentRuntime.Activity;
+using IniaAi.Configuration;
 using IniaAi.Configuration.Platform;
 using IniaAi.Configuration.Storage;
 using IniaAi.Domain.Entities.AgentRuntime;
@@ -18,10 +21,12 @@ using IniaAi.Infrastructure.Persistence.Core.Contexts;
 using IniaAi.Infrastructure.Persistence.Services;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using IniaAi.Infrastructure.Services;
+using IniaAi.Services.Jobs;
 using IniaAi.Testing.DependencyInjection;
 using IniaAi.Testing.DependencyInjection.Mocks;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -50,6 +55,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
     private const string TRACE_PATH = "trace/trace.ndjson";
     private const string OUT_PATH = "out/notes.md";
     private const string OTHER_HOST = "another-host/IniaAi.WebApp";
+    private const string SETTLED_MARK = "settled ";
     private const string GATE_MESSAGE = "The checks failed. Fix these errors.";
     private const string STAMP =
         """{"bundleFormat":"1","sidecar":{"version":"0.3.1005","revision":"x"},"sdk":"2.0.44","model":"claude-opus-5"}""";
@@ -60,11 +66,14 @@ public sealed class AgentConversationRunnerTests : IDisposable
     private readonly DeleteRefusingFileStorage _storage = new();
     private readonly Dictionary<string, byte[]> _bundles = [];
     private readonly AgentRuntimeSettings _runtimeSettings = new() { MaxRunPasses = 1, PollErrorTolerance = 0 };
+    private readonly ConcurrentQueue<string> _unfinished = new();
+    private readonly ConcurrentQueue<string> _dropped = new();
+    private readonly BeforeStopIsWritten _beforeStop = new();
 
     public AgentConversationRunnerTests()
     {
         DbContextOptions<UserDataDbContext> userDataOptions = new DbContextOptionsBuilder<UserDataDbContext>()
-            .UseSqlite(_connection).Options;
+            .UseSqlite(_connection).AddInterceptors(_beforeStop).Options;
         DbContextOptions<CoreDbContext> coreOptions = new DbContextOptionsBuilder<CoreDbContext>()
             .UseInMemoryDatabase($"conversation-{Guid.NewGuid()}-core").Options;
 
@@ -102,7 +111,9 @@ public sealed class AgentConversationRunnerTests : IDisposable
         _ = services.AddSingleton(new AgentConversationHostPurposes([PURPOSE]));
         _ = services.AddAgentConversations();
         _ = services.AddTransient<IAgentConversationRunner, AgentConversationRunner>();
-        _ = services.AddTransient<IAgentConversationConsumer>(static _ => new ConversationTestConsumer());
+        _ = services.AddTransient<IAgentConversationConsumer>(_ => new ConversationTestConsumer(_unfinished, _dropped));
+        _ = services.AddSingleton<IJobsService>(provider => new JobsService(
+            provider, NullLogger<JobsService>.Instance, Options.Create(new PlatformSettings())));
         _provider = services.BuildServiceProvider();
 
         using (IServiceScope scope = _provider.CreateScope())
@@ -137,6 +148,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.Equal($"answer of {runId}", outcome.AnswerMarkdown);
         Assert.Equal(COST_PER_RUN, outcome.CostUsd);
         Assert.False(outcome.ResumedSession);
+        Assert.Empty(_unfinished);
 
         AgentRunStartRequest started = Assert.Single(_client.StartRequests);
         Assert.Equal(runId, started.ExecutionId);
@@ -561,6 +573,19 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.Null(row.EndedAt);
     }
 
+    [Fact]
+    public async Task SweepAsync_TellsTheConsumerBeforeItDeletesAConversation_AndAFaultThereDoesNotHoldItBack()
+    {
+        AgentConversation idle = await SeedConversationAsync(MODEL);
+        _ = await RunAsync(await AddTurnAsync(idle, 1, MODEL));
+        _ = await AgeAsync(idle.Id);
+
+        int deleted = await Reaper.SweepAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, deleted);
+        Assert.Equal([idle.Id, ConversationTestConsumer.LEFTOVERS], _dropped);
+    }
+
     /// <summary>
     /// A bundle whose bytes cannot be deleted does not hold back its conversation: the rows go,
     /// and the byte delete is left to the storage's own retry.
@@ -784,6 +809,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
 
         _ = Assert.Single(_client.StartRequests);
         Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Empty(_unfinished);
     }
 
     /// <summary>
@@ -808,6 +834,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.Equal($"answer of {PURPOSE}-{conversation.Id}-t1", outcome.AnswerMarkdown);
         Assert.Equal(2 * COST_PER_RUN, outcome.CostUsd);
         Assert.Equal(AgentConversationTurnStatus.Completed, (await ReadTurnAsync(turn.Id)).Status);
+        Assert.Empty(_unfinished);
     }
 
     /// <summary>
@@ -848,6 +875,7 @@ public sealed class AgentConversationRunnerTests : IDisposable
         AgentConversationTurn settled = await ReadTurnAsync(turn.Id);
         Assert.Equal(AgentConversationTurnStatus.Completed, settled.Status);
         Assert.Equal(2 * COST_PER_RUN, settled.CostUsd);
+        Assert.Empty(_unfinished);
     }
 
     [Fact]
@@ -899,6 +927,509 @@ public sealed class AgentConversationRunnerTests : IDisposable
         Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
         Assert.Equal($"answer of {PURPOSE}-{conversation.Id}-t1", outcome.AnswerMarkdown);
         Assert.Equal(2 * COST_PER_RUN, outcome.CostUsd);
+    }
+
+    [Theory]
+    [InlineData(true, "return")]
+    [InlineData(false, "settle")]
+    public async Task RunTurnAsync_LaterRound_ReturnsToTheReviewedState_OnlyWhenItIsLost(bool lost, string last)
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        if (lost)
+        {
+            FailTheSecondRun(conversation);
+        }
+
+        List<string> calls = [];
+        AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with
+            {
+                MaxRounds = 2,
+                ReviewRound = (round, _) => Task.FromResult(round.IsLastRound ? AgentConversationRoundReview.Finish : AgentConversationRoundReview.Continue(GATE_MESSAGE)),
+                ReturnToReviewed = _ =>
+                {
+                    calls.Add("return");
+                    return Task.CompletedTask;
+                },
+                SettleAnswer = (answer, _) =>
+                {
+                    calls.Add("settle");
+                    return Task.FromResult(answer);
+                },
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal(["settle", last], calls);
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_StoppedDuringAReview_ReviewsThatRoundAgainAsTheLast()
+    {
+        using var stop = new CancellationTokenSource();
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        List<(int Round, bool Last, bool Stopped)> reviews = [];
+
+        AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with
+            {
+                MaxRounds = 3,
+                ReviewRound = (round, token) =>
+                {
+                    if (reviews.Count == 0)
+                    {
+                        stop.Cancel();
+                    }
+
+                    reviews.Add((round.Round, round.IsLastRound, token.IsCancellationRequested));
+                    token.ThrowIfCancellationRequested();
+                    return Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE));
+                },
+                ReturnToReviewed = _ => throw new InvalidOperationException("No later round was lost."),
+            },
+            stop.Token);
+
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal([(1, false, true), (1, true, false)], reviews);
+        _ = Assert.Single(_client.StartRequests);
+        Assert.Empty(_unfinished);
+    }
+
+    /// <summary>The turn keeps the first round's answer, so the consumer cannot count on the return: what it stored with its own state has to say that the later round was lost.</summary>
+    [Fact]
+    public async Task RunTurnAsync_ReturnToTheReviewedStateFails_KeepsTheReviewedRoundsAnswer_WithEveryRunBilled()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        FailTheSecondRun(conversation);
+
+        AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with
+            {
+                MaxRounds = 3,
+                ReviewRound = (_, _) => Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE)),
+                ReturnToReviewed = _ => throw new InvalidOperationException("The database is away."),
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal($"answer of {PURPOSE}-{conversation.Id}-t1", outcome.AnswerMarkdown);
+        Assert.Equal(2 * COST_PER_RUN, outcome.CostUsd);
+        Assert.Empty(_unfinished);
+    }
+
+    private void FailTheSecondRun(AgentConversation conversation)
+    {
+        string secondRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        Func<string, ErrorOr<AgentRunMonitor>> succeed = _client.OnGetRun!;
+        _client.OnGetRun = id => id == secondRun
+            ? new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Failed, EstimatedCostUsd = COST_PER_RUN, Error = new AgentRunError(AgentRunSubtypes.ERRORED_RESULT) }
+            : succeed(id);
+    }
+
+    /// <summary>
+    /// The host dies during the second round. Recovery adds that run's cost to the first round's,
+    /// bills the sum once and keeps the first round's settled answer. The dead host's runner, still
+    /// waiting here, changes nothing when it ends later.
+    /// </summary>
+    [Fact]
+    public async Task AbandonInFlightTurnsAsync_HostDiedInTheSecondRound_CountsBothRoundsAndKeepsTheFirstAnswer()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, ThisHost, runId: null, DateTime.UtcNow);
+        string secondRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        Task secondRunWatched = RuntimeKeepsRunning(secondRun);
+        using var hostStops = new CancellationTokenSource();
+
+        Task<AgentConversationTurnOutcome> dying = _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with
+            {
+                MaxRounds = 3,
+                ReviewRound = (_, _) => Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE)),
+                SettleAnswer = (answer, _) => Task.FromResult(SETTLED_MARK + answer),
+            },
+            hostStops.Token);
+        await WithinAsync(secondRunWatched);
+        AgentConversationTurn inFlight = await ReadTurnAsync(turn.Id);
+        int settled = await Reaper.AbandonInFlightTurnsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(COST_PER_RUN, inFlight.CostUsd);
+        Assert.Equal(1, settled);
+        await AssertRecoveredAsync();
+        await hostStops.CancelAsync();
+        _ = await dying;
+        await AssertRecoveredAsync();
+
+        async Task AssertRecoveredAsync()
+        {
+            AgentConversationTurn recovered = await ReadTurnAsync(turn.Id);
+            Assert.Equal(AgentConversationTurnStatus.Completed, recovered.Status);
+            Assert.Equal($"{SETTLED_MARK}answer of {PURPOSE}-{conversation.Id}-t1", recovered.AnswerMarkdown);
+            Assert.Null(recovered.Error);
+            Assert.Equal(COST_PER_RUN + TEARDOWN_COST, recovered.CostUsd);
+            Assert.Equal(COST_PER_RUN + TEARDOWN_COST, await BilledAsync());
+            Assert.Empty(_unfinished);
+        }
+    }
+
+    /// <summary>A retry's earlier run is counted too, though the turn has no answer to keep.</summary>
+    [Fact]
+    public async Task AbandonInFlightTurnsAsync_HostDiedDuringARetry_CountsTheRunBeforeIt()
+    {
+        _runtimeSettings.MaxRunPasses = 2;
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, ThisHost, runId: null, DateTime.UtcNow);
+        FirstRunFails(conversation, AgentRunSubtypes.RUNTIME_SHUTDOWN, COST_PER_RUN);
+        Task retryWatched = RuntimeKeepsRunning($"{PURPOSE}-{conversation.Id}-t1-p2");
+        using var hostStops = new CancellationTokenSource();
+
+        Task<AgentConversationTurnOutcome> dying = _provider.GetRequiredService<IAgentConversationRunner>()
+            .RunTurnAsync(Request(turn), hostStops.Token);
+        await WithinAsync(retryWatched);
+        _ = await Reaper.AbandonInFlightTurnsAsync(TestContext.Current.CancellationToken);
+
+        AgentConversationTurn recovered = await ReadTurnAsync(turn.Id);
+        Assert.Equal(AgentConversationTurnStatus.Cancelled, recovered.Status);
+        Assert.Null(recovered.AnswerMarkdown);
+        Assert.Equal(COST_PER_RUN + TEARDOWN_COST, recovered.CostUsd);
+        Assert.Equal(COST_PER_RUN + TEARDOWN_COST, await BilledAsync());
+        await hostStops.CancelAsync();
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dying);
+    }
+
+    /// <summary>
+    /// The host dies while the first round is reviewed: its run has ended and its cost is on the
+    /// turn, so recovery does not count it twice. It asks the runtime only for the next run, which
+    /// may have started unrecorded; one the runtime does not know costs nothing.
+    /// </summary>
+    [Fact]
+    public async Task AbandonInFlightTurnsAsync_HostDiedBetweenTwoRounds_CountsTheEndedRunOnce()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, ThisHost, runId: null, DateTime.UtcNow);
+        var reviewing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var review = new TaskCompletionSource<AgentConversationRoundReview>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<AgentConversationTurnOutcome> dying = RunAsync(turn, resume: true, (_, _) =>
+        {
+            _ = reviewing.TrySetResult();
+            return review.Task;
+        });
+        await WithinAsync(reviewing.Task);
+        string nextRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        RuntimeDoesNotKnow(nextRun);
+        _ = await Reaper.AbandonInFlightTurnsAsync(TestContext.Current.CancellationToken);
+
+        AgentConversationTurn recovered = await ReadTurnAsync(turn.Id);
+        Assert.Equal(AgentConversationTurnStatus.Cancelled, recovered.Status);
+        Assert.Equal(COST_PER_RUN, recovered.CostUsd);
+        Assert.Equal($"{PURPOSE}-{conversation.Id}-t1", recovered.RunExecutionId);
+        Assert.Equal(1, recovered.RunCount);
+        Assert.Equal([nextRun], _client.CancelledExecutionIds);
+        Assert.Equal(COST_PER_RUN, await BilledAsync());
+        review.SetResult(AgentConversationRoundReview.Finish);
+        _ = await dying;
+        Assert.Equal(COST_PER_RUN, await BilledAsync());
+    }
+
+    /// <summary>The runtime took the next run, but the host died before it recorded the run's id.</summary>
+    [Fact]
+    public async Task AbandonInFlightTurnsAsync_HostDiedBeforeItRecordedTheNextRun_StopsAndCountsThatRun()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, ThisHost, runId: null, DateTime.UtcNow);
+        SetTurn(turn.Id, BetweenRunsWithAnAnswer);
+        RuntimeReportsCancelledRuns();
+
+        _ = await Reaper.AbandonInFlightTurnsAsync(TestContext.Current.CancellationToken);
+
+        string nextRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        AgentConversationTurn recovered = await ReadTurnAsync(turn.Id);
+        Assert.Equal([nextRun], _client.CancelledExecutionIds);
+        Assert.Equal(AgentConversationTurnStatus.Completed, recovered.Status);
+        Assert.Equal(SETTLED_MARK, recovered.AnswerMarkdown);
+        Assert.Equal(COST_PER_RUN + TEARDOWN_COST, recovered.CostUsd);
+        Assert.Equal(COST_PER_RUN + TEARDOWN_COST, await BilledAsync());
+        Assert.Equal(nextRun, recovered.RunExecutionId);
+        Assert.Equal(2, recovered.RunCount);
+    }
+
+    /// <summary>
+    /// Another host stops the turn after its first run ended and while its next run, a retry or a
+    /// further round, is starting. The stop is accepted, so the next run must not finish.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunTurnAsync_StoppedFromAnotherHostWhileTheNextRunStarts_CancelsThatRun(bool retry)
+    {
+        _runtimeSettings.MaxRunPasses = 2;
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, OTHER_HOST, runId: null, DateTime.UtcNow);
+        string firstRun = $"{PURPOSE}-{conversation.Id}-t1";
+        string nextRun = firstRun + "-p2";
+        if (retry)
+        {
+            FirstRunFails(conversation, AgentRunSubtypes.RUNTIME_SHUTDOWN, COST_PER_RUN);
+        }
+
+        CancelledRunsEndCancelled();
+        ErrorOr<Success>? stop = null;
+        _client.OnStartRun = request =>
+        {
+            if (request.ExecutionId == nextRun)
+            {
+                stop = StopNow(turn.Id);
+            }
+
+            return Running(request.ExecutionId);
+        };
+
+        AgentConversationTurnOutcome outcome = await RunAsync(turn, resume: true, (round, _) => Task.FromResult(round.Round == 1
+            ? AgentConversationRoundReview.Continue(GATE_MESSAGE)
+            : AgentConversationRoundReview.Finish));
+
+        Assert.False(stop!.Value.IsError);
+        Assert.Equal([nextRun], _client.CancelledExecutionIds);
+        Assert.Equal(COST_PER_RUN + TEARDOWN_COST, outcome.CostUsd);
+        Assert.Equal(retry ? AgentConversationTurnStatus.Cancelled : AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal(retry ? null : $"answer of {firstRun}", outcome.AnswerMarkdown);
+    }
+
+    /// <summary>
+    /// The other host records its next run after the stop read the turn and before the stop is
+    /// written, so that host sees no stop: the stop finds the run itself.
+    /// </summary>
+    [Fact]
+    public async Task CancelAsync_TheNextRunIsRecordedWhileTheStopIsWritten_CancelsThatRun()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, OTHER_HOST, runId: null, DateTime.UtcNow);
+        SetTurn(turn.Id, BetweenRunsWithAnAnswer);
+        RuntimeReportsCancelledRuns();
+        string nextRun = $"{PURPOSE}-{conversation.Id}-t1-p2";
+        _beforeStop.Act = () => SetTurn(turn.Id, row =>
+        {
+            row.RunExecutionId = nextRun;
+            row.RunCount = 2;
+        });
+
+        ErrorOr<Success> stopped = StopNow(turn.Id);
+
+        Assert.False(stopped.IsError);
+        Assert.Equal([nextRun], _client.CancelledExecutionIds);
+    }
+
+    /// <summary>The turn's job ends before its runner can settle the turn: what the row holds is billed and kept.</summary>
+    [Fact]
+    public async Task TurnJob_SettlesATurnItsRunnerDidNot_BillsItsEndedRunsAndKeepsTheAnswer()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        await DispatchAsync(turn.Id, ThisHost, runId: null, DateTime.UtcNow);
+        SetTurn(turn.Id, BetweenRunsWithAnAnswer);
+        RuntimeDoesNotKnow($"{PURPOSE}-{conversation.Id}-t1-p2");
+        using var stopped = new CancellationTokenSource();
+        await stopped.CancelAsync();
+
+        using IServiceScope scope = _provider.CreateScope();
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => scope.ServiceProvider.GetRequiredService<AgentConversationTurnJob>().RunAsync(turn.Id, stopped.Token));
+
+        AgentConversationTurn settled = await ReadTurnAsync(turn.Id);
+        Assert.Equal(AgentConversationTurnStatus.Completed, settled.Status);
+        Assert.Equal(SETTLED_MARK, settled.AnswerMarkdown);
+        Assert.Null(settled.Error);
+        Assert.Equal(COST_PER_RUN, settled.CostUsd);
+        Assert.Equal(COST_PER_RUN, await BilledAsync());
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_AFaultInALaterRound_KeepsTheFirstRoundsAnswer()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+
+        AgentConversationTurnOutcome outcome = await RunAsync(turn, resume: true, (round, _) => round.Round == 1
+            ? Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE))
+            : throw new InvalidOperationException("The review of the second round broke."));
+
+        AgentConversationTurn settled = await ReadTurnAsync(turn.Id);
+        Assert.Equal(AgentConversationTurnStatus.Completed, settled.Status);
+        Assert.Equal($"answer of {PURPOSE}-{conversation.Id}-t1", settled.AnswerMarkdown);
+        Assert.Null(settled.Error);
+        Assert.Equal(2 * COST_PER_RUN, settled.CostUsd);
+        Assert.Equal(2 * COST_PER_RUN, await BilledAsync());
+        Assert.Empty(_unfinished);
+        Assert.Equal(settled.Status, outcome.Status);
+        Assert.Equal(settled.AnswerMarkdown, outcome.AnswerMarkdown);
+    }
+
+    /// <summary>A round that only asked for something is no answer to complete the message with; its cost still counts.</summary>
+    [Fact]
+    public async Task RunTurnAsync_AFaultAfterAnInterimRound_FailsAndCountsBothRounds()
+    {
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+
+        AgentConversationTurnOutcome outcome = await RunAsync(turn, resume: true, (round, _) => round.Round == 1
+            ? Task.FromResult(AgentConversationRoundReview.Continue(GATE_MESSAGE) with { AnswerIsInterim = true })
+            : throw new InvalidOperationException("The review of the second round broke."));
+
+        AgentConversationTurn settled = await ReadTurnAsync(turn.Id);
+        Assert.Equal(AgentConversationTurnStatus.Failed, outcome.Status);
+        Assert.Equal(AgentConversationTurnStatus.Failed, settled.Status);
+        Assert.Null(settled.AnswerMarkdown);
+        Assert.Equal(2 * COST_PER_RUN, settled.CostUsd);
+        Assert.Equal(2 * COST_PER_RUN, await BilledAsync());
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_ARetryAfterPartialSpending_GetsOnlyWhatIsLeft()
+    {
+        _runtimeSettings.MaxRunPasses = 3;
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        FirstRunFails(conversation, AgentRunSubtypes.RUNTIME_SHUTDOWN, 2.5m);
+
+        AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with { Limits = new AgentMessageLimits(3m, TimeSpan.FromMinutes(10), TimeSpan.Zero, Effort: null) },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(AgentConversationTurnStatus.Completed, outcome.Status);
+        Assert.Equal([3m, 0.5m], _client.StartRequests.Select(static request => request.MaxBudgetUsd));
+        Assert.True(_client.StartRequests[1].DeadlineMs <= _client.StartRequests[0].DeadlineMs);
+    }
+
+    [Fact]
+    public async Task RunTurnAsync_LessThanTheMinimumBudgetLeftAfterAFailedRun_BuysNoRetry()
+    {
+        _runtimeSettings.MaxRunPasses = 3;
+        AgentConversation conversation = await SeedConversationAsync(MODEL);
+        AgentConversationTurn turn = await AddTurnAsync(conversation, 1, MODEL);
+        FirstRunFails(conversation, AgentRunSubtypes.RUNTIME_SHUTDOWN, 2.97m);
+
+        AgentConversationTurnOutcome outcome = await _provider.GetRequiredService<IAgentConversationRunner>().RunTurnAsync(
+            Request(turn) with { Limits = new AgentMessageLimits(3m, TimeSpan.FromMinutes(10), TimeSpan.Zero, Effort: null) },
+            TestContext.Current.CancellationToken);
+
+        _ = Assert.Single(_client.StartRequests);
+        Assert.Equal(AgentConversationTurnStatus.Failed, outcome.Status);
+        Assert.Equal(2.97m, outcome.CostUsd);
+    }
+
+    /// <summary>The turn's first run fails with <paramref name="subtype"/> after spending <paramref name="cost"/>; later runs behave as before.</summary>
+    private void FirstRunFails(AgentConversation conversation, string subtype, decimal cost)
+    {
+        string firstRun = $"{PURPOSE}-{conversation.Id}-t1";
+        Func<string, ErrorOr<AgentRunMonitor>> others = _client.OnGetRun!;
+        _client.OnGetRun = id => id == firstRun
+            ? new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Failed, EstimatedCostUsd = cost, Error = new AgentRunError(subtype) }
+            : others(id);
+    }
+
+    /// <summary>
+    /// Run <paramref name="runId"/> keeps working until it is cancelled, and is polled only once, so
+    /// its watcher sits idle like a dead host's. The task ends at that poll.
+    /// </summary>
+    private Task RuntimeKeepsRunning(string runId)
+    {
+        var watched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<string, ErrorOr<AgentRunMonitor>> others = _client.OnGetRun!;
+        bool cancelled = false;
+        AgentRunMonitor Cancelled()
+        {
+            return new AgentRunMonitor { ExecutionId = runId, Status = AgentRunStatus.Cancelled, EstimatedCostUsd = TEARDOWN_COST };
+        }
+
+        _client.OnGetRun = id =>
+        {
+            if (id != runId)
+            {
+                return others(id);
+            }
+
+            if (cancelled)
+            {
+                return Cancelled();
+            }
+
+            _ = watched.TrySetResult();
+            return Running(id) with { PollInterval = TimeSpan.FromMinutes(20) };
+        };
+        _client.OnCancelRun = _ =>
+        {
+            cancelled = true;
+            return Cancelled();
+        };
+        return watched.Task;
+    }
+
+    private static void BetweenRunsWithAnAnswer(AgentConversationTurn row)
+    {
+        row.Status = AgentConversationTurnStatus.Running;
+        row.RunCount = 1;
+        row.CostUsd = COST_PER_RUN;
+        row.AnswerMarkdown = SETTLED_MARK;
+    }
+
+    private void SetTurn(string turnId, Action<AgentConversationTurn> change)
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+        change(context.AgentConversationTurns.Single(row => row.Id == turnId));
+        _ = context.SaveChanges();
+    }
+
+    private void RuntimeDoesNotKnow(string runId)
+    {
+        Func<string, ErrorOr<AgentRunMonitor>> others = _client.OnGetRun!;
+        Error unknown = Error.NotFound(AgentRunLifecycleErrors.NOT_FOUND, "unknown run");
+        _client.OnGetRun = id => id == runId ? unknown : others(id);
+        _client.OnCancelRun = _ => unknown;
+    }
+
+    /// <summary>A cancelled run ends Cancelled; every other run behaves as before.</summary>
+    private void CancelledRunsEndCancelled()
+    {
+        Func<string, ErrorOr<AgentRunMonitor>> others = _client.OnGetRun!;
+        _client.OnCancelRun = Cancelled;
+        _client.OnGetRun = id => _client.CancelledExecutionIds.Contains(id) ? Cancelled(id) : others(id);
+
+        static ErrorOr<AgentRunMonitor> Cancelled(string id)
+        {
+            return new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled, EstimatedCostUsd = TEARDOWN_COST };
+        }
+    }
+
+    /// <summary>Stops the turn as its sender, from this host, inside a synchronous hook of the runtime.</summary>
+    private ErrorOr<Success> StopNow(string turnId)
+    {
+        return _provider.GetRequiredService<IAgentConversationTurns>()
+            .CancelAsync(new AgentConversationTurnKey(ORG_ID, USER_ID, PURPOSE, turnId), TestContext.Current.CancellationToken)
+            .GetAwaiter().GetResult();
+    }
+
+    private static Task WithinAsync(Task task)
+    {
+        return task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    private async Task<decimal> BilledAsync()
+    {
+        using IServiceScope scope = _provider.CreateScope();
+        List<TokenUsage> billed = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().TokenUsages
+            .Include(static row => row.Components)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        return billed.SelectMany(static row => row.Components).Sum(static component => component.Cost);
     }
 
     private void RuntimeSucceedsEveryRun()
@@ -1087,8 +1618,28 @@ public sealed class AgentConversationRunnerTests : IDisposable
     /// <summary>
     /// A consumer of the shared layer for the test's purpose: a 15-minute turn, a week's retention.
     /// </summary>
-    private sealed class ConversationTestConsumer : IAgentConversationConsumer
+    private sealed class ConversationTestConsumer(ConcurrentQueue<string> unfinished, ConcurrentQueue<string> dropped) : IAgentConversationConsumer
     {
+        public const string LEFTOVERS = "leftovers";
+
+        public Task ConversationDeletingAsync(AgentConversation conversation, CancellationToken cancellationToken)
+        {
+            dropped.Enqueue(conversation.Id);
+            throw new InvalidOperationException("The files are away.");
+        }
+
+        public Task SweepLeftoversAsync(CancellationToken cancellationToken)
+        {
+            dropped.Enqueue(LEFTOVERS);
+            throw new InvalidOperationException("The files are away.");
+        }
+
+        public Task TurnUnfinishedAsync(string turnId, CancellationToken cancellationToken)
+        {
+            unfinished.Enqueue(turnId);
+            return Task.CompletedTask;
+        }
+
         public string Purpose => PURPOSE;
 
         public AgentConversationPolicy Policy => new(7, 2, TimeSpan.FromMinutes(15));
@@ -1119,6 +1670,27 @@ public sealed class AgentConversationRunnerTests : IDisposable
             return RefuseDeletes
                 ? throw new IOException("storage is unreachable")
                 : base.DeleteAsync(organizationId, category, key);
+        }
+    }
+
+    /// <summary>Runs an action once, just before a stop is written to the turn's row.</summary>
+    private sealed class BeforeStopIsWritten : DbCommandInterceptor
+    {
+        public Action? Act { get; set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Act is Action act && command.CommandText.Contains("SET \"StopRequestedAt\"", StringComparison.Ordinal))
+            {
+                Act = null;
+                act();
+            }
+
+            return ValueTask.FromResult(result);
         }
     }
 }

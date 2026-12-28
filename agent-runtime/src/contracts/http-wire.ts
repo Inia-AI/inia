@@ -27,6 +27,17 @@ import {
   RUN_TURNS_CEILING,
 } from "../config.js";
 import { CAPACITY_REASONS } from "../http-transport.js";
+import {
+  RECALC_BODY_LIMIT_BYTES,
+  RECALC_CLOCKS,
+  RECALC_DEADLINE_MS,
+  RECALC_FORMATS,
+  RECALC_LIST_LIMIT,
+  RECALC_MAX_WATCHED,
+  RECALC_MAX_WORKBOOK_BYTES,
+  RECALC_UNAVAILABLE_REASONS,
+  RECALC_UNCONFIRMED_REASONS,
+} from "../recalc.js";
 import { CHECKPOINT_SHA256_HEADER } from "../run-files-routes.js";
 import { DEFAULT_PAUSE_TTL_MS } from "../run-orchestrator.js";
 import {
@@ -158,6 +169,17 @@ export function buildWireConstraints(httpStatuses: readonly number[]): Record<st
       maxCheckpointBundleBytes: MAX_CHECKPOINT_BUNDLE_BYTES,
       maxRecarriedOutFiles: MAX_RECARRIED_OUT_FILES,
       maxRecarriedOutPathChars: MAX_RECARRIED_OUT_PATH_CHARS,
+    },
+    recalc: {
+      formats: [...RECALC_FORMATS],
+      unavailableReasons: [...RECALC_UNAVAILABLE_REASONS].sort(),
+      unconfirmedReasons: [...RECALC_UNCONFIRMED_REASONS].sort(),
+      clocks: [...RECALC_CLOCKS],
+      deadlineMs: RECALC_DEADLINE_MS,
+      maxBodyBytes: RECALC_BODY_LIMIT_BYTES,
+      maxWorkbookBytes: RECALC_MAX_WORKBOOK_BYTES,
+      maxListedEntries: RECALC_LIST_LIMIT,
+      maxWatchedCells: RECALC_MAX_WATCHED,
     },
     fuseCeilings: {
       deadlineMs: RUN_DEADLINE_CEILING_MS,

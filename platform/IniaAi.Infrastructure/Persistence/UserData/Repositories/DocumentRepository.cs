@@ -196,11 +196,13 @@ public class DocumentRepository : RepositoryBase<Document>, IDocumentRepository
         return newDocument;
     }
 
+    /// <summary>The organization's file of that name and size, never a workbook Inia proposed that is not accepted yet.</summary>
     private async Task<FileMetadata?> GetFileMetadataByNameAndSizeAsync(string name, long size, string organizationId)
     {
         return await Context
             .Set<FileMetadata>()
-            .FirstOrDefaultAsync(f => !f.IsDeleted && f.OrganizationId == organizationId && f.Name == name && f.SizeBytes == size);
+            .FirstOrDefaultAsync(f => !f.IsDeleted && f.OrganizationId == organizationId && f.Name == name && f.SizeBytes == size
+                && !Context.Set<Document>().Any(document => document.Id == f.DocumentId && document.Sources.Contains(Document.PENDING_WORKBOOK_SOURCE)));
     }
 
     public async Task<HashSet<string>> GetIdsReadByUnfinishedReportsAsync(

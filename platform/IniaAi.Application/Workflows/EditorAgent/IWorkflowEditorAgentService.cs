@@ -192,8 +192,8 @@ public interface IWorkflowEditorAgentService
     /// <summary>
     /// Stops a waiting, queued or running turn. A running turn's spend so far is billed and the
     /// turn ends Cancelled. A turn running on another server is stopped through the runtime and
-    /// that server settles it; one still starting there is refused with
-    /// <see cref="AgentConversationErrors.StartingElsewhere"/>, to be tried again.
+    /// that server settles it; one still starting there is stopped by that server once its run
+    /// has started.
     /// </summary>
     Task<ErrorOr<Success>> CancelTurnAsync(
         string organizationId,

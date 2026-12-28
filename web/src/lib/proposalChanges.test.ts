@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChangeView } from './proposalChanges'
-import { changesAFigure, figureChangeOf, likeness, markChanges, sourceReferencesOf, WHOLE_REPLACEMENT_BELOW } from './proposalChanges'
+import { additionOf, changesAFigure, figureChangeOf, likeness, markChanges, sourceReferencesOf, WHOLE_REPLACEMENT_BELOW } from './proposalChanges'
 import { renderContent } from './renderContent'
 
 const LABELS = { removed: 'removed:', added: 'added:' }
@@ -236,6 +236,30 @@ describe('figures of a change', () => {
       before: ['18.4%', '$421.6m'],
       after: ['18.0%', '$412.6m'],
     })
+  })
+
+  const TABLE = '<table><tr><td>FY27</td><td>49,646</td></tr></table>'
+
+  it.each([
+    ['a note after the old text', '<p>Revenue was 48,200.</p>', '<p>Revenue was 48,200.</p><p>At 3% growth it is 49,646.</p>', 'text'],
+    ['words inside a sentence', 'Revenue rose 8%.', 'Revenue rose 8%, or 3% a year.', 'text'],
+    ['a figure whose source mark is renumbered', '<p>It was <fact id="c0">8%</fact>.</p>', '<p>It was <fact id="c4">8%</fact>. It may rise.</p>', 'text'],
+    ['a table', '<p>Revenue was 48,200.</p>', `<p>Revenue was 48,200.</p>${TABLE}`, 'table'],
+    ['a table with a line over it', '<p>Revenue was 48,200.</p>', `<p>Revenue was 48,200.</p><p>Projection</p>${TABLE}`, 'textAndTable'],
+    ['a row of a table that was there', TABLE, TABLE.replace('</table>', '<tr><td>FY28</td><td>51,135</td></tr></table>'), 'text'],
+    ['a text where there was none', '', '<p>Revenue was 48,200.</p>', 'text'],
+  ])('says what a change adds: %s', (_name, oldText, newText, addition) => {
+    expect(additionOf({ oldText, newText })).toBe(addition)
+  })
+
+  it.each([
+    ['replaces a figure', 'Revenue rose 8%.', 'Revenue rose 9%, or 3% a year.'],
+    ['replaces a word', 'Funding was stable.', 'Funding fell 4%.'],
+    ['removes a sentence', 'Revenue rose. Costs fell.', 'Revenue rose. Margins held at 5%.'],
+    ['gives a figure another unit', 'Net debt was $4.', 'Net debt was $4 million.'],
+    ['only changes the style', '<p>Revenue rose.</p>', '<p><strong>Revenue</strong> rose.</p>'],
+  ])('names no addition where a change %s', (_name, oldText, newText) => {
+    expect(additionOf({ oldText, newText })).toBeNull()
   })
 
   it('says whether a set changes a figure', () => {

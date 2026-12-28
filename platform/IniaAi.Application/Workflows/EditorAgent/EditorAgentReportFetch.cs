@@ -189,7 +189,7 @@ public sealed class EditorAgentReportFetch
     private AgentConversationRoundReview Continue(string message)
     {
         string text = string.IsNullOrWhiteSpace(message) ? CLOSING_LINE : message + "\n" + CLOSING_LINE;
-        return AgentConversationRoundReview.Continue(text, [.. FetchedDocuments]);
+        return AgentConversationRoundReview.Continue(text, [.. FetchedDocuments]) with { AnswerIsInterim = true };
     }
 
     private static List<string>? ReadIds(AgentRunRecarriedFile file)

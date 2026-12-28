@@ -20,6 +20,10 @@ public sealed class ReportProposalSetViews
 {
     private const string ONE_PARAGRAPH = "1 paragraph";
     private const string PARAGRAPHS = "{0} paragraphs";
+    private const string ONE_WORKBOOK = "1 workbook";
+    private const string WORKBOOKS = "{0} workbooks";
+    private const string AND = " and ";
+    private const string NOTICE_SEPARATOR = " ";
 
     private readonly IUserDataUnitOfWork _userData;
 
@@ -30,7 +34,8 @@ public sealed class ReportProposalSetViews
 
     /// <summary>
     /// For each of <paramref name="turnIds"/> whose request opened a set, and each whose message
-    /// joined one through <paramref name="joinedSets"/>, that set.
+    /// joined one through <paramref name="joinedSets"/>, that set. An open set whose last change was
+    /// taken out is no draft, so it is left out.
     /// </summary>
     public async Task<Dictionary<string, ReportProposalSetDto>> ByTurnAsync(
         string conversationId,
@@ -45,26 +50,27 @@ public sealed class ReportProposalSetViews
             .Include(static set => set.Items)
             .Where(set => set.ConversationId == conversationId && (turnIds.Contains(set.TurnId) || joinedIds.Contains(set.Id)))
             .ToListAsync(cancellationToken);
+        _ = sets.RemoveAll(static set => set.State == ReportProposalSetState.Open && !set.Changes.Any());
         if (sets.Count == 0)
         {
             return [];
         }
 
         Dictionary<string, ProposalPlace> places = await PlacesAsync(
-            _userData, sets[0].OrganizationId, sets[0].WorkflowExecutionId, sets.SelectMany(static set => set.Items), cancellationToken);
-        List<string> writing = [.. sets.SelectMany(WritingTurnIds).Distinct(StringComparer.Ordinal)];
-        HashSet<string> unfinished = [.. await _userData.Repository<AgentConversationTurn>()
-            .GetAll()
-            .AsNoTracking()
-            .Where(turn => writing.Contains(turn.Id)
-                && turn.Status != AgentConversationTurnStatus.Completed
-                && turn.Status != AgentConversationTurnStatus.Queued
-                && turn.Status != AgentConversationTurnStatus.Running)
-            .Select(static turn => turn.Id)
-            .ToListAsync(cancellationToken)];
+            _userData, sets[0].OrganizationId, sets[0].WorkflowExecutionId, sets.SelectMany(static set => set.Changes), cancellationToken);
+        HashSet<string> unfinished = await UnfinishedTurnIdsAsync(_userData, sets, cancellationToken);
+        ReportFileNames names = await ReportFileNames.ForAsync(
+            _userData,
+            sets[0].OrganizationId,
+            sets[0].WorkflowExecutionId,
+            sets.SelectMany(static set => set.Changes
+                .SelectMany(static item => new[] { item.Explanation, item.SourcesJson, item.Kind == ReportProposalItemKind.Workbook ? item.NewContent : null })
+                .Append(set.FigureNotice)
+                .Append(set.HeadlineWarning)),
+            cancellationToken);
         Dictionary<string, ReportProposalSetDto> byId = sets.ToDictionary(
             static set => set.Id,
-            set => View(set, places, WritingTurnIds(set).Overlaps(unfinished)),
+            set => View(set, places, WritingTurnIds(set).Overlaps(unfinished), names),
             StringComparer.Ordinal);
 
         var result = new Dictionary<string, ReportProposalSetDto>(StringComparer.Ordinal);
@@ -115,16 +121,85 @@ public sealed class ReportProposalSetViews
             .ToDictionaryAsync(static row => row.Id, static row => row.Place, StringComparer.Ordinal, cancellationToken);
     }
 
-    /// <summary>The messages that wrote the set's changes: each item's last proposer, or the set's opener for an item older than that record.</summary>
+    /// <summary>
+    /// The messages that wrote the set's changes: each item's last proposer, or the set's opener for
+    /// an item older than that record. A message that took a paragraph out wrote a change too.
+    /// </summary>
     public static HashSet<string> WritingTurnIds(ReportProposalSet set)
     {
-        return [.. set.Items.Select(item => item.TurnId ?? set.TurnId)];
+        return [.. Written(set).Select(item => WriterOf(item, set))];
+    }
+
+    /// <summary>What messages wrote in the set: its changes, and the markers of paragraphs taken out of it.</summary>
+    public static IEnumerable<ReportProposalItem> Written(ReportProposalSet set)
+    {
+        return set.Items.Where(static item => item.Kind is ReportProposalItemKind.Paragraph or ReportProposalItemKind.Workbook or ReportProposalItemKind.RemovedParagraph);
+    }
+
+    /// <summary>The message that last proposed <paramref name="item"/> of <paramref name="set"/>.</summary>
+    public static string WriterOf(ReportProposalItem item, ReportProposalSet set)
+    {
+        return item.TurnId ?? set.TurnId;
+    }
+
+    /// <summary>
+    /// The messages that wrote a change of <paramref name="sets"/> and ended without completing, or
+    /// completed with an earlier round's answer while an open set holds what a later round wrote and
+    /// no check saw (<see cref="ReportCheckedDraft"/>). The set cannot be accepted until that goes
+    /// back or is proposed again.
+    /// </summary>
+    public static async Task<HashSet<string>> UnfinishedTurnIdsAsync(
+        IUserDataUnitOfWork userData,
+        IReadOnlyCollection<ReportProposalSet> sets,
+        CancellationToken cancellationToken)
+    {
+        List<string> writing = [.. sets.SelectMany(WritingTurnIds).Distinct(StringComparer.Ordinal)];
+        if (writing.Count == 0)
+        {
+            return [];
+        }
+
+        var settled = await userData.Repository<AgentConversationTurn>()
+            .GetAll()
+            .AsNoTracking()
+            .Where(turn => writing.Contains(turn.Id)
+                && turn.Status != AgentConversationTurnStatus.Queued
+                && turn.Status != AgentConversationTurnStatus.Running)
+            .Select(static turn => new { turn.Id, turn.Status })
+            .ToListAsync(cancellationToken);
+        List<ReportProposalItem> stored = await userData.Repository<ReportProposalItem>()
+            .GetAll()
+            .AsNoTracking()
+            .Where(item => item.Kind == ReportProposalItemKind.CheckedDraft && writing.Contains(item.TargetId))
+            .ToListAsync(cancellationToken);
+        HashSet<string> uncheckedTurns = [.. stored
+            .Where(item => sets.Any(set => set.State == ReportProposalSetState.Open
+                && ReportCheckedDraft.Unchecked(item, set).Count > 0))
+            .Select(static item => item.TargetId)];
+        return [.. settled
+            .Where(turn => turn.Status != AgentConversationTurnStatus.Completed || uncheckedTurns.Contains(turn.Id))
+            .Select(static turn => turn.Id)];
     }
 
     /// <summary>"1 paragraph" or "N paragraphs".</summary>
     public static string Summary(int paragraphs)
     {
         return paragraphs == 1 ? ONE_PARAGRAPH : string.Format(CultureInfo.InvariantCulture, PARAGRAPHS, paragraphs);
+    }
+
+    /// <summary>What <paramref name="items"/> change: "N paragraphs", "N workbooks", or both joined by "and".</summary>
+    public static string Summary(IEnumerable<ReportProposalItem> items)
+    {
+        List<ReportProposalItem> all = [.. items];
+        int paragraphs = all.Count(static item => item.Kind == ReportProposalItemKind.Paragraph);
+        int workbooks = all.Count(static item => item.Kind == ReportProposalItemKind.Workbook);
+        if (workbooks == 0)
+        {
+            return Summary(paragraphs);
+        }
+
+        string books = workbooks == 1 ? ONE_WORKBOOK : string.Format(CultureInfo.InvariantCulture, WORKBOOKS, workbooks);
+        return paragraphs == 0 ? books : Summary(paragraphs) + AND + books;
     }
 
     /// <summary>A figure source of an item as the API shows it.</summary>
@@ -145,7 +220,28 @@ public sealed class ReportProposalSetViews
             })];
     }
 
-    private static ReportProposalSetDto View(ReportProposalSet set, Dictionary<string, ProposalPlace> places, bool incomplete)
+    /// <summary>
+    /// The set's own notice, then one sentence for each workbook whose file stores figures the final
+    /// recalculation could not confirm, while the analyst can accept that file or has accepted it.
+    /// </summary>
+    private static string? FigureNotice(ReportProposalSet set)
+    {
+        if (set.State is not (ReportProposalSetState.Open or ReportProposalSetState.Accepted))
+        {
+            return set.FigureNotice;
+        }
+
+        List<string> notices = [.. set.Items
+            .Where(static item => item.Kind == ReportProposalItemKind.Workbook)
+            .Select(static item => ReportWorkbookProposal.FromJson(item.NewContent)?.Check)
+            .Where(static check => check is { Passed: true })
+            .Select(static check => check!.UnconfirmedNotice)
+            .Prepend(set.FigureNotice)
+            .OfType<string>()];
+        return notices.Count == 0 ? null : string.Join(NOTICE_SEPARATOR, notices);
+    }
+
+    private static ReportProposalSetDto View(ReportProposalSet set, Dictionary<string, ProposalPlace> places, bool incomplete, ReportFileNames names)
     {
         return new ReportProposalSetDto
         {
@@ -155,26 +251,100 @@ public sealed class ReportProposalSetViews
                 ? JsonNamingPolicy.CamelCase.ConvertName(reason.ToString())
                 : null,
             Version = set.Version,
-            Summary = Summary(set.Items.Count(static item => item.Kind == ReportProposalItemKind.Paragraph)),
-            HeadlineWarning = set.HeadlineWarning,
-            FigureNotice = set.FigureNotice,
+            Summary = Summary(set.Items),
+            HeadlineWarning = set.HeadlineWarning is { } warning ? names.Shown(warning) : null,
+            FigureNotice = FigureNotice(set) is { } notice ? names.Shown(notice) : null,
             Incomplete = incomplete,
-            Items = [.. set.Items
+            Items = [.. set.Changes
                 .Select(item => (Item: item, Place: places.GetValueOrDefault(item.TargetId) ?? ProposalPlace.Gone))
                 .OrderBy(static pair => pair.Place.SectionOrder)
                 .ThenBy(static pair => pair.Place.Order)
-                .Select(static pair => new ReportProposalItemDto
+                .Select(pair => pair.Item.Kind == ReportProposalItemKind.Workbook
+                    ? WorkbookView(pair.Item, names)
+                    : new ReportProposalItemDto
+                    {
+                        Id = pair.Item.Id,
+                        Kind = JsonNamingPolicy.CamelCase.ConvertName(pair.Item.Kind.ToString()),
+                        ParagraphId = pair.Item.TargetId,
+                        Section = pair.Place.Section,
+                        Subheading = pair.Place.Subheading,
+                        OldText = pair.Item.OldContent,
+                        NewText = pair.Item.NewContent,
+                        Explanation = names.Shown(pair.Item.Explanation),
+                        Sources = [.. Sources(pair.Item.SourcesJson).Select(source => source with { Document = source.Document is { } document ? names.Shown(document) : null })],
+                    })],
+        };
+    }
+
+    /// <summary>A workbook item: no paragraph or text, and the workbook, its cells and its pending file in their place.</summary>
+    private static ReportProposalItemDto WorkbookView(ReportProposalItem item, ReportFileNames names)
+    {
+        ReportWorkbookProposal? proposal = ReportWorkbookProposal.FromJson(item.NewContent);
+        ReportWorkbookCheck? check = proposal?.Check;
+        Dictionary<string, ReportShownValue> shown = check?.ShownByCell() ?? [];
+        return new ReportProposalItemDto
+        {
+            Id = item.Id,
+            Kind = JsonNamingPolicy.CamelCase.ConvertName(item.Kind.ToString()),
+            Explanation = names.Shown(item.Explanation),
+            Workbook = new ReportProposalWorkbookDto
+            {
+                DocumentId = item.TargetId,
+                Name = names.Shown(proposal?.WorkbookName ?? string.Empty),
+                ParagraphIds = proposal?.ParagraphIds ?? [],
+                Checked = check is not null,
+                Passed = check?.Passed ?? false,
+                Recalculated = check?.Recalculated ?? false,
+                PendingDocumentId = check?.File?.DocumentId,
+                Cells = [.. (check?.Cells.Select(cell => new ReportProposalCellDto
                 {
-                    Id = pair.Item.Id,
-                    Kind = JsonNamingPolicy.CamelCase.ConvertName(pair.Item.Kind.ToString()),
-                    ParagraphId = pair.Item.TargetId,
-                    Section = pair.Place.Section,
-                    Subheading = pair.Place.Subheading,
-                    OldText = pair.Item.OldContent,
-                    NewText = pair.Item.NewContent,
-                    Explanation = pair.Item.Explanation,
-                    Sources = Sources(pair.Item.SourcesJson),
+                    Cell = cell.Cell,
+                    OldValue = cell.OldValue,
+                    NewValue = cell.NewValue,
+                    OldFormula = cell.OldFormula,
+                    NewFormula = cell.NewFormula,
+                    OldShown = shown.GetValueOrDefault(cell.Cell)?.OldValue,
+                    NewShown = shown.GetValueOrDefault(cell.Cell)?.NewValue,
+                    Row = check?.RowLabels.GetValueOrDefault(cell.Cell),
+                    Column = check?.ColumnHeadings.GetValueOrDefault(cell.Cell),
+                }) ?? (proposal?.Cells ?? []).Select(static cell => new ReportProposalCellDto { Cell = cell }))],
+                MovedResultCount = check?.MovedResultCount ?? 0,
+                MovedResults = [.. (check?.MovedResults ?? []).Select(moved => new ReportProposalCellDto
+                {
+                    Cell = moved.Cell,
+                    OldValue = moved.OldValue,
+                    NewValue = moved.NewValue,
+                    OldFormula = moved.Formula,
+                    NewFormula = moved.Formula,
+                    OldShown = shown.GetValueOrDefault(moved.Cell)?.OldValue,
+                    NewShown = shown.GetValueOrDefault(moved.Cell)?.NewValue,
+                    Row = check?.RowLabels.GetValueOrDefault(moved.Cell),
+                    Column = check?.ColumnHeadings.GetValueOrDefault(moved.Cell),
                 })],
+                KeyResults = [.. (check?.KeyResults ?? []).Select(result => new ReportProposalCellDto
+                {
+                    Cell = result.Cell,
+                    OldValue = result.OldValue,
+                    NewValue = result.NewValue,
+                    OldShown = result.OldShown,
+                    NewShown = result.NewShown,
+                    Row = result.Outcome ?? check?.RowLabels.GetValueOrDefault(result.Cell),
+                    Column = check?.ColumnHeadings.GetValueOrDefault(result.Cell),
+                })],
+                Beside = [.. (check?.Beside ?? []).Select(beside => new ReportProposalBesideCellDto
+                {
+                    Cell = beside.Cell,
+                    Shown = beside.Shown,
+                    Column = check?.ColumnHeadings.GetValueOrDefault(beside.Cell),
+                })],
+                KeptCells = [.. (check?.KeptCells ?? []).Select(static kept => new ReportProposalKeptCellDto
+                {
+                    Cell = kept.Cell,
+                    Value = kept.Value,
+                    Calculated = kept.Calculated,
+                })],
+                Headline = [.. (proposal?.Headline() ?? []).Select(names.Shown)],
+            },
         };
     }
 }

@@ -101,6 +101,11 @@ how to invoke a skill, and the installed tools. A request's `systemPrompt` follo
 the section is the whole system prompt. `GET /v1/environment` returns the exact text and the
 runtime version.
 
+**Final recalculation.** `POST /v1/recalc` recalculates a workbook edit against its original in a
+fresh sandbox with no network and no model, and answers what the edit moved, the new errors, and the
+cells it could not calculate or confirm. It holds a chat admission grant and one LibreOffice slot for the call.
+Shapes: `docs/operations/content-channel-contract.md`, section 5.
+
 ## Security model
 
 - **What a run can reach.** Its `Bash` runs inside bubblewrap with no network at all, its own

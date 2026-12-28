@@ -12,6 +12,9 @@ namespace IniaAi.Core.Services;
 
 public class ExchangeRateService : IExchangeRateService
 {
+    /// <summary>The failure's text, which names no currency or date: the Exchange Rate block logs and shows it.</summary>
+    public const string NO_RATE = "The exchange rate API gave no rate for the requested currency";
+
     private readonly HttpClient _httpClient;
     private readonly IMemoryCache _cache;
     private readonly ILogger<ExchangeRateService> _logger;
@@ -49,7 +52,7 @@ public class ExchangeRateService : IExchangeRateService
     {
         string requestUrl = $"{_settings.BaseUrl.TrimEnd('/')}/v6/{_settings.ApiKey}/history/{fromCurrency}/{date.Year}/{date.Month}/{date.Day}";
 
-        _logger.LogDebug("Requesting {FromCurrency} exchange rates for {Date:yyyy-MM-dd}", fromCurrency, date);
+        _logger.LogDebug("Requesting the exchange rates of one currency on one date");
 
         string? stringResponse = await _httpClient.GetStringAsync(requestUrl);
 
@@ -61,23 +64,20 @@ public class ExchangeRateService : IExchangeRateService
         {
             _logger.LogError("Error response from exchange rate API: {ErrorType}", response.ErrorType);
 
-            throw new InvalidOperationException(
-                $"Failed to get exchange rate for {fromCurrency} to {toCurrency} on {date:yyyy-MM-dd}. Error: {response.ErrorType}");
+            throw new InvalidOperationException($"{NO_RATE}. Error: {response.ErrorType}");
         }
 
         if (response?.ConversionRates is null || !response.ConversionRates.TryGetValue(toCurrency, out decimal rate))
         {
-            _logger.LogError("Exchange rate for {ToCurrency} not found in response for {FromCurrency} on {Date}",
-                toCurrency, fromCurrency, date);
+            _logger.LogError("The exchange rate API's answer has no rate for the requested currency: {RateCount} rates",
+                response?.ConversionRates?.Count ?? 0);
 
-            throw new InvalidOperationException(
-                $"Exchange rate for {toCurrency} not found in response for {fromCurrency} on {date:yyyy-MM-dd}");
+            throw new InvalidOperationException(NO_RATE);
         }
 
         await CacheAllRatesAsync(fromCurrency, date, response.ConversionRates);
 
-        _logger.LogInformation("Exchange rate for {FromCurrency} to {ToCurrency} on {Date}: {Rate}",
-            fromCurrency, toCurrency, date, rate);
+        _logger.LogInformation("Exchange rate found among {RateCount} rates", response.ConversionRates.Count);
 
         return rate;
     }
@@ -106,7 +106,7 @@ public class ExchangeRateService : IExchangeRateService
         string cacheKey = GetCacheKey(fromCurrency, toCurrency, date);
         if (_cache.TryGetValue(cacheKey, out decimal cachedRate))
         {
-            _logger.LogDebug("Cache hit for {FromCurrency} to {ToCurrency} on {Date}", fromCurrency, toCurrency, date);
+            _logger.LogDebug("Exchange rate cache hit");
             return cachedRate;
         }
 

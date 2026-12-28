@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { WorkflowState } from '@/enums'
 
-const { conversationRef, conversationUpdatedAtRef, conversationListRef, executionRef, sectionsRef, sectionsErrorRef, dataOutputsRef, getExecutionLogsMock, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
+const { getDocumentPagesMock, conversationRef, conversationUpdatedAtRef, conversationListRef, executionRef, sectionsRef, sectionsErrorRef, sectionsFetchingRef, leaveGuards, dataOutputsRef, getExecutionLogsMock, tenantsRef, routeRef, refetchSectionsMock, exportReportMock, downloadBlobMock, toastMock, updateParagraphMock, deleteParagraphMock, roles, i18n } = vi.hoisted(() => ({
+  getDocumentPagesMock: vi.fn(),
   conversationRef: { value: null as unknown },
   conversationUpdatedAtRef: { value: null as unknown },
   conversationListRef: { value: null as unknown },
@@ -15,6 +16,8 @@ const { conversationRef, conversationUpdatedAtRef, conversationListRef, executio
   executionRef: { value: null as unknown },
   sectionsRef: { value: null as unknown },
   sectionsErrorRef: { value: null as unknown },
+  sectionsFetchingRef: { value: null as unknown },
+  leaveGuards: [] as (() => unknown)[],
   dataOutputsRef: { value: null as unknown },
   exportReportMock: vi.fn(),
   downloadBlobMock: vi.fn(),
@@ -27,6 +30,7 @@ const { conversationRef, conversationUpdatedAtRef, conversationListRef, executio
 vi.mock('@/api', async () => {
   const { ref: vueRef, computed: vueComputed } = await vi.importActual<typeof import('vue')>('vue')
   sectionsErrorRef.value = vueRef(null)
+  sectionsFetchingRef.value = vueRef(false)
   executionRef.value = vueRef({ id: 'exec-1', workflowState: WorkflowState.Draft })
   sectionsRef.value = vueRef([])
   dataOutputsRef.value = vueRef([])
@@ -44,6 +48,7 @@ vi.mock('@/api', async () => {
           isLoading: vueRef(false),
           error: sectionsErrorRef.value,
           isError: vueComputed(() => (sectionsErrorRef.value as { value: unknown }).value !== null),
+          isFetching: sectionsFetchingRef.value,
           refetch: refetchSectionsMock,
         }),
         useGetWorkflowReportData: () => ({ data: dataOutputsRef.value, refetch: vi.fn() }),
@@ -56,11 +61,14 @@ vi.mock('@/api', async () => {
         useExportWorkflowReport: () => ({ mutateAsync: exportReportMock, isPending: vueRef(false) }),
         useDeleteReportParagraph: () => ({ mutateAsync: deleteParagraphMock, isPending: vueRef(false) }),
         useGetReportFeedback: () => ({ data: vueRef([]), isError: vueRef(false) }),
+        useGetWorkbookVersions: noopQuery,
+        useGetWorkbookPreview: () => ({ ...noopQuery(), isFetched: vueRef(false), error: vueRef(null), refetch: vi.fn() }),
         useCreateReportFeedback: noopMutation,
         useUpdateReportFeedbackStatus: noopMutation,
         useDeleteReportFeedback: noopMutation,
       },
       Files: { useGetFile: noopMutation },
+      Documents: { service: { getDocumentPages: getDocumentPagesMock } },
       WorkflowExecutions: {
         useCreateWorkflowExecution: noopMutation,
         useGetWorkflowExecutionLogs: getExecutionLogsMock,
@@ -87,7 +95,7 @@ vi.mock('vue-i18n', async importOriginal => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => i18n.translate(key, values) }),
+    useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => i18n.translate(key, values), locale: { value: 'en' } }),
   }
 })
 
@@ -106,6 +114,8 @@ vi.mock('vue-router', async importOriginal => {
       currentRoute: { value: route },
     }),
     useRoute: () => route,
+    onBeforeRouteLeave: (guard: () => unknown) => leaveGuards.push(guard),
+    onBeforeRouteUpdate: () => {},
   }
 })
 
@@ -166,6 +176,7 @@ vi.mock('@/store/createWorkflowPrefill', () => ({ default: () => ({ set: vi.fn()
 
 import { defineComponent, inject, ref, type Component } from 'vue'
 import { OPEN_REPORT_FEEDBACK_KEY } from '@/components/organisms/ReportFeedback/injectionKeys'
+import TiptapEditor from '@/components/organisms/TiptapEditor/TiptapEditor.vue'
 import WorkflowDetails from './WorkflowDetails.vue'
 import workflowDetailsMessages from '@/assets/locales/en/page/workflowDetails.json'
 import { extensionPoints } from '@/modules/extensionPoints'
@@ -182,8 +193,8 @@ const setExecution = (patch: Record<string, unknown>) => {
   }
 }
 
-const setSections = (sections: unknown[]) => {
-  ;(sectionsRef.value as { value: unknown[] }).value = sections
+const setSections = (sections: unknown[] | undefined) => {
+  ;(sectionsRef.value as { value: unknown[] | undefined }).value = sections
 }
 
 const setDataOutputs = (outputs: unknown[]) => {
@@ -704,6 +715,7 @@ describe('WorkflowDetails model refusals', () => {
 
 describe('WorkflowDetails report the server will not show', () => {
   const failWith = (status: number, data: unknown) => {
+    setSections(undefined)
     ;(sectionsErrorRef.value as { value: unknown }).value = new AxiosError('refused', String(status), undefined, undefined, {
       status,
       statusText: '',
@@ -714,6 +726,7 @@ describe('WorkflowDetails report the server will not show', () => {
   }
 
   afterEach(() => {
+    setSections([])
     ;(sectionsErrorRef.value as { value: unknown }).value = null
   })
 
@@ -1054,6 +1067,53 @@ describe('WorkflowDetails Inia workspace', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['the page of the file the platform names for it', [{ id: 'page-15', pageNumber: 15, filePageNumber: 16 }], 16],
+    ['no page when the file has no page of its own for it', [{ id: 'page-15', pageNumber: 15, filePageNumber: 0 }], null],
+    ['no page when the page cannot be read', null, null],
+  ])('takes, for a citation that knows only the page of the run, %s', async (_name, pages, page) => {
+    i18n.translate = (key, values) => english.global.t(key, values ?? {})
+    getDocumentPagesMock.mockResolvedValue(pages && { value: pages })
+    const wrapper = await mountReport({ WorkflowElement: PARAGRAPH })
+    const fact = document.querySelector<HTMLElement>('fact')!
+
+    window.dispatchEvent(new CustomEvent(INIA_ASK_EVENT, { detail: { fact, page: { documentId: 'doc-1', documentName: 'FOCUS.pdf', page: 15, runPage: 15 } } }))
+    await flushPromises()
+
+    expect(getDocumentPagesMock).toHaveBeenCalledExactlyOnceWith('doc-1', { $filter: 'pageNumber eq 15', $top: 1 })
+    expect(wrapper.get('[data-testid="inia-place"]').text()).toBe(`“12m” in Capital Adequacy · Net capital${page ? `, from page ${page} of FOCUS.pdf` : ''}`)
+    expect(document.activeElement).toBe(box())
+    getDocumentPagesMock.mockReset()
+    wrapper.unmount()
+  })
+
+  it('opens at once while it looks up the page of the file, says so, and adds the page once it is known', async () => {
+    i18n.translate = (key, values) => english.global.t(key, values ?? {})
+    let answer: (pages: unknown) => void = () => {}
+    getDocumentPagesMock.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    const wrapper = await mountReport({ WorkflowElement: PARAGRAPH })
+    const ask = async () => {
+      window.dispatchEvent(new CustomEvent(INIA_ASK_EVENT, { detail: { fact: document.querySelector('fact')!, page: { documentId: 'doc-1', documentName: 'FOCUS.pdf', page: 15, runPage: 15 } } }))
+      await flushPromises()
+    }
+    await ask()
+
+    expect(document.activeElement).toBe(box())
+    expect(wrapper.get('[data-testid="inia-place"]').text()).toBe('“12m” in Capital Adequacy · Net capital Finding the page…')
+    answer({ value: [{ id: 'page-15', pageNumber: 15, filePageNumber: 16 }] })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="inia-place"]').text()).toBe('“12m” in Capital Adequacy · Net capital, from page 16 of FOCUS.pdf')
+
+    await ask()
+    wrapper.get<HTMLButtonElement>('[data-testid="inia-place"] button').element.click()
+    await flushPromises()
+    answer({ value: [{ id: 'page-15', pageNumber: 15, filePageNumber: 16 }] })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="inia-place"]').exists()).toBe(false)
+    getDocumentPagesMock.mockReset()
+    wrapper.unmount()
+  })
+
   it('ignores a page preview that asks about a figure outside this report', async () => {
     const wrapper = await mountReport()
     const fact = document.createElement('fact')
@@ -1210,6 +1270,8 @@ describe('WorkflowDetails changes Inia proposed', () => {
   const count = () => document.querySelector('[data-testid="inia-change-count"]')!.textContent!.trim()
   const previous = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-change-previous"]')!
   const next = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-change-next"]')!
+  const changeIsShown = () => document.querySelector('[data-testid="inia-change-views"]') !== null
+  const showInReport = (index: number) => document.querySelectorAll<HTMLButtonElement>('[data-testid="inia-set-where"]')[index]!.click()
 
   beforeEach(() => {
     localStorage.setItem('selectedOrgId', ACTIVE_ORGANIZATION)
@@ -1249,24 +1311,30 @@ describe('WorkflowDetails changes Inia proposed', () => {
     wrapper.unmount()
   })
 
-  it('drops the marks and shows the stale note once a hand edit of the paragraph is saved', async () => {
+  it('drops the marks once a hand edit of the paragraph is saved, and shows why only once the platform calls the set stale', async () => {
     setConversation(BOTH)
     const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: false } })
     await flushPromises()
     expect(document.querySelectorAll('#subsection-p1 del, #subsection-p1 ins').length).toBeGreaterThan(0)
+    const note = () => document.querySelector('#subsection-p1 [data-testid="inia-change-stale-note"]')
+    refetchSectionsMock.mockClear()
 
     setSections([{ ...TWO_SECTIONS[0], paragraphs: [{ ...TWO_SECTIONS[0]!.paragraphs[0], content: '<p>Net capital was $400m.</p>' }] }, TWO_SECTIONS[1]])
     await flushPromises()
 
     expect(document.querySelectorAll('#subsection-p1 del, #subsection-p1 ins')).toHaveLength(0)
-    expect(document.querySelector('#subsection-p1 [data-testid="inia-change-stale-note"]')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-      'Changed since Inia proposed this. The paragraph was edited by hand.',
-    )
+    expect(note()).toBeNull()
+    expect(refetchSectionsMock).toHaveBeenCalledExactlyOnceWith({ cancelRefetch: false })
     expect(wrapper.get('[data-testid="inia-button"]').text()).toContain('Inia · 1 to review')
+
+    setConversation(BOTH, 'stale')
+    await flushPromises()
+
+    expect(note()!.textContent!.replace(/\s+/g, ' ').trim()).toBe('Changed since Inia proposed this. The paragraph was edited by hand.')
     wrapper.unmount()
   })
 
-  it('pins the draft above the message box, not on the message, and Review goes back to its first change in the report', async () => {
+  it('pins the draft above the message box, not on the message, and a change listed in it goes back to its place in the report', async () => {
     setConversation(BOTH)
     route().query = { inia: 'open' }
     const wrapper = factory({ attachTo: document.body })
@@ -1280,8 +1348,8 @@ describe('WorkflowDetails changes Inia proposed', () => {
     const bars = document.querySelectorAll('[data-testid="inia-set"]')
     expect(bars).toHaveLength(1)
     expect(bars[0]!.closest('.inia-panel__foot')).not.toBeNull()
-    expect(bars[0]!.textContent).toContain('Changes to 2 paragraphs')
-    document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
+    expect(bars[0]!.textContent).toContain('Accept all')
+    showInReport(0)
     await flushPromises()
 
     expect(shownSection(wrapper)).toBe('Capital Adequacy')
@@ -1311,14 +1379,14 @@ describe('WorkflowDetails changes Inia proposed', () => {
     wrapper.unmount()
   })
 
-  it('shows every change as Changes, New text or Original from the switch in the draft bar, and the stepper still goes to each change', async () => {
+  it('shows every change as Changes, New text or Original from the switch at the top of the report, and the stepper still goes to each change', async () => {
     setConversation(BOTH)
     route().query = { inia: 'open' }
     const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: false } })
     await flushPromises()
-    const view = (name: string) => document.querySelector<HTMLButtonElement>(`[data-testid="inia-set-view-${name}"]`)!
+    const view = (name: string) => document.querySelector<HTMLButtonElement>(`[data-testid="inia-change-view-${name}"]`)!
     const shownText = (paragraphId: string) => document.querySelector(`#subsection-${paragraphId} .inia-change .workflow-content-text`)!.textContent!.trim()
-    expect(document.querySelector('[data-testid="inia-set-views"]')!.getAttribute('aria-label')).toBe('Show in the report')
+    expect(document.querySelector('[data-testid="inia-change-views"]')!.getAttribute('aria-label')).toBe('Show the changes in the report as')
     expect(view('changes').getAttribute('aria-pressed')).toBe('true')
     expect(document.querySelector('#subsection-p1 del')!.textContent).toBe('removed: $421.6m')
 
@@ -1383,38 +1451,40 @@ describe('WorkflowDetails changes Inia proposed', () => {
     wrapper.unmount()
   })
 
-  it('steps through the changes from the draft bar once Review is pressed, in step with the stepper at the top', async () => {
+  it('goes to a change from its row in the draft bar, and the stepper at the top counts from it', async () => {
     setConversation(BOTH)
     route().query = { inia: 'open' }
     const wrapper = factory({ attachTo: document.body })
     await flushPromises()
-    const draftStep = () => document.querySelector('[data-testid="inia-set-count"]')?.textContent?.trim()
-    const draftNext = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-set-next"]')!
-    expect(draftStep()).toBeUndefined()
 
-    document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
-    await flushPromises()
-
-    expect(draftStep()).toBe('Change 1 of 2 in the text')
-    expect(document.querySelector('[data-testid="inia-set-previous"]')!.getAttribute('aria-disabled')).toBe('true')
-
-    draftNext().click()
+    showInReport(1)
     await flushPromises()
 
     expect(shownSection(wrapper)).toBe('Liquidity')
-    expect(draftStep()).toBe('Change 2 of 2 in the text')
     expect(count()).toBe('Change 2 of 2 in the text')
-    expect(draftNext().getAttribute('aria-disabled')).toBe('true')
+    expect(next().getAttribute('aria-disabled')).toBe('true')
 
     previous().click()
     await flushPromises()
 
     expect(shownSection(wrapper)).toBe('Capital Adequacy')
-    expect(draftStep()).toBe('Change 1 of 2 in the text')
+    expect(count()).toBe('Change 1 of 2 in the text')
     wrapper.unmount()
   })
 
-  it('on a narrow screen, closes the panel over the report on each step and hands focus to the Inia button, which opens the draft bar where it left off', async () => {
+  it('offers the view switch and no stepper for one change', async () => {
+    setConversation([BOTH[0]])
+    route().query = { inia: 'open' }
+    const wrapper = factory({ attachTo: document.body })
+    await flushPromises()
+
+    expect(document.querySelector('[data-testid="inia-change-views"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="inia-change-stepper"]')).toBeNull()
+    expect(document.querySelector('[data-testid="inia-change-next"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('on a narrow screen, closes the panel over the report on each change it goes to, and hands focus to the Inia button, which says where the reader is', async () => {
     const original = window.matchMedia
     window.matchMedia = ((query: string) => ({
       matches: query.includes('max-width: 767px'),
@@ -1428,7 +1498,7 @@ describe('WorkflowDetails changes Inia proposed', () => {
       const wrapper = factory({ attachTo: document.body })
       await flushPromises()
 
-      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
+      showInReport(0)
       await flushPromises()
 
       expect(route().query.inia).toBeUndefined()
@@ -1439,8 +1509,8 @@ describe('WorkflowDetails changes Inia proposed', () => {
 
       await button.trigger('click')
       await flushPromises()
-      expect(document.querySelector('[data-testid="inia-set-count"]')!.textContent!.trim()).toBe('Change 1 of 2 in the text')
-      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-next"]')!.click()
+      expect(count()).toBe('Change 1 of 2 in the text')
+      showInReport(1)
       await flushPromises()
 
       expect(route().query.inia).toBeUndefined()
@@ -1506,8 +1576,13 @@ describe('WorkflowDetails changes Inia proposed', () => {
       read('running', before, before)
       await flushPromises()
       read('completed', before, after, options)
-      await flushPromises()
+      await settled()
       return wrapper
+    }
+    const settled = async () => {
+      await flushPromises()
+      await new Promise(resolve => setTimeout(resolve))
+      await flushPromises()
     }
 
     beforeEach(() => {
@@ -1522,9 +1597,7 @@ describe('WorkflowDetails changes Inia proposed', () => {
     const reviewToLast = async () => {
       read('completed', [P1, P2], [P1, P2], { fresh: false })
       const wrapper = await mountOpen()
-      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-review"]')!.click()
-      await flushPromises()
-      document.querySelector<HTMLButtonElement>('[data-testid="inia-set-next"]')!.click()
+      showInReport(1)
       await flushPromises()
       expect(count()).toBe('Change 2 of 2 in the text')
       return wrapper
@@ -1532,7 +1605,6 @@ describe('WorkflowDetails changes Inia proposed', () => {
     const expectFreshStepper = () => {
       expect(count()).toBe('Change 1 of 2 in the text')
       expect(next().getAttribute('aria-disabled')).toBeNull()
-      expect(document.querySelector('[data-testid="inia-set-stepper"]')).toBeNull()
     }
 
     it('starts the stepper again in another conversation, after a review in this one', async () => {
@@ -1579,6 +1651,329 @@ describe('WorkflowDetails changes Inia proposed', () => {
       expect(shownSection(wrapper)).toBe('Liquidity')
       expect(count()).toBe('Change 2 of 2 in the text')
       wrapper.unmount()
+    })
+
+    const editIn = async (wrapper: ReturnType<typeof factory>, text: string) => {
+      ;(wrapper.get('#subsection-p1 button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+      await flushPromises()
+      const editor = wrapper.getComponent(TiptapEditor)
+      editor.vm.$emit('update:modelValue', text)
+      await flushPromises()
+    }
+    const typedText = (wrapper: ReturnType<typeof factory>) => wrapper.getComponent(TiptapEditor).props('modelValue')
+    const mountEditable = async () => {
+      route().query = { inia: 'open' }
+      const wrapper = factory({ attachTo: document.body, stubs: { WorkflowElement: false, AiPanel: defineComponent({ template: '<i />' }) } })
+      await flushPromises()
+      return wrapper
+    }
+
+    it('leaves the report where it is, and the typed text in its editor, when an answer arrives while a paragraph is being edited', async () => {
+      read('running', [P2], [P2])
+      const wrapper = await mountEditable()
+      read('running', [P2], [P2])
+      await flushPromises()
+      await editIn(wrapper, '<p>Typed for minutes.</p>')
+
+      read('completed', [P2], [{ ...P2, newText: '<p>Funding was $92m.</p>' }])
+      await settled()
+
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      expect(typedText(wrapper)).toBe('<p>Typed for minutes.</p>')
+      expect(document.querySelectorAll('[data-testid="inia-set-change"]')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it.each<[string, (wrapper: ReturnType<typeof factory>) => void]>([
+      ['a click on another section', wrapper => (wrapper.findAll('.nav-section-link')[1]!.element as HTMLElement).click()],
+      ['a click on a subsection', wrapper => (wrapper.findAll('.subsection-link')[1]!.element as HTMLElement).click()],
+      ['the stepper', () => next().click()],
+      ['a change listed in the draft', () => showInReport(0)],
+    ])('keeps the typed text through %s, says where it is, and goes back to it', async (_name, leave) => {
+      const outlook = item('p3', '<p>The outlook is 2%.</p>', '<p>The outlook is 3%.</p>')
+      setSections([TWO_SECTIONS[0], { ...TWO_SECTIONS[1], paragraphs: [...TWO_SECTIONS[1]!.paragraphs, { id: 'p3', subtitle: 'Outlook', content: outlook.oldText }] }])
+      read('completed', [P2, outlook], [P2, outlook], { fresh: false })
+      const wrapper = await mountEditable()
+      await editIn(wrapper, '<p>Typed for minutes.</p>')
+      const notice = () => wrapper.get('[data-testid="kept-edits"]')
+      expect(notice().attributes('role')).toBe('status')
+      expect(notice().text()).toBe('')
+
+      leave(wrapper)
+      await vi.waitFor(() => expect(shownSection(wrapper)).toBe('Liquidity'))
+
+      expect(notice().text()).toContain('Your edit in Capital Adequacy is not saved yet. The text you typed is kept.')
+      const back = notice().get('button')
+      expect(back.text()).toBe('Go to your edit')
+      expect(back.attributes('aria-label')).toBe('Go to your edit in Capital Adequacy')
+
+      back.element.click()
+      await settled()
+
+      expect(shownSection(wrapper)).toBe('Capital Adequacy')
+      expect(typedText(wrapper)).toBe('<p>Typed for minutes.</p>')
+      expect(notice().text()).toBe('')
+      await vi.waitFor(() => expect(wrapper.get('#subsection-p1').element.contains(document.activeElement)).toBe(true))
+      wrapper.unmount()
+    })
+
+    it('makes Ask Inia to try again wait with Send while Inia answers in another conversation', async () => {
+      const workbook = { documentId: 'wb-1', name: 'Spread.xlsx', paragraphIds: [], checked: true, passed: false, recalculated: true, pendingDocumentId: null, cells: [], movedResultCount: 0, movedResults: [], keptCells: [], headline: [] }
+      read('completed', [], [{ ...P1, id: 'item-wb', kind: 'workbook', paragraphId: '', workbook }], { fresh: false })
+      const wrapper = await mountOpen()
+      const waits = (testId: string) => wrapper.get(`[data-testid="${testId}"]`).attributes('aria-disabled')
+      expect([waits('inia-set-retry'), waits('inia-send')]).toEqual([undefined, undefined])
+
+      const listed = conversationListRef.value as { value: unknown[] }
+      listed.value = [...listed.value, { id: 'c2', firstMessage: 'Other.', messageCount: 1, startedAt: '2026-12-09T10:00:00Z', answering: true }]
+      await flushPromises()
+
+      expect([waits('inia-set-retry'), waits('inia-send')]).toEqual(['true', 'true'])
+      const line = document.getElementById(wrapper.get('[data-testid="inia-set-retry"]').attributes('aria-describedby')!)
+      expect(line!.textContent).toContain('Inia is answering in another of your conversations.')
+      wrapper.unmount()
+    })
+
+    it('says nothing about an editor left open with nothing typed in it', async () => {
+      const wrapper = await mountEditable()
+      ;(wrapper.get('#subsection-p1 button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+      await flushPromises()
+      ;(wrapper.findAll('.nav-section-link')[1]!.element as HTMLElement).click()
+      await settled()
+
+      expect(wrapper.get('[data-testid="kept-edits"]').text()).toBe('')
+      wrapper.unmount()
+    })
+
+    it('goes back to a kept edit of a paragraph whose text a colleague cleared meanwhile', async () => {
+      const wrapper = await mountEditable()
+      await editIn(wrapper, '<p>Typed for minutes.</p>')
+      ;(wrapper.findAll('.nav-section-link')[1]!.element as HTMLElement).click()
+      await settled()
+      setSections([{ ...TWO_SECTIONS[0], paragraphs: [{ ...TWO_SECTIONS[0]!.paragraphs[0], content: '' }] }, TWO_SECTIONS[1]])
+      await flushPromises()
+
+      wrapper.get('[data-testid="kept-edits"]').get('button').element.click()
+      await settled()
+
+      expect(typedText(wrapper)).toBe('<p>Typed for minutes.</p>')
+      wrapper.unmount()
+    })
+
+    it.each([
+      ['takes the base of the saved text for the next save', '<p>First words.</p>', 'base-2'],
+      ['keeps the base it sent when a colleague wrote right after, so the next save cannot replace their text unseen', '<p>Their words.</p>', 'base-1'],
+    ])('when more is typed while a save runs, %s', async (_name, inReport, base) => {
+      const withContent = (content: string, baseSha256: string) => [{ ...TWO_SECTIONS[0], paragraphs: [{ ...TWO_SECTIONS[0]!.paragraphs[0], content, baseSha256 }] }, TWO_SECTIONS[1]]
+      setSections(withContent('<p>Net capital was $421.6m.</p>', 'base-1'))
+      const wrapper = await mountEditable()
+      await editIn(wrapper, '<p>First words.</p>')
+      let written: () => void = () => {}
+      updateParagraphMock.mockImplementationOnce(() => new Promise<void>(resolve => { written = resolve })).mockResolvedValue(undefined)
+      refetchSectionsMock.mockResolvedValue({ data: withContent(inReport, 'base-2'), isError: false })
+      const save = () => wrapper.findAll('#subsection-p1 button').find(button => button.text() === 'Save')!.element as HTMLButtonElement
+      save().click()
+      await flushPromises()
+      wrapper.getComponent(TiptapEditor).vm.$emit('update:modelValue', '<p>First words, and more.</p>')
+      written()
+      await settled()
+
+      expect(typedText(wrapper)).toBe('<p>First words, and more.</p>')
+      save().click()
+      await settled()
+      expect(updateParagraphMock).toHaveBeenLastCalledWith({ id: 'exec-1', paragraphId: 'p1', params: { content: '<p>First words, and more.</p>', baseSha256: base } })
+      updateParagraphMock.mockReset()
+      refetchSectionsMock.mockReset()
+      wrapper.unmount()
+    })
+
+    it('asks before the reader leaves the report with text they typed, naming its section, and not when they typed nothing', async () => {
+      leaveGuards.length = 0
+      const wrapper = await mountEditable()
+      const leaving = leaveGuards.at(-1)!
+      const dialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+      const choose = (name: string) => [...dialog()!.querySelectorAll('button')].find(button => button.textContent!.trim() === name)!.click()
+      expect(leaving()).toBe(true)
+      ;(wrapper.get('#subsection-p1 button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+      await flushPromises()
+      expect(leaving()).toBe(true)
+      wrapper.getComponent(TiptapEditor).vm.$emit('update:modelValue', '<p>Typed for minutes.</p>')
+      await flushPromises()
+
+      const first = leaving() as Promise<boolean>
+      await flushPromises()
+      expect(dialog()!.textContent).toContain('Leave without saving?')
+      expect(dialog()!.textContent).toContain('Your edit in Capital Adequacy is not saved. If you leave the report, the text you typed is lost.')
+      await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Stay on the report'))
+      choose('Stay on the report')
+      expect(await first).toBe(false)
+      await flushPromises()
+      expect(typedText(wrapper)).toBe('<p>Typed for minutes.</p>')
+
+      const second = leaving() as Promise<boolean>
+      await flushPromises()
+      choose('Leave without saving')
+      expect(await second).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('keeps the typed text through a data output, with no error', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      setDataOutputs([{ name: 'Figures', data: { total: 1 }, citations: [], citedSourcesByBlock: [] }])
+      const wrapper = await mountEditable()
+      await editIn(wrapper, '<p>Typed for minutes.</p>')
+      warnings.mockClear()
+
+      ;(wrapper.get('.nav-data-group .nav-section-link').element as HTMLElement).click()
+      await settled()
+      expect(wrapper.find('.data-output-panel').exists()).toBe(true)
+      expect(errors).not.toHaveBeenCalled()
+      expect(warnings.mock.calls.flat().filter(text => String(text).includes('Unhandled error'))).toEqual([])
+      wrapper.get('[data-testid="kept-edits"]').get('button').element.click()
+      await settled()
+
+      expect(typedText(wrapper)).toBe('<p>Typed for minutes.</p>')
+      setDataOutputs([])
+      errors.mockRestore()
+      warnings.mockRestore()
+      wrapper.unmount()
+    })
+
+    it('keeps a paragraph another window removes while its edit is kept in a section the reader left', async () => {
+      const wrapper = await mountEditable()
+      await editIn(wrapper, '<p>Typed for minutes.</p>')
+      ;(wrapper.findAll('.nav-section-link')[1]!.element as HTMLElement).click()
+      await settled()
+
+      setSections([{ ...TWO_SECTIONS[0], paragraphs: [{ id: 'p3', subtitle: 'Other', order: 1, content: '<p>Other</p>' }] }, TWO_SECTIONS[1]])
+      await flushPromises()
+      wrapper.get('[data-testid="kept-edits"]').get('button').element.click()
+      await settled()
+
+      expect(typedText(wrapper)).toBe('<p>Typed for minutes.</p>')
+      wrapper.unmount()
+    })
+
+    describe('on a paragraph a colleague edited since the report was opened', () => {
+      const NEWER = [TWO_SECTIONS[0], { ...TWO_SECTIONS[1], paragraphs: [{ ...TWO_SECTIONS[1]!.paragraphs[0], content: '<p>Funding was $95m.</p>' }] }]
+      const ON_NEWER = item('p2', '<p>Funding was $95m.</p>', '<p>Funding was $96m.</p>')
+
+      afterEach(() => {
+        refetchSectionsMock.mockReset()
+      })
+
+      it('reads the report again, then goes to the change and shows it', async () => {
+        read('running', [], [])
+        const wrapper = await mountOpen()
+        read('running', [], [])
+        await flushPromises()
+        refetchSectionsMock.mockImplementation(async () => {
+          await new Promise(resolve => setTimeout(resolve))
+          setSections(NEWER)
+        })
+
+        read('completed', [], [ON_NEWER])
+        await flushPromises()
+        expect(document.querySelector('[data-testid="inia-change-stale-note"]')).toBeNull()
+        await vi.waitFor(() => expect(shownSection(wrapper)).toBe('Liquidity'))
+
+        expect(refetchSectionsMock).toHaveBeenCalledWith()
+        expect(changeIsShown()).toBe(true)
+        wrapper.unmount()
+      })
+
+      it('reads the report again for a conversation opened after its answer arrived', async () => {
+        refetchSectionsMock.mockImplementation(async () => setSections(NEWER))
+        read('completed', [], [ON_NEWER], { fresh: false })
+        const wrapper = await mountOpen()
+
+        expect(changeIsShown()).toBe(true)
+        wrapper.unmount()
+      })
+
+      describe('when reading the report again fails', () => {
+        const notShown = () => document.querySelector('[data-testid="inia-set-unread"]')?.textContent?.trim()
+        const readAgain = () => document.querySelector<HTMLButtonElement>('[data-testid="inia-set-read-again"]')
+        const acceptAll = () => document.querySelector('[data-testid="inia-set-accept"]')
+        const failRead = () => {
+          ;(sectionsErrorRef.value as { value: unknown }).value = new Error('offline')
+          return Promise.resolve({ isError: true })
+        }
+
+        afterEach(() => {
+          ;(sectionsErrorRef.value as { value: unknown }).value = null
+        })
+
+        it('says so, offers no Accept all for changes it has not shown, and shows them once a retry reads the report', async () => {
+          refetchSectionsMock.mockImplementation(failRead)
+          read('completed', [], [ON_NEWER], { fresh: false })
+          const wrapper = await mountOpen()
+
+          await vi.waitFor(() => expect(notShown()).toBe('The report could not be read again, so these changes are not shown in it and cannot be accepted yet.'))
+          expect(acceptAll()).toBeNull()
+          expect(readAgain()!.textContent!.trim()).toBe('Read the report again')
+
+          let finish: () => void = () => {}
+          refetchSectionsMock.mockImplementation(() => new Promise(resolve => {
+            ;(sectionsFetchingRef.value as { value: boolean }).value = true
+            finish = () => {
+              ;(sectionsErrorRef.value as { value: unknown }).value = null
+              ;(sectionsFetchingRef.value as { value: boolean }).value = false
+              setSections(NEWER)
+              resolve({ isError: false })
+            }
+          }))
+          readAgain()!.focus()
+          readAgain()!.click()
+          await flushPromises()
+          expect(notShown()).toBe('Reading the report again to show these changes in it.')
+          expect(readAgain()!.getAttribute('aria-disabled')).toBe('true')
+          finish()
+          await settled()
+
+          await vi.waitFor(() => expect(notShown()).toBeUndefined())
+          expect(changeIsShown()).toBe(true)
+          expect(acceptAll()).not.toBeNull()
+          await vi.waitFor(() => expect(document.activeElement).toBe(acceptAll()))
+          wrapper.unmount()
+        })
+
+        it('reads the report again for the same changes when the conversation is read next', async () => {
+          refetchSectionsMock.mockImplementation(failRead)
+          read('completed', [], [ON_NEWER], { fresh: false })
+          const wrapper = await mountOpen()
+          expect(refetchSectionsMock).toHaveBeenCalledTimes(1)
+          await settled()
+
+          read('completed', [], [ON_NEWER], { fresh: false })
+          await flushPromises()
+
+          expect(refetchSectionsMock).toHaveBeenCalledTimes(2)
+          wrapper.unmount()
+        })
+
+        it('offers no Accept all either when the report it read still differs from the text the changes were made on', async () => {
+          refetchSectionsMock.mockResolvedValue({ isError: false })
+          read('completed', [], [ON_NEWER], { fresh: false })
+          const wrapper = await mountOpen()
+
+          await vi.waitFor(() => expect(notShown()).toBe('These changes were made on a newer text than the report shows, so they are not shown in it and cannot be accepted yet.'))
+          expect(acceptAll()).toBeNull()
+          expect(readAgain()).not.toBeNull()
+          wrapper.unmount()
+        })
+      })
+
+      it('keeps the report on the page when reading it again fails', async () => {
+        const wrapper = await mountOpen()
+        ;(sectionsErrorRef.value as { value: unknown }).value = new Error('offline')
+        await flushPromises()
+
+        expect(shownSection(wrapper)).toBe('Capital Adequacy')
+        ;(sectionsErrorRef.value as { value: unknown }).value = null
+        wrapper.unmount()
+      })
     })
 
     it('stays where the reader is when the answer changed nothing', async () => {

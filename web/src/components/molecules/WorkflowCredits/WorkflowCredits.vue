@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import IniaIcon from '@atoms/IniaIcon/IniaIcon.vue'
+import WorkbookHistoryDialog from '@/components/molecules/WorkbookHistoryDialog/WorkbookHistoryDialog.vue'
 import {
   Tooltip,
   TooltipContent,
@@ -21,9 +22,10 @@ import type {
 import { useLiveDuration } from '@/composables/useLiveDuration'
 import { formatDate, formatDateTime } from '@/lib/utils'
 import { formatBytes } from '@/lib/formatBytes'
-import { fullFileName } from '@/lib/fileName'
+import { fullFileName, readableFileNames } from '@/lib/fileName'
+import { workbookIdOf } from '@/lib/workbookChanges'
 import { WorkflowVariableTypes } from '@/enums'
-import { describeExclusionReason } from '@/utils/documentExclusion'
+import { describeExclusionReason, REPLACED_BY_EDIT } from '@/utils/documentExclusion'
 
 const props = defineProps({
   users: {
@@ -82,8 +84,28 @@ const sortByClassThenName = (a: WorkflowExecutionDocument, b: WorkflowExecutionD
 const isHiddenFromOutput = (doc: WorkflowExecutionDocument): boolean =>
   doc.shouldBeDisplayedInOutput === false
 
+const isEditedWorkbook = (doc: WorkflowExecutionDocument): boolean => !doc.isDeleted && (doc.workbookVersion ?? 0) > 1
+
+const history = ref<{ fileId: string; name: string } | null>(null)
+const historyOpen = ref(false)
+let historyOpener: HTMLElement | null = null
+const openHistory = (doc: WorkflowExecutionDocument, event: MouseEvent) => {
+  historyOpener = event.currentTarget as HTMLElement
+  history.value = { fileId: workbookIdOf(doc), name: fullFileName(doc) }
+  historyOpen.value = true
+}
+const onHistoryClosed = async () => {
+  await nextTick()
+  historyOpener?.focus()
+}
+
+const shownNames = computed(() =>
+  readableFileNames(((props.executionData?.workflowExecutionDocuments ?? []) as WorkflowExecutionDocument[]).map(fullFileName)),
+)
+const shownName = (doc: WorkflowExecutionDocument): string => shownNames.value.get(fullFileName(doc)) ?? fullFileName(doc)
+
 const documentButtonName = (doc: WorkflowExecutionDocument): string => {
-  const name = [documentClassLabel(doc), fullFileName(doc)].filter(Boolean).join(' ')
+  const name = [documentClassLabel(doc), shownName(doc)].filter(Boolean).join(' ')
   return isPdf(doc.extension)
     ? $t('page.workflowDetails.documents.previewFile', { name })
     : $t('page.workflowDetails.documents.downloadFile', { name })
@@ -102,7 +124,7 @@ const documentButtonAttrs = (doc: WorkflowExecutionDocument, section: string, in
   onClick: () => openDocument(doc),
 })
 
-type DocumentDescriptionPart = 'note' | 'hidden'
+type DocumentDescriptionPart = 'note' | 'hidden' | 'version'
 
 const panelId = useId()
 const documentElementId = (sectionKey: string, index: number, part: DocumentDescriptionPart) =>
@@ -119,6 +141,9 @@ const documentDescriptionIds = (
   }
   if (isHiddenFromOutput(doc)) {
     parts.push('hidden')
+  }
+  if (isEditedWorkbook(doc)) {
+    parts.push('version')
   }
   return parts.map(part => documentElementId(sectionKey, index, part)).join(' ') || undefined
 }
@@ -146,7 +171,8 @@ const partitionedDocuments = computed(() => {
 })
 
 const excludedDocuments = computed(() =>
-  [...((props.executionData?.excludedDocuments as WorkflowExecutionDocument[] | undefined) ?? [])]
+  ((props.executionData?.excludedDocuments as WorkflowExecutionDocument[] | undefined) ?? [])
+    .filter(doc => doc.exclusionReason !== REPLACED_BY_EDIT)
     .sort(sortByClassThenName),
 )
 
@@ -270,7 +296,7 @@ const getFileIcon = (extension: string | undefined) => {
                 v-for="(doc, index) in section.documents"
                 :key="doc.fileId"
                 class="meta-row"
-                :class="{ 'meta-row--clickable': !doc.isDeleted, 'meta-row--hidden-from-output': isHiddenFromOutput(doc) }"
+                :class="{ 'meta-row--clickable': !doc.isDeleted, 'meta-row--hidden-from-output': isHiddenFromOutput(doc), 'meta-row--edited': isEditedWorkbook(doc) && executionData?.id }"
               >
                 <Tooltip>
                   <TooltipTrigger as-child>
@@ -289,7 +315,13 @@ const getFileIcon = (extension: string | undefined) => {
                       </span>
                       <span class="meta-value meta-doc-value">
                         <span class="meta-doc-text">
-                          <span class="meta-doc-name">{{ fullFileName(doc) }}</span>
+                          <span class="meta-doc-name" :title="fullFileName(doc)">{{ shownName(doc) }}</span>
+                          <span
+                            v-if="isEditedWorkbook(doc)"
+                            :id="documentElementId(section.value, index, 'version')"
+                            class="meta-doc-note"
+                            :data-testid="`document-version-${doc.fileId}`"
+                          >{{ $t('shared.inia.workbook.documents.edited', { number: doc.workbookVersion }) }}</span>
                           <span v-if="doc.isDeleted" class="meta-doc-note">{{ $t('page.workflowDetails.documents.deleted') }}</span>
                           <span v-if="section.value === 'excluded'" :id="documentElementId(section.value, index, 'note')" class="meta-doc-note">{{ describeExclusionReason($t, doc.exclusionReason) }}</span>
                         </span>
@@ -314,11 +346,23 @@ const getFileIcon = (extension: string | undefined) => {
                   </TooltipContent>
                 </Tooltip>
                 <button
+                  v-if="isEditedWorkbook(doc) && executionData?.id"
+                  type="button"
+                  class="meta-doc-history focus-ring row-main-button-raised"
+                  aria-haspopup="dialog"
+                  :aria-expanded="historyOpen && history?.fileId === workbookIdOf(doc)"
+                  :aria-label="$t('shared.inia.workbook.documents.seeFor', { name: shownName(doc) })"
+                  :data-testid="`document-history-${doc.fileId}`"
+                  @click="openHistory(doc, $event)"
+                >
+                  {{ $t('shared.inia.workbook.documents.see') }}
+                </button>
+                <button
                   v-if="!doc.isDeleted"
                   type="button"
                   :data-testid="`document-download-${doc.fileId}`"
                   class="meta-doc-download hit-target row-main-button-raised"
-                  :aria-label="$t('page.workflowDetails.documents.downloadFile', { name: fullFileName(doc) })"
+                  :aria-label="$t('page.workflowDetails.documents.downloadFile', { name: shownName(doc) })"
                   @click="emit('download', doc)"
                 >
                   <IniaIcon
@@ -392,6 +436,14 @@ const getFileIcon = (extension: string | undefined) => {
         </AccordionContent>
       </AccordionItem>
     </Accordion>
+    <WorkbookHistoryDialog
+      v-if="history && executionData?.id"
+      v-model:open="historyOpen"
+      :execution-id="executionData.id"
+      :file-id="history.fileId"
+      :name="history.name"
+      @closed="onHistoryClosed"
+    />
   </div>
 </template>
 
@@ -572,9 +624,55 @@ const getFileIcon = (extension: string | undefined) => {
   color: var(--text-secondary);
 }
 
+.meta-doc-history {
+  flex-shrink: 0;
+  border-radius: var(--radius-small);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .meta-doc-name {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.meta-section .meta-list {
+  container-type: inline-size;
+}
+
+@container (max-width: 480px) {
+  .meta-row--edited {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .meta-row--edited .meta-doc-history {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-inline-start: 158px;
+  }
+
+  .meta-row--edited .meta-doc-download {
+    grid-row: 1;
+    grid-column: 2;
+  }
+}
+
+@container (max-width: 270px) {
+  .meta-doc-main {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .meta-row--edited .meta-doc-history {
+    margin-inline-start: 0;
+  }
 }
 
 .meta-doc-download {

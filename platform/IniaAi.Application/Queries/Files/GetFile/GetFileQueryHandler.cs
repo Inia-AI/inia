@@ -22,6 +22,8 @@ namespace IniaAi.Application.Queries.Files.GetFile;
 /// </summary>
 public sealed class GetFileQueryHandler : IRequestHandler<GetFileQuery, ErrorOr<FileResult>>
 {
+    private const string PENDING_WITHOUT_REPORT = "This workbook change is no longer available, because the report it was proposed on was removed. Run the report again and ask Inia for the change.";
+
     private readonly ILogger<GetFileQueryHandler> _logger;
     private readonly IUserDataUnitOfWork _userDataUnitOfWork;
     private readonly IFileStorageManager _fileStorageManager;
@@ -148,7 +150,10 @@ public sealed class GetFileQueryHandler : IRequestHandler<GetFileQuery, ErrorOr<
 
     /// <summary>
     /// A file a report produced is part of that report, so it is refused when the report's content is. An upload is the
-    /// customer's own and always comes back. A produced file names its report by the report's job.
+    /// customer's own and always comes back. A produced file names its report by the report's job. A copy made from a
+    /// produced file, such as a workbook Inia proposed that is not accepted yet, is refused when its original's report is.
+    /// A workbook Inia proposed is refused too when no report of its original is left to apply that rule, as after the
+    /// run was purged.
     /// </summary>
     private async Task<string?> RefusalOfProducingReportAsync(Document document, string organizationId, CancellationToken cancellationToken)
     {
@@ -157,13 +162,19 @@ public sealed class GetFileQueryHandler : IRequestHandler<GetFileQuery, ErrorOr<
             return null;
         }
 
+        string[] producedIds = document.MadeFromDocumentId is { } original ? [document.Id, original] : [document.Id];
         List<string> reportIds = await (
             from info in _userDataUnitOfWork.Repository<DocumentInfo>().GetAll()
             join run in _userDataUnitOfWork.Repository<WorkflowExecution>().GetAll() on info.JobId equals run.JobId
-            where info.DocumentId == document.Id && run.OrganizationId == organizationId
+            where producedIds.Contains(info.DocumentId) && run.OrganizationId == organizationId
             select run.Id)
             .Distinct()
             .ToListAsync(cancellationToken);
+        if (reportIds.Count == 0 && document.Sources.Contains(Document.PENDING_WORKBOOK_SOURCE))
+        {
+            return PENDING_WITHOUT_REPORT;
+        }
+
         foreach (string reportId in reportIds)
         {
             if (await _reportContent.RefusalAsync(organizationId, reportId, cancellationToken) is { } refusal)

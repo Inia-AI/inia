@@ -28,4 +28,13 @@ public static class AgentConversationTurnStatuses
     {
         return turn.Status == AgentConversationTurnStatus.Queued && turn.DispatchedAt is null;
     }
+
+    /// <summary>
+    /// True once a run of the turn has ended and none started after it: the ended run's cost is in
+    /// <see cref="AgentConversationTurn.CostUsd"/> and the row names no run.
+    /// </summary>
+    public static bool IsBetweenRuns(this AgentConversationTurn turn)
+    {
+        return turn.RunExecutionId is null && turn.RunCount > 0;
+    }
 }

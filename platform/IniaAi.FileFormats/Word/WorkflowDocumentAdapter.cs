@@ -69,7 +69,7 @@ public static class WorkflowDocumentAdapter
             Type = MapKind(paragraph.Kind),
             Title = paragraph.Title?.Trim(),
             Subtitle = paragraph.Subtitle?.Trim(),
-            Content = MarkdownRenderer.ToHtmlForWordExport(FactTags.Strip(paragraph.Content)?.Trim()),
+            Content = MarkdownRenderer.ParagraphForExport(paragraph.Content),
             Order = paragraph.Order
         };
 

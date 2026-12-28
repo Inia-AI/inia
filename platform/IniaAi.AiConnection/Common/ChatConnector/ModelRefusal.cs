@@ -19,6 +19,9 @@ public sealed record ModelRefusal(string Category, string? Explanation, string? 
 
     public const string WRITTEN_CATEGORY = "written";
 
+    /// <summary>The provider's filter read the request as asking for the model's own reasoning.</summary>
+    public const string REASONING_EXTRACTION_CATEGORY = "reasoning_extraction";
+
     /// <summary>
     /// The fixed words every refusal log line starts with. The refusal alarm counts the lines
     /// that carry them, so they do not change.
@@ -29,6 +32,14 @@ public sealed record ModelRefusal(string Category, string? Explanation, string? 
     public const string ANSWER_PREFIX = IChatConnector.ERROR_PREFIX + "The model refused to answer";
 
     private const int MAX_CATEGORY_LENGTH = 64;
+
+    /// <summary>
+    /// True when the same request is worth sending once more. The filter behind
+    /// <see cref="REASONING_EXTRACTION_CATEGORY"/> stops an ordinary extraction request about once
+    /// in 700 calls and lets the identical request through the next time. Every other category is
+    /// a decision about the request itself, so it stands.
+    /// </summary>
+    public bool IsWorthAskingAgain => Category == REASONING_EXTRACTION_CATEGORY;
 
     /// <summary>The text that stands in for the answer: an error, so no caller reads it as one.</summary>
     public string ToAnswerText()

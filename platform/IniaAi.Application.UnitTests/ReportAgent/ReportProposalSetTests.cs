@@ -3,6 +3,8 @@ using ErrorOr;
 using IniaAi.Application.Common.Services;
 using IniaAi.Application.ReportAgent;
 using IniaAi.Application.RunDocuments;
+using IniaAi.Common.Interfaces.Persistence;
+using IniaAi.Common.Interfaces.Services.AgentRuntime;
 using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.Citations;
 using IniaAi.Domain.Entities.ReportAgent;
@@ -17,6 +19,7 @@ using IniaAi.WebApi.Contracts.Responses.WorkflowReports;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace IniaAi.Application.UnitTests.ReportAgent;
 
@@ -44,19 +47,25 @@ public sealed class ReportProposalSetTests : IDisposable
     private readonly IUserDataUnitOfWork _userData;
     private readonly ReportParagraphWriter _writer;
     private readonly RunDocumentStager _documents;
+    private readonly EndTheTurnOnceItWasRead _endTheTurn = new();
     private readonly CancellationToken _ct = TestContext.Current.CancellationToken;
     private string _conversationId = string.Empty;
 
     public ReportProposalSetTests()
     {
         var services = new ServiceCollection();
-        _ = services.AddSqliteTestDatabaseServices();
+        _ = services.AddSqliteTestDatabaseServices(_endTheTurn);
         _ = services.AddTestFileStorage().AddLogging().AddScoped<RunDocumentStager>();
         _services = services.BuildServiceProvider();
         _context = _services.GetRequiredService<UserDataDbContext>();
         _userData = _services.GetRequiredService<IUserDataUnitOfWork>();
         _writer = new ReportParagraphWriter(_userData, NullLogger<ReportParagraphWriter>.Instance);
         _documents = _services.GetRequiredService<RunDocumentStager>();
+    }
+
+    private ReportPendingWorkbooks PendingWorkbooks()
+    {
+        return new ReportPendingWorkbooks(_userData, _services.GetRequiredService<IFileStorageManager>(), NullLogger<ReportPendingWorkbooks>.Instance);
     }
 
     public void Dispose()
@@ -75,7 +84,7 @@ public sealed class ReportProposalSetTests : IDisposable
         { ReportHtml.TAG_NOT_ALLOWED, "revenue", "{base}", "<p>See <img src=\"x.png\"></p>", "TAG_NOT_ALLOWED: new text has <img> at character 8. Remove it and call again." },
         { ReportHtml.INVISIBLE_CHARACTER, "revenue", "{base}", "<p>Revenue​ rose</p>", "INVISIBLE_CHARACTER: new text has an invisible character (U+200B) at character 11. Remove it and call again." },
         { ReportProposalErrors.CITATION_NOT_FOUND, "revenue", "{base}", "<p><fact id=\"c9\">$9m</fact></p>", "CITATION_NOT_FOUND: newText has a <fact id=\"c9\"> marker that is not one of this paragraph's citations. Keep only the paragraph's own markers, give a new figure's source in sources, and call again." },
-        { ReportProposalErrors.NO_CHANGE, "revenue", "{base}", REVENUE, "NO_CHANGE: newText is the paragraph's current text. Change the text, or leave the paragraph as it is." },
+        { ReportProposalErrors.NO_CHANGE, "revenue", "{base}", REVENUE, "NO_CHANGE: newText is the paragraph's current text, and the draft holds no change of this paragraph to take out. Change the text, or leave the paragraph as it is." },
     };
 
     [Theory]
@@ -191,7 +200,7 @@ public sealed class ReportProposalSetTests : IDisposable
         string setId = (await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE)).Value.SetId;
         await SettleAsync(seeded.TurnId);
         string joining = await AddTurnAsync(2, joinsSetId: setId);
-        _ = await new DiscardReportProposalSetCommandHandler(_userData).Handle(
+        _ = await new DiscardReportProposalSetCommandHandler(_userData, PendingWorkbooks()).Handle(
             new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, setId), _ct);
 
         ErrorOr<ProposeParagraphEditResult> first = await ProposeAsync(joining, seeded.MarginId, NEW_MARGIN);
@@ -438,7 +447,7 @@ public sealed class ReportProposalSetTests : IDisposable
         _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
         await SettleAsync(seeded.TurnId);
         ReportProposalSet set = await SetAsync();
-        var handler = new DiscardReportProposalSetCommandHandler(_userData);
+        var handler = new DiscardReportProposalSetCommandHandler(_userData, PendingWorkbooks());
 
         ErrorOr<Success> discarded = await handler.Handle(new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, set.Id), _ct);
         ErrorOr<Success> again = await handler.Handle(new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, set.Id), _ct);
@@ -468,6 +477,90 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal(
             "MARKER_NOT_EXACT: newText has a fact marker not written exactly as <fact id=\"...\">. Write each marker in lower case, with the id in double quotes and nothing else in the tag, and call again.",
             result.FirstError.Description);
+    }
+
+    [Fact]
+    public async Task AnAddressTheParagraphAlreadyHolds_StaysThroughAnEditAndItsAccept_AndAnotherOneIsRefused()
+    {
+        Seeded seeded = await SeedAsync();
+        await SetContentAsync(seeded.RevenueId, "Revenue rose to $412m in 2025. Ask ir@host.example.");
+        const string KEPT = "Revenue rose to $412m in 2025, up 8%. Ask ir@host.example.";
+
+        ErrorOr<ProposeParagraphEditResult> other = await ProposeAsync(seeded.TurnId, seeded.RevenueId, "Revenue rose to $412m in 2025. Ask ir@other.example.");
+        ErrorOr<ProposeParagraphEditResult> kept = await ProposeAsync(seeded.TurnId, seeded.RevenueId, KEPT);
+        await SettleAsync(seeded.TurnId);
+        ErrorOr<Success> accepted = await AcceptAsync(await SetAsync());
+
+        Assert.Equal(ReportHtml.LINK_NOT_ALLOWED, other.FirstError.Code);
+        Assert.False(kept.IsError);
+        Assert.False(accepted.IsError);
+        Assert.Equal(KEPT, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Theory]
+    [InlineData("See [the filing](https://host.example/a).")]
+    [InlineData("See https://host.example/a now.")]
+    public async Task AWebLinkTheParagraphAlreadyHolds_IsStillRefusedInTheNewText(string link)
+    {
+        Seeded seeded = await SeedAsync();
+        await SetContentAsync(seeded.RevenueId, "Revenue rose. " + link);
+
+        ErrorOr<ProposeParagraphEditResult> result = await ProposeAsync(seeded.TurnId, seeded.RevenueId, "Revenue rose 8%. " + link);
+
+        Assert.Equal(ReportHtml.LINK_NOT_ALLOWED, result.FirstError.Code);
+    }
+
+    [Theory]
+    [InlineData("Revenue rose, see http</strong>s://host.example/a.")]
+    [InlineData("Revenue rose, ask ir</strong>@host.example.")]
+    [InlineData("Revenue rose to <fact id=\"c0\">$412m</fact>, see http<fact id=\"c0\">s://host.example/a</fact>.")]
+    public async Task ALinkThatTheWriteOrAnExportWouldJoin_IsRefusedAtTheProposalAndAtAccept(string newText)
+    {
+        Seeded seeded = await SeedAsync();
+
+        ErrorOr<ProposeParagraphEditResult> proposed = await ProposeAsync(seeded.TurnId, seeded.RevenueId, newText);
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        _ = await _context.ReportProposalItems.ExecuteUpdateAsync(update => update.SetProperty(row => row.NewContent, newText), _ct);
+        ErrorOr<Success> accepted = await AcceptAsync(await SetAsync());
+
+        Assert.True(proposed.IsError);
+        Assert.True(accepted.IsError);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task ADraftRecordedWithALink_IsNotAccepted_SaysWhy_AndStaysOpenForANewProposal()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        _ = await _context.ReportProposalItems.ExecuteUpdateAsync(
+            update => update.SetProperty(row => row.NewContent, "Revenue rose, see [the accounts][1].\n\n[1]: //host.example/a"), _ct);
+
+        ErrorOr<Success> result = await AcceptAsync(await SetAsync());
+
+        Assert.Equal(ReportProposalErrors.SET_CHANGED_CODE, result.FirstError.Code);
+        Assert.Contains("holds a link or other markup", result.FirstError.Description, StringComparison.Ordinal);
+        Assert.Equal(ReportProposalSetState.Open, (await SetAsync()).State);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task ADraftRecordedWithTooManyMarks_IsNotAccepted_AndSaysThatIsWhy()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        string marks = string.Concat(Enumerable.Repeat("[1] ", 3_001));
+        _ = await _context.ReportProposalItems.ExecuteUpdateAsync(update => update.SetProperty(row => row.NewContent, marks), _ct);
+
+        ErrorOr<Success> result = await AcceptAsync(await SetAsync());
+
+        Assert.Equal(ReportProposalErrors.SET_CHANGED_CODE, result.FirstError.Code);
+        Assert.Contains("cannot be checked, because it has more than 3,000 asterisks, underscores, tildes and opening square brackets, so nothing was accepted.", result.FirstError.Description, StringComparison.Ordinal);
+        Assert.DoesNotContain("link", result.FirstError.Description, StringComparison.Ordinal);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
     }
 
     [Fact]
@@ -544,6 +637,456 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.Equal(wroteAChange, views[seeded.TurnId].Incomplete);
         Assert.Equal(wroteAChange, accepted.IsError);
         Assert.Equal(wroteAChange ? REVENUE : NEW_REVENUE, await ContentAsync(seeded.RevenueId));
+    }
+
+    [Fact]
+    public async Task ProposingTheReportsOwnText_TakesTheParagraphOutOfTheDraft_AndLeavesTheRestAcceptable()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        ReportProposalSet before = await SetAsync();
+        string next = await AddTurnAsync(2, joinsSetId: before.Id);
+
+        ErrorOr<ProposeParagraphEditResult> takenOut = await ProposeAsync(next, seeded.RevenueId, REVENUE);
+        ErrorOr<ProposeParagraphEditResult> repeated = await ProposeAsync(next, seeded.RevenueId, REVENUE);
+        ErrorOr<Success> whileItRuns = await AcceptAsync(await SetAsync());
+        await SettleAsync(next);
+
+        Assert.Equal("OK: taken out. The draft no longer changes this paragraph, and now changes 1 paragraph.", takenOut.Value.Message);
+        Assert.False(takenOut.Value.Repeated);
+        Assert.True(repeated.Value.Repeated);
+        Assert.True(whileItRuns.IsError);
+        ReportProposalSet after = await SetAsync();
+        Assert.NotEqual(before.Version, after.Version);
+        Assert.Equal(seeded.MarginId, Assert.Single((await ViewsAsync(seeded.TurnId))[seeded.TurnId].Items).ParagraphId);
+        Assert.False((await AcceptAsync(after)).IsError);
+        Assert.Equal(REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(NEW_MARGIN, await ContentAsync(seeded.MarginId));
+    }
+
+    [Fact]
+    public async Task AMessageThatTookAParagraphOut_AndEndsUnfinished_PutsItsChangeBack()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, NEW_MARGIN);
+        await SettleAsync(seeded.TurnId);
+        string stopped = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+        Assert.False((await ProposeAsync(stopped, seeded.RevenueId, REVENUE)).IsError);
+        _ = await _context.AgentConversationTurns.Where(row => row.Id == stopped)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, AgentConversationTurnStatus.Cancelled), _ct);
+
+        ErrorOr<Success> beforeItIsPutBack = await AcceptAsync(await SetAsync());
+        _context.ChangeTracker.Clear();
+        await new ReportDraftRestore(_userData, PendingWorkbooks(), NullLogger<ReportDraftRestore>.Instance).RestoreAsync(stopped, _ct);
+        ErrorOr<Success> accepted = await AcceptAsync(await SetAsync());
+
+        Assert.True(beforeItIsPutBack.IsError);
+        Assert.False(accepted.IsError);
+        Assert.Equal(NEW_REVENUE, await ContentAsync(seeded.RevenueId));
+        Assert.Equal(NEW_MARGIN, await ContentAsync(seeded.MarginId));
+    }
+
+    [Fact]
+    public async Task TheNextMessage_PutsBackAParagraph_WhoseUndoWasLostWithItsHost()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        await SettleAsync(seeded.TurnId);
+        string stopped = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+        Assert.False((await ProposeAsync(stopped, seeded.RevenueId, REVENUE)).IsError);
+        _ = await _context.AgentConversationTurns.Where(row => row.Id == stopped)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, AgentConversationTurnStatus.Failed), _ct);
+        _context.ChangeTracker.Clear();
+
+        await new ReportDraftRestore(_userData, PendingWorkbooks(), NullLogger<ReportDraftRestore>.Instance).RestoreUnfinishedAsync(_conversationId, _ct);
+
+        ReportProposalItem item = Assert.Single((await SetAsync()).Items);
+        Assert.Equal((ReportProposalItemKind.Paragraph, NEW_REVENUE, seeded.TurnId), (item.Kind, item.NewContent, item.TurnId));
+        Assert.False((await AcceptAsync(await SetAsync())).IsError);
+    }
+
+    /// <summary>
+    /// The host dies after round 2 changed the draft, and recovery completes the message with round
+    /// 1's saved answer. Nothing of the runner runs, so only what is stored with the draft blocks it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMessageCompletedWithoutItsLaterRoundsCheck_CannotHaveItsDraftAccepted_UntilTheNextMessagePutsItBack(bool discardedInBetween)
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        if (discardedInBetween)
+        {
+            Assert.False((await new DiscardReportProposalSetCommandHandler(_userData, PendingWorkbooks()).Handle(
+                new DiscardReportProposalSetCommand(ORG_ID, ANALYST, EXECUTION_ID, (await SetAsync()).Id), _ct)).IsError);
+        }
+
+        Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+        await SettleAsync(turnId);
+        ReportProposalSet lost = await _context.ReportProposalSets.AsNoTracking().Include(static row => row.Items).SingleAsync(static row => row.State == ReportProposalSetState.Open, _ct);
+
+        Assert.Equal(ReportProposalErrors.SetIncomplete, (await AcceptAsync(lost)).FirstError);
+        Assert.True((await new ReportProposalSetViews(_userData).ByTurnAsync(_conversationId, [lost.TurnId], new Dictionary<string, string>(), _ct))[lost.TurnId].Incomplete);
+        Assert.Contains("cannot accept your draft", await new ReportSinceLastAnswer(_userData).NoteAsync(ORG_ID, EXECUTION_ID, _conversationId, 3, _ct), StringComparison.Ordinal);
+
+        _context.ChangeTracker.Clear();
+        await new ReportDraftRestore(_userData, PendingWorkbooks(), NullLogger<ReportDraftRestore>.Instance).RestoreUnfinishedAsync(_conversationId, _ct);
+
+        Assert.DoesNotContain(await _context.ReportProposalItems.AsNoTracking().ToListAsync(_ct), static item => item.Kind == ReportProposalItemKind.CheckedDraft);
+        if (discardedInBetween)
+        {
+            Assert.False(await _context.ReportProposalSets.AnyAsync(static row => row.State == ReportProposalSetState.Open, _ct));
+            return;
+        }
+
+        ReportProposalSet back = await SetAsync();
+        ReportProposalItem item = Assert.Single(back.Items);
+        Assert.Equal((seeded.MarginId, NEW_MARGIN), (item.TargetId, item.NewContent));
+        Assert.False((await AcceptAsync(back)).IsError);
+    }
+
+    [Fact]
+    public async Task AMessageCompletedInALaterRoundThatChangedNothing_LeavesTheDraftAcceptable_AndLaterChangesInIt()
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        await SettleAsync(turnId);
+        var restore = new ReportDraftRestore(_userData, PendingWorkbooks(), NullLogger<ReportDraftRestore>.Instance);
+        ReportProposalSet asChecked = await SetAsync();
+
+        await restore.RestoreUnfinishedAsync(_conversationId, _ct);
+        Assert.Equal(asChecked.Version, (await SetAsync()).Version);
+        string next = await AddTurnAsync(3, joinsSetId: asChecked.Id);
+        Assert.False((await ProposeAsync(next, seeded.RevenueId, NEW_REVENUE)).IsError);
+        await SettleAsync(next);
+        _context.ChangeTracker.Clear();
+        await restore.RestoreUnfinishedAsync(_conversationId, _ct);
+
+        ReportProposalSet after = await SetAsync();
+        Assert.Equal(2, after.Items.Count);
+        Assert.False((await AcceptAsync(after)).IsError);
+    }
+
+    [Fact]
+    public async Task ALaterRoundThatWasChecked_LeavesNothingThatBlocksTheDraft()
+    {
+        (Seeded seeded, string turnId, ReportFigureGate gate) = await SecondRoundAsync();
+        Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+        _context.ChangeTracker.Clear();
+
+        AgentConversationRoundReview review = await gate.ReviewAsync(await TurnAsync(turnId), ORG_ID, EXECUTION_ID, new AgentConversationRound(2, IsLastRound: true, "Done.", []), _ct);
+        await SettleAsync(turnId);
+
+        Assert.Null(review.ContinueWith);
+        ReportProposalSet set = await SetAsync();
+        Assert.DoesNotContain(set.Items, static item => item.Kind == ReportProposalItemKind.CheckedDraft);
+        Assert.False((await AcceptAsync(set)).IsError);
+    }
+
+    /// <summary>
+    /// Round 2 is declared lost while its run is still alive: the draft goes back, then a late call
+    /// of that run lands before the turn settles.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALateProposalOfALostRound_IsNeverAccepted_AndGoesAtTheNextMessage(bool roundTwoChangedTheDraft)
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        if (roundTwoChangedTheDraft)
+        {
+            Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+        }
+
+        ReportDraftRestore restore = DraftRestore();
+        await restore.ReturnToCheckedAsync(turnId, _ct);
+        Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 8%.</p>")).IsError);
+        await SettleAsync(turnId);
+
+        Assert.Equal(ReportProposalErrors.SetIncomplete, (await AcceptAsync(await SetAsync())).FirstError);
+
+        _context.ChangeTracker.Clear();
+        await restore.RestoreUnfinishedAsync(_conversationId, _ct);
+        ReportProposalSet back = await SetAsync();
+        Assert.Equal((seeded.MarginId, NEW_MARGIN), (Assert.Single(back.Items).TargetId, back.Items.First().NewContent));
+        Assert.False((await AcceptAsync(back)).IsError);
+    }
+
+    [Fact]
+    public async Task ALostRoundThatWasPutBack_LeavesTheDraftAcceptable_BeforeTheNextMessage()
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+
+        await DraftRestore().ReturnToCheckedAsync(turnId, _ct);
+        await SettleAsync(turnId);
+
+        Assert.False((await AcceptAsync(await SetAsync())).IsError);
+    }
+
+    /// <summary>
+    /// The checked state names a workbook file that a later check deleted, so it cannot be put back.
+    /// Whatever then blocks the draft is a change that Inia is told about.
+    /// </summary>
+    [Fact]
+    public async Task ACheckedStateWhoseFileIsGone_PutsTakenOutParagraphsBack_AndNamesWhatStillBlocksTheDraft()
+    {
+        (Seeded seeded, string turnId) = await SecondRoundWhoseFileIsGoneAsync();
+        Assert.False((await ProposeAsync(turnId, seeded.MarginId, MARGIN)).IsError);
+        Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+        await SettleAsync(turnId);
+        _context.ChangeTracker.Clear();
+
+        await DraftRestore().RestoreUnfinishedAsync(_conversationId, _ct);
+
+        ReportProposalSet set = await SetAsync();
+        Assert.DoesNotContain(set.Items, static item => item.Kind == ReportProposalItemKind.RemovedParagraph);
+        Assert.Equal(NEW_MARGIN, set.Items.Single(item => item.TargetId == seeded.MarginId).NewContent);
+        Assert.Equal(ReportProposalErrors.SetIncomplete, (await AcceptAsync(set)).FirstError);
+        Assert.Contains("did not finish", await new ReportSinceLastAnswer(_userData).NoteAsync(ORG_ID, EXECUTION_ID, _conversationId, 3, _ct), StringComparison.Ordinal);
+        string next = await AddTurnAsync(3, joinsSetId: set.Id);
+        Assert.False((await ProposeAsync(next, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+        await SettleAsync(next);
+        Assert.False((await AcceptAsync(await SetAsync())).IsError);
+    }
+
+    /// <summary>The message after the crash ran on a release that knows nothing of the stored state, so it did not put the draft back first.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStoredStateOlderThanALaterMessagesChange_NeverUndoesThatChange(bool theLostRoundChangedTheDraft)
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        if (theLostRoundChangedTheDraft)
+        {
+            Assert.False((await ProposeAsync(turnId, seeded.RevenueId, "<p>Revenue rose, and the margin was 9%.</p>")).IsError);
+        }
+
+        await SettleAsync(turnId);
+        string later = await AddTurnAsync(3, joinsSetId: (await SetAsync()).Id);
+        string changed = theLostRoundChangedTheDraft ? seeded.MarginId : seeded.RevenueId;
+        const string LATER_TEXT = "<p>The later message wrote this.</p>";
+        Assert.False((await ProposeAsync(later, changed, LATER_TEXT)).IsError);
+        await SettleAsync(later);
+        _context.ChangeTracker.Clear();
+
+        await DraftRestore().RestoreUnfinishedAsync(_conversationId, _ct);
+
+        ReportProposalSet set = await SetAsync();
+        Assert.Equal((LATER_TEXT, later), set.Items.Where(item => item.TargetId == changed).Select(static item => (item.NewContent, item.TurnId)).Single());
+        Assert.Equal(2, set.Changes.Count());
+        ErrorOr<Success> accepted = await AcceptAsync(set);
+        Assert.Equal(theLostRoundChangedTheDraft ? ReportProposalErrors.SetIncomplete : (Error?)null, accepted.IsError ? accepted.FirstError : null);
+    }
+
+    /// <summary>The older release proposed the paragraph again and left the marker of the message that took it out.</summary>
+    [Fact]
+    public async Task AMarkerWhoseParagraphIsInTheDraftAgain_IsDropped()
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        Assert.False((await ProposeAsync(turnId, seeded.MarginId, MARGIN)).IsError);
+        await SettleAsync(turnId);
+        ReportProposalSet set = await SetAsync();
+        ReportProposalItem marker = set.Items.Single(static item => item.Kind == ReportProposalItemKind.RemovedParagraph);
+        string later = await AddTurnAsync(3, joinsSetId: set.Id);
+        _ = _context.ReportProposalItems.Add(new ReportProposalItem
+        {
+            SetId = set.Id,
+            TargetId = seeded.MarginId,
+            BaseSha256 = marker.BaseSha256,
+            OldContent = marker.OldContent,
+            NewContent = "<p>Margin held at 12.6%.</p>",
+            Explanation = EXPLANATION,
+            ArgumentsSha256 = marker.ArgumentsSha256,
+            TurnId = later,
+        });
+        _ = await _context.SaveChangesAsync(_ct);
+        await SettleAsync(later);
+        _context.ChangeTracker.Clear();
+
+        await DraftRestore().RestoreUnfinishedAsync(_conversationId, _ct);
+
+        ReportProposalSet after = await SetAsync();
+        Assert.Equal("<p>Margin held at 12.6%.</p>", Assert.Single(after.Items).NewContent);
+        Assert.False((await AcceptAsync(after)).IsError);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AStopWhileACheckSaves_LeavesTheRepeatedCheckAbleToFinish(int round)
+    {
+        (_, string turnId, ReportFigureGate gate) = await SecondRoundAsync(reviewed: round == 2);
+        using var stop = new CancellationTokenSource();
+        void Stop(object? sender, SavingChangesEventArgs args)
+        {
+            stop.Cancel();
+        }
+
+        var answered = new AgentConversationRound(round, IsLastRound: false, "KEEP F1\nDone.", []);
+        _context.SavingChanges += Stop;
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await gate.ReviewAsync(await TurnAsync(turnId), ORG_ID, EXECUTION_ID, answered, stop.Token));
+        _context.SavingChanges -= Stop;
+
+        AgentConversationRoundReview review = await gate.ReviewAsync(await TurnAsync(turnId), ORG_ID, EXECUTION_ID, answered with { IsLastRound = true }, _ct);
+        _ = await _userData.CompleteAsync(_ct);
+
+        Assert.Null(review.ContinueWith);
+        Assert.DoesNotContain(await _context.ReportProposalItems.AsNoTracking().ToListAsync(_ct), static item => item.Kind == ReportProposalItemKind.CheckedDraft);
+        await SettleAsync(turnId);
+        Assert.False((await AcceptAsync(await SetAsync())).IsError);
+    }
+
+    /// <summary>
+    /// Two hosts died in a row. The second message's checked state cannot be put back, so what it left
+    /// unchecked blocks the draft; the third message took that over and ended without its undo. Its
+    /// undo brings the second message's change back, which must still find what blocks it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUncheckedChangeThatALaterMessagesUndoBringsBack_StillBlocksTheDraft(bool theLaterMessageAnswered)
+    {
+        const string UNCHECKED = "<p>Revenue rose, and the margin was 9%.</p>";
+        (Seeded seeded, string turnId) = await SecondRoundWhoseFileIsGoneAsync();
+        Assert.False((await ProposeAsync(turnId, seeded.RevenueId, UNCHECKED)).IsError);
+        await SettleAsync(turnId);
+        _context.ChangeTracker.Clear();
+        await DraftRestore().RestoreUnfinishedAsync(_conversationId, _ct);
+        ReportProposalSet set = await SetAsync();
+        string later = await AddTurnAsync(3, joinsSetId: set.Id);
+        if (theLaterMessageAnswered)
+        {
+            _ = _context.ReportProposalItems.Add(ReportCheckedDraft.Of(set).ItemOf(set.Id, later));
+            _ = await _context.SaveChangesAsync(_ct);
+            Assert.False((await ProposeAsync(later, seeded.RevenueId, "<p>Revenue rose, and the margin was 8%.</p>")).IsError);
+        }
+        else
+        {
+            Assert.False((await ProposeAsync(later, seeded.RevenueId, "Revenue rose, and the margin was 12%.")).IsError);
+        }
+
+        await SettleAsync(later, theLaterMessageAnswered ? AgentConversationTurnStatus.Completed : AgentConversationTurnStatus.Failed);
+        _context.ChangeTracker.Clear();
+
+        await DraftRestore().RestoreUnfinishedAsync(_conversationId, _ct);
+
+        set = await SetAsync();
+        Assert.Equal((UNCHECKED, turnId), set.Items.Where(item => item.Kind == ReportProposalItemKind.Paragraph && item.TargetId == seeded.RevenueId).Select(static item => (item.NewContent, item.TurnId)).Single());
+        Assert.Equal(ReportProposalErrors.SetIncomplete, (await AcceptAsync(set)).FirstError);
+    }
+
+    /// <summary>The call read its message as running, and saves once the message has settled or was stopped, when nothing looks at the draft again.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ACallThatSavesAfterItsMessageEnded_IsRefused_AndLeavesTheDraftAcceptable(bool stopped, bool takesOut)
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        await DraftRestore().ReturnToCheckedAsync(turnId, _ct);
+        ReportProposalSet before = await SetAsync();
+        _endTheTurn.Armed = (turnId, stopped);
+
+        ErrorOr<ProposeParagraphEditResult> late = await ProposeAsync(turnId, seeded.MarginId, takesOut ? MARGIN : "<p>Margin held at 9%.</p>");
+
+        Assert.Null(_endTheTurn.Armed);
+        Assert.True(late.IsError);
+        Assert.Equal(ReportProposalErrors.TurnClosed, late.FirstError);
+        await SettleAsync(turnId);
+        _context.ChangeTracker.Clear();
+        await DraftRestore().RestoreUnfinishedAsync(_conversationId, _ct);
+        ReportProposalSet after = await SetAsync();
+        Assert.Equal(before.Version, after.Version);
+        Assert.Equal(NEW_MARGIN, Assert.Single(after.Items).NewContent);
+        Assert.False((await AcceptAsync(after)).IsError);
+    }
+
+    [Fact]
+    public async Task AFirstCallThatSavesAfterItsMessageEnded_OpensNoDraft()
+    {
+        Seeded seeded = await SeedAsync();
+        _endTheTurn.Armed = (seeded.TurnId, false);
+
+        ErrorOr<ProposeParagraphEditResult> late = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        _ = await _userData.CompleteAsync(_ct);
+
+        Assert.True(late.IsError);
+        Assert.Equal(ReportProposalErrors.TurnClosed, late.FirstError);
+        Assert.Empty(await _context.ReportProposalSets.AsNoTracking().ToListAsync(_ct));
+    }
+
+    private ReportDraftRestore DraftRestore()
+    {
+        return new ReportDraftRestore(_userData, PendingWorkbooks(), NullLogger<ReportDraftRestore>.Instance);
+    }
+
+    /// <summary>A message that joined a draft changed the margin; its check found the old figure in the revenue paragraph and asked for round 2.</summary>
+    private async Task<(Seeded Seeded, string TurnId, ReportFigureGate Gate)> SecondRoundAsync(bool reviewed = true)
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await _context.ReportParagraphs.Where(row => row.Id == seeded.RevenueId)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Content, "Revenue rose, and the margin was 12%."), _ct);
+        _ = await ProposeAsync(seeded.TurnId, seeded.MarginId, "<p>Margin held at 12.1%.</p>");
+        await SettleAsync(seeded.TurnId);
+        string turnId = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+        Assert.False((await ProposeAsync(turnId, seeded.MarginId, NEW_MARGIN)).IsError);
+        var workbooks = new ReportWorkbookGate(_userData, _documents, PendingWorkbooks(), Substitute.For<IAgentWorkbookRecalculator>(), NullLogger<ReportWorkbookGate>.Instance);
+        var gate = new ReportFigureGate(_userData, workbooks, workbookEditsOffered: false, NullLogger<ReportFigureGate>.Instance);
+        _context.ChangeTracker.Clear();
+        if (!reviewed)
+        {
+            return (seeded, turnId, gate);
+        }
+
+        AgentConversationRoundReview review = await gate.ReviewAsync(await TurnAsync(turnId), ORG_ID, EXECUTION_ID, new AgentConversationRound(1, IsLastRound: false, "Done.", []), _ct);
+        Assert.NotNull(review.ContinueWith);
+        return (seeded, turnId, gate);
+    }
+
+    /// <summary>The second round, with a checked state that also names a workbook file no longer stored, so it cannot be put back.</summary>
+    private async Task<(Seeded Seeded, string TurnId)> SecondRoundWhoseFileIsGoneAsync()
+    {
+        (Seeded seeded, string turnId, _) = await SecondRoundAsync();
+        ReportProposalItem stored = await _context.ReportProposalItems.AsNoTracking().SingleAsync(static row => row.Kind == ReportProposalItemKind.CheckedDraft, _ct);
+        ReportCheckedDraft reviewed = ReportCheckedDraft.FromJson(stored.NewContent)!;
+        string sha256 = new('0', 64);
+        string workbook = new ReportWorkbookProposal("Spread.xlsx", "spread.xlsx", ["Inputs!B2"], [])
+        {
+            Check = new ReportWorkbookCheck(1, true, [], true) { File = new ReportPendingWorkbook("gone", sha256, 16, "application/xlsx") },
+        }.ToJson();
+        string withFile = (reviewed with { Items = [.. reviewed.Items, new ReportCheckedItem(ReportProposalItemKind.Workbook, "workbook", sha256, null, workbook, "Changed it.", null, sha256, turnId)] })
+            .ItemOf(stored.SetId, turnId).NewContent;
+        _ = await _context.ReportProposalItems.Where(row => row.Id == stored.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.NewContent, withFile), _ct);
+        return (seeded, turnId);
+    }
+
+    private Task<AgentConversationTurn> TurnAsync(string turnId)
+    {
+        return _context.AgentConversationTurns.AsNoTracking().SingleAsync(row => row.Id == turnId, _ct);
+    }
+
+    [Fact]
+    public async Task ADraftWhoseLastChangeWasTakenOut_IsShownAsNoDraft_CannotBeAccepted_AndTakesTheNextProposal()
+    {
+        Seeded seeded = await SeedAsync();
+        _ = await ProposeAsync(seeded.TurnId, seeded.RevenueId, NEW_REVENUE);
+        ErrorOr<ProposeParagraphEditResult> takenOut = await ProposeAsync(seeded.TurnId, seeded.RevenueId, REVENUE);
+        await SettleAsync(seeded.TurnId);
+
+        Assert.Equal("OK: taken out. The draft no longer changes this paragraph, and now holds no change.", takenOut.Value.Message);
+        Assert.Empty(await ViewsAsync(seeded.TurnId));
+        Assert.True((await AcceptAsync(await SetAsync())).IsError);
+        string next = await AddTurnAsync(2, joinsSetId: (await SetAsync()).Id);
+        Assert.False((await ProposeAsync(next, seeded.RevenueId, NEW_REVENUE)).IsError);
+        await SettleAsync(next);
+        Assert.False((await AcceptAsync(await SetAsync())).IsError);
+        Assert.Equal(NEW_REVENUE, await ContentAsync(seeded.RevenueId));
     }
 
     [Fact]
@@ -756,7 +1299,7 @@ public sealed class ReportProposalSetTests : IDisposable
         Assert.False(marginBack.IsError);
         List<ReportParagraphVersionDto> revenue = await VersionsAsync(seeded.RevenueId);
         Assert.Equal(
-            "Financial performance · Margin still states $415m, which this restore replaced: check it, and edit it by hand if it should change too.",
+            "Financial performance · Margin still shows $415m, the figure from before this restore. Please check it.",
             revenue[0].FigureNotice);
         Assert.Null(revenue[1].FigureNotice);
         Assert.Null((await VersionsAsync(seeded.MarginId))[0].FigureNotice);
@@ -775,7 +1318,7 @@ public sealed class ReportProposalSetTests : IDisposable
         ErrorOr<Success> undone = await RestoreAsync(set.Id);
 
         Assert.False(undone.IsError);
-        const string NOTICE = "Financial performance · Revenue still states 12.4%, which this undo replaced: check it, and edit it by hand if it should change too.";
+        const string NOTICE = "Financial performance · Revenue still shows 12.4%, the figure from before this undo. Please check it.";
         Assert.Equal(NOTICE, (await SetAsync(seeded.TurnId)).FigureNotice);
         Dictionary<string, ReportProposalSetDto> views = await new ReportProposalSetViews(_userData).ByTurnAsync(_conversationId, [seeded.TurnId], new Dictionary<string, string>(), _ct);
         Assert.Equal(NOTICE, views[seeded.TurnId].FigureNotice);
@@ -980,7 +1523,7 @@ public sealed class ReportProposalSetTests : IDisposable
 
         ErrorOr<Success> accepted = await new AcceptReportProposalSetCommandHandler(_writer).Handle(
             new AcceptReportProposalSetCommand(ORG_ID, "colleague", EXECUTION_ID, set.Id, new AcceptReportProposalSetRequest { Version = set.Version }), _ct);
-        ErrorOr<Success> discarded = await new DiscardReportProposalSetCommandHandler(_userData).Handle(
+        ErrorOr<Success> discarded = await new DiscardReportProposalSetCommandHandler(_userData, PendingWorkbooks()).Handle(
             new DiscardReportProposalSetCommand(ORG_ID, "colleague", EXECUTION_ID, set.Id), _ct);
 
         Assert.Equal(ReportProposalErrors.SET_NOT_FOUND_CODE, accepted.FirstError.Code);
@@ -1001,7 +1544,7 @@ public sealed class ReportProposalSetTests : IDisposable
 
         ErrorOr<Success> accepted = await new AcceptReportProposalSetCommandHandler(_writer).Handle(
             new AcceptReportProposalSetCommand("org-other", ANALYST, EXECUTION_ID, set.Id, new AcceptReportProposalSetRequest { Version = set.Version }), _ct);
-        ErrorOr<Success> discarded = await new DiscardReportProposalSetCommandHandler(_userData).Handle(
+        ErrorOr<Success> discarded = await new DiscardReportProposalSetCommandHandler(_userData, PendingWorkbooks()).Handle(
             new DiscardReportProposalSetCommand("org-other", ANALYST, EXECUTION_ID, set.Id), _ct);
 
         Assert.Equal(ErrorType.NotFound, accepted.FirstError.Type);
@@ -1048,6 +1591,11 @@ public sealed class ReportProposalSetTests : IDisposable
             _ct);
     }
 
+    private Task<Dictionary<string, ReportProposalSetDto>> ViewsAsync(string turnId)
+    {
+        return new ReportProposalSetViews(_userData).ByTurnAsync(_conversationId, [turnId], new Dictionary<string, string>(), _ct);
+    }
+
     private Task<ErrorOr<Success>> AcceptAsync(ReportProposalSet set, bool confirmed = false)
     {
         _context.ChangeTracker.Clear();
@@ -1060,6 +1608,12 @@ public sealed class ReportProposalSetTests : IDisposable
     {
         _context.ChangeTracker.Clear();
         return new RestoreReportProposalSetCommandHandler(_writer).Handle(new RestoreReportProposalSetCommand(ORG_ID, userId, EXECUTION_ID, setId), _ct);
+    }
+
+    private async Task SetContentAsync(string paragraphId, string content)
+    {
+        _ = await _context.ReportParagraphs.Where(row => row.Id == paragraphId).ExecuteUpdateAsync(update => update.SetProperty(row => row.Content, content), _ct);
+        _context.ChangeTracker.Clear();
     }
 
     private async Task HandEditAsync(string paragraphId, string content)
@@ -1119,11 +1673,11 @@ public sealed class ReportProposalSetTests : IDisposable
         return _context.ReportProposalSets.AsNoTracking().Include(static row => row.Items).SingleAsync(row => turnId == null || row.TurnId == turnId, _ct);
     }
 
-    private async Task SettleAsync(string turnId)
+    private async Task SettleAsync(string turnId, AgentConversationTurnStatus status = AgentConversationTurnStatus.Completed)
     {
         _ = await _context.AgentConversationTurns
             .Where(row => row.Id == turnId)
-            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, AgentConversationTurnStatus.Completed), _ct);
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, status), _ct);
     }
 
     private async Task<string> AddTurnAsync(int number, string? joinsSetId = null)

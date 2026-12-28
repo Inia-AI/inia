@@ -54,6 +54,7 @@ import {
   uploadAdmissionChargeOf,
   withHandlerDeadline,
 } from "./http-transport.js";
+import { existingLibreOfficeSlots } from "./libreoffice-pool.js";
 import { createLogger, type Logger } from "./logger.js";
 import { createMemoryGaugeSampler, DEFAULT_MEMORY_SOURCES, type MemorySources } from "./memory-gauges.js";
 import {
@@ -64,6 +65,13 @@ import {
   type Metrics,
 } from "./metrics.js";
 import { createNarrower, type Narrower, withNullsAsAbsent } from "./narrow.js";
+import {
+  createWorkbookRecalc,
+  parseRecalcRequest,
+  RECALC_BODY_LIMIT_BYTES,
+  RECALC_DEADLINE_MS,
+  type RecalcFn,
+} from "./recalc.js";
 import { parseRunAgentPayloads, type ResolvedRunAgent, resolveRunAgents } from "./run-agents.js";
 import { createRunDataLedger } from "./run-data-ledger.js";
 import {
@@ -122,6 +130,7 @@ export type ServerDeps = {
   checkpointOrphanMaxAgeMs?: number;
   handlerProcessingBudgetMs?: number;
   random?: () => number;
+  recalc?: RecalcFn;
 };
 
 // Bounded by construction: one name per route pattern, never a raw path or an executionId.
@@ -136,6 +145,7 @@ type RouteName =
   | "run_input"
   | "run_files"
   | "run_checkpoint"
+  | "recalc"
   | "unresolved";
 
 // Which fault produced the failure. The deliberate 5xx paths (capacity shedding, draining) carry
@@ -448,6 +458,13 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
   });
   const handlerProcessingBudgetMs = deps.handlerProcessingBudgetMs ?? HANDLER_PROCESSING_BUDGET_MS;
   const random = deps.random ?? Math.random;
+  const libreOfficeSlots = existingLibreOfficeSlots(WORKSPACE_ROOT);
+  const recalc =
+    deps.recalc ??
+    createWorkbookRecalc({
+      workRoot: WORKSPACE_ROOT,
+      ...(libreOfficeSlots === undefined ? {} : { slotsDir: libreOfficeSlots }),
+    });
   const bodyReadDurations = createDurationEstimator({ coldStartMs: CAPACITY_RETRY_BASELINE_MS });
   const authRejections = createWindowedCounter(AUTH_REJECTION_LOG_WINDOW_MS, now);
   const inflightUploads = instrumentByteBudget(
@@ -717,13 +734,50 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
     }
   }
 
+  // One chat slot is held for the whole call (ADR 0171); a cancel or a deadline stops the sandbox.
+  async function handleRecalc(res: ServerResponse, body: unknown, cancelled: AbortSignal): Promise<void> {
+    const request = await parseRecalcRequest(body, parse);
+    if (!(await waitForAdmission(res, "chat"))) {
+      return;
+    }
+    const abandonment = socketAbandonment(res.socket);
+    const startedAt = now();
+    try {
+      const outcome = await recalc(request, AbortSignal.any([abandonment.signal, cancelled]));
+      if (outcome.outcome === "abandoned") {
+        log.info("recalc_abandoned", { durationMs: now() - startedAt });
+        res.destroy();
+        return;
+      }
+      if (outcome.outcome === "recalculated") {
+        log.info("recalc_finished", {
+          formulaCells: outcome.formulaCells,
+          changed: outcome.changed,
+          newErrors: outcome.newErrors.length,
+          uncalculated: outcome.uncalculatedCells,
+          volatileChanged: outcome.volatileChanged,
+          unconfirmed: outcome.unconfirmedCells,
+          totalSeconds: outcome.totalSeconds,
+        });
+      } else {
+        log.warn("recalc_unavailable", { reason: outcome.reason });
+      }
+      metrics.count("RecalcsSettled", { dimensions: { outcome: outcome.outcome } });
+      sendJson(res, 200, outcome);
+    } finally {
+      abandonment.unsubscribe();
+      admission.settleAdmission({ becameRun: false, admissionClass: "chat" });
+    }
+  }
+
   type Route = {
     name: RouteName;
     method: string;
     open?: boolean;
     maxBodyBytes?: number;
     mayWaitForAdmission?: boolean;
-    run: (res: ServerResponse, body: unknown) => void | Promise<void>;
+    extraProcessingMs?: number;
+    run: (res: ServerResponse, body: unknown, cancelled: AbortSignal) => void | Promise<void>;
   };
 
   type RunActionSpec = {
@@ -817,6 +871,19 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
       }
       return { name: "environment", method: "GET", run: (res) => sendJson(res, 200, environmentBody) };
     }
+    if (root === "recalc") {
+      if (executionId !== undefined) {
+        return undefined;
+      }
+      return {
+        name: "recalc",
+        method: "POST",
+        maxBodyBytes: RECALC_BODY_LIMIT_BYTES,
+        mayWaitForAdmission: true,
+        extraProcessingMs: RECALC_DEADLINE_MS,
+        run: handleRecalc,
+      };
+    }
     if (root !== "runs") {
       return undefined;
     }
@@ -886,7 +953,9 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
         return;
       }
       const routeDeadlineMs =
-        handlerProcessingBudgetMs + (route.mayWaitForAdmission === true ? MAX_ADMISSION_WAIT_MS : 0);
+        handlerProcessingBudgetMs +
+        (route.mayWaitForAdmission === true ? MAX_ADMISSION_WAIT_MS : 0) +
+        (route.extraProcessingMs ?? 0);
       let body: unknown;
       if (route.maxBodyBytes !== undefined) {
         const declaredBytes = declaredContentLength(req);
@@ -918,14 +987,17 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
           });
           bodyReadDurations.record(now() - readStartedAt);
           // Only the start route reads executionId from the body; action routes take it from the path.
-          const executionId = route.mayWaitForAdmission === true ? executionIdOf(body) : undefined;
+          const executionId = route.name === "runs_start" ? executionIdOf(body) : undefined;
           if (executionId !== undefined) {
             uploadReservation.tag({ executionId });
           }
           // Must clear here, not later: an armed phase timer would destroy the socket before the
           // handler deadline below ever runs on a body-carrying route.
           phaseTimers.clear(req.socket);
-          await withHandlerDeadline(() => Promise.resolve(route.run(res, body)), routeDeadlineMs);
+          await withHandlerDeadline(
+            (cancelled) => Promise.resolve(route.run(res, body, cancelled)),
+            routeDeadlineMs,
+          );
         } finally {
           phaseTimers.clear(req.socket);
           uploadReservation.release();
@@ -933,7 +1005,10 @@ export function startServer(config: ServerConfig, deps: ServerDeps): RunApiServe
         return;
       }
       phaseTimers.clear(req.socket);
-      await withHandlerDeadline(() => Promise.resolve(route.run(res, body)), routeDeadlineMs);
+      await withHandlerDeadline(
+        (cancelled) => Promise.resolve(route.run(res, body, cancelled)),
+        routeDeadlineMs,
+      );
     } catch (error) {
       phaseTimers.clear(req.socket);
       if (error instanceof HandlerDeadlineError) {

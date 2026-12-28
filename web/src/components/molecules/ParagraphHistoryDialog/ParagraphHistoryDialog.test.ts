@@ -145,7 +145,7 @@ describe('ParagraphHistoryDialog', () => {
   })
 
   it('shows the sentence a restore keeps under its version, and none under the others', async () => {
-    const notice = 'Liquidity · Funding still states $415m, which this restore replaced: check it, and edit it by hand if it should change too.'
+    const notice = 'Liquidity · Funding still shows $415m, the figure from before this restore. Please check it.'
     history.versions = [version(3, { kind: 'restore', restoredVersion: 1, figureNotice: notice, current: true }), version(2), version(1, { kind: 'original', by: null })]
     const dialog = await mountDialog()
 

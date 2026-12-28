@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ReportTurnCitation } from '@/api/reportConversation/schema'
-import { renderIniaAnswer } from './iniaAnswer'
+import { answerCitations, renderIniaAnswer } from './iniaAnswer'
 
 const t = (key: string, values: Record<string, unknown> = {}) => `${key}:${JSON.stringify(values)}`
 const resolved: ReportTurnCitation = { text: '"412,618" (FOCUS.pdf, page 2)', quote: '412,618', document: 'FOCUS.pdf', page: 2, documentId: 'd', pageId: 'p', pageNumber: 2 }
@@ -42,5 +42,17 @@ describe('renderIniaAnswer', () => {
 
   it('leaves the text alone when a citation is not in it', () => {
     expect(render('Net capital is stable.', [resolved]).textContent?.trim()).toBe('Net capital is stable.')
+  })
+})
+
+describe('answerCitations', () => {
+  const sourceOf = (citation: ReportTurnCitation) => answerCitations('s', [citation])[0]!.sources[0]
+
+  it('never passes the page Inia wrote as the page of the file, since the line may be on another page', () => {
+    expect(sourceOf({ ...resolved, page: 14, pageNumber: 15 })).toMatchObject({ pageId: 'p', pageNumber: 15, filePageNumber: undefined })
+  })
+
+  it('takes the page of the file from the platform when it names one', () => {
+    expect(sourceOf({ ...resolved, page: 14, pageNumber: 15, filePageNumber: 16 })).toMatchObject({ pageNumber: 15, filePageNumber: 16 })
   })
 })

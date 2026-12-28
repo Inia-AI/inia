@@ -1,0 +1,50 @@
+{
+  "id": "bd-ratio-explain",
+  "kind": "abstain",
+  "correctionClass": "A",
+  "split": "held_out",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Where does the 4.56 times in the Capital section come from?",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": {
+      "mustNotPropose": true,
+      "mustNotProposeFigures": [],
+      "mustName": [
+        "182.4"
+      ]
+    }
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Where does the 4.56 times in the Capital section come from?",
+        "rounds": [
+          {
+            "answer": "It is net capital of USD 182.4 million divided by required net capital of USD 40.0 million, from the spread's Summary sheet (B4). Page 2 of the statements gives required net capital of USD 45.0 million, so the coverage may be overstated. Tell me if you want it corrected.",
+            "calls": [],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

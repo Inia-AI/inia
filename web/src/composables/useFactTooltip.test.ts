@@ -490,7 +490,7 @@ describe('useFactTooltip keyboard access', () => {
       expect(detail!.inia).toBeUndefined()
     })
 
-    it('names the run\'s page when the citation knows no page of the file', () => {
+    it('names the run\'s page, marked as one, when the citation knows no page of the file', () => {
       const fact = mountParagraph([{
         id: 'c0',
         sources: [{ type: 'Document', documentId: 'doc-1', pageId: 'page-3', pageNumber: 3, filePageNumber: 0, documentName: 'Annual Report.pdf', citedText: 'excerpt' }],
@@ -503,7 +503,7 @@ describe('useFactTooltip keyboard access', () => {
       ;(popup().querySelector('.fact-document-link') as HTMLButtonElement).click()
 
       window.removeEventListener(PAGE_PREVIEW_EVENT, listener)
-      expect(detail!.inia?.page).toEqual({ documentId: 'doc-1', documentName: 'Annual Report.pdf', page: 3 })
+      expect(detail!.inia?.page).toEqual({ documentId: 'doc-1', documentName: 'Annual Report.pdf', page: 3, runPage: 3 })
     })
 
     it('keeps Tab and Shift+Tab inside the preview', async () => {

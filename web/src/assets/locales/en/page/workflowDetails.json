@@ -91,6 +91,11 @@
   "subTitle": "Asset Managers",
   "notInExports": "Not in exports",
   "notInExportsHint": "This section shows here but is left out of the Word and Markdown exports",
+  "keptEdit": {
+    "text": "Your edit in {section} is not saved yet. The text you typed is kept.",
+    "go": "Go to your edit",
+    "goFor": "Go to your edit in {section}"
+  },
   "sectionNav": {
     "label": "Report sections",
     "expand": "Expand",
@@ -129,5 +134,12 @@
       "cost": "Cost"
     },
     "close": "Close"
+  },
+  "leave": {
+    "title": "Leave without saving?",
+    "descriptionIn": "Your edit in {sections} is not saved. If you leave the report, the text you typed is lost.",
+    "description": "Your edit is not saved. If you leave the report, the text you typed is lost.",
+    "stay": "Stay on the report",
+    "confirm": "Leave without saving"
   }
 }

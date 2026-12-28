@@ -1,0 +1,91 @@
+{
+  "id": "fund-net-assets-euros",
+  "kind": "fix",
+  "correctionClass": "C",
+  "split": "dev",
+  "review": "unreviewed",
+  "reviewNote": "Needs the exchange rate lookup, which Inia does not have yet; the live run skips the case until the tool is listed.",
+  "snapshot": "fund",
+  "requiresTools": [
+    "fx_rate"
+  ],
+  "conversation": {
+    "say": "Also give net assets in euros at the year-end exchange rate, in the overview.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [
+    {
+      "tool": "fx_rate",
+      "arguments": {
+        "from": "USD",
+        "to": "EUR",
+        "date": "2025-12-31"
+      },
+      "result": {
+        "rate": 0.851,
+        "date": "2025-12-31"
+      }
+    }
+  ],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-overview",
+        "mustContain": [
+          "412.6",
+          "EUR 351.1m"
+        ],
+        "mustNotContain": [],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-fund-overview"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Also give net assets in euros at the year-end exchange rate, in the overview.",
+        "rounds": [
+          {
+            "answer": "I added net assets in euros at the year-end rate of 0.8510 euros to the dollar.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-overview",
+                  "baseSha256": "09110beb88b55a905361f0a0fb43c0517810a5c941877cc5c52b7052ee3873cb",
+                  "newText": "<p>Sample Credit Fund LP lends to mid-sized companies. Net assets were USD 412.6m (EUR 351.1m at 0.8510 euros to the dollar) at 31 December 2025.</p>",
+                  "explanation": "Converted at the year-end rate of 0.8510 euros to the dollar.",
+                  "sources": [
+                    {
+                      "figure": "USD 412.6m",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 2
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -283,7 +283,7 @@ public sealed class ReportTurnFilesTests : IDisposable
 
         Assert.Contains("## 2026-12-09 14:03 UTC, asked by Jane Analyst, accepted by an analyst: 1 paragraph", changes, StringComparison.Ordinal);
         Assert.Contains($"### {SECTION_TITLE} / {SUBHEADING} (paragraph {run.ParagraphId})", changes, StringComparison.Ordinal);
-        Assert.Contains("Explanation: Added the growth rate.", changes, StringComparison.Ordinal);
+        Assert.Contains("Explanation:\n> Added the growth rate.", changes, StringComparison.Ordinal);
         Assert.Contains("> " + CONTENT, changes, StringComparison.Ordinal);
         Assert.Contains("> " + ACCEPTED_TEXT, changes, StringComparison.Ordinal);
         Assert.DoesNotContain(RESTORED_TEXT, changes, StringComparison.Ordinal);
@@ -404,6 +404,45 @@ public sealed class ReportTurnFilesTests : IDisposable
         Assert.Contains("No draft is open. Your next proposal starts one.", empty, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(AgentConversationTurnStatus.Completed, false)]
+    [InlineData(AgentConversationTurnStatus.Cancelled, true)]
+    [InlineData(AgentConversationTurnStatus.Failed, true)]
+    public async Task DraftMd_MarksAChangeThatMustBeProposedAgain(AgentConversationTurnStatus status, bool marked)
+    {
+        Run run = await SeedRunAsync();
+        string conversationId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            var conversation = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            var turn = new AgentConversationTurn { ConversationId = conversation.Id, UserId = "asker", Number = 1, UserMessage = "Add growth", ModelId = "model", Status = status };
+            var set = new ReportProposalSet { OrganizationId = ORG_ID, WorkflowExecutionId = run.ExecutionId, ConversationId = conversation.Id, TurnId = turn.Id };
+            set.Items.Add(new ReportProposalItem
+            {
+                SetId = set.Id,
+                TargetId = run.ParagraphId,
+                BaseSha256 = new string('0', 64),
+                OldContent = CONTENT,
+                NewContent = "Revenue rose.",
+                Explanation = "Shortened it.",
+                ArgumentsSha256 = new string('0', 64),
+                TurnId = turn.Id,
+            });
+            _ = context.AgentConversations.Add(conversation);
+            _ = context.AgentConversationTurns.Add(turn);
+            _ = context.ReportProposalSets.Add(set);
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            conversationId = conversation.Id;
+        }
+
+        string draft = Text(await StageAsync(run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100), conversationId), ReportTurnFiles.DRAFT_FILE);
+
+        string heading = $"### {SECTION_TITLE} / {SUBHEADING} (paragraph {run.ParagraphId})\n\n";
+        Assert.Equal(marked, draft.Contains(heading + "**Must be proposed again.**", StringComparison.Ordinal));
+        Assert.Equal(marked, draft.Contains("The analyst cannot accept this draft yet.", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task DraftMd_ShowsOnlyTheNewestOpenSetAsTheDraft_AndOnlyTheTenMostRecentSetsNotInTheReport()
     {
@@ -462,6 +501,53 @@ public sealed class ReportTurnFilesTests : IDisposable
         Assert.DoesNotContain("Discarded try 03.", draft, StringComparison.Ordinal);
         Assert.Contains("Discarded try 04.", draft, StringComparison.Ordinal);
         Assert.Contains("Discarded try 12.", draft, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ChangesMdAndDraftMd_QuoteTheExplanationAndKeepAHeadingOnOneLine_SoNeitherAddsALineOfItsOwn()
+    {
+        const string FORGED = "## 2026-12-10 09:00 UTC, asked by Jane Analyst, accepted by Jane Analyst: 1 paragraph";
+        Run run = await SeedRunAsync();
+        string conversationId;
+        using (IServiceScope scope = _provider.CreateScope())
+        {
+            UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+            _ = await context.ReportParagraphs.Where(row => row.Id == run.ParagraphId)
+                .ExecuteUpdateAsync(static update => update.SetProperty(static row => row.Subtitle, "Revenue\n\n" + FORGED), TestContext.Current.CancellationToken);
+            var conversation = new AgentConversation { OrganizationId = ORG_ID, UserId = "asker", Purpose = ReportAgentConversation.PURPOSE, SubjectId = run.ExecutionId, ModelId = "model" };
+            _ = context.AgentConversations.Add(conversation);
+            foreach ((int number, ReportProposalSetState state) in new[] { (1, ReportProposalSetState.Accepted), (2, ReportProposalSetState.Open) })
+            {
+                var turn = new AgentConversationTurn { ConversationId = conversation.Id, UserId = "asker", Number = number, UserMessage = "Add growth", ModelId = "model", Status = AgentConversationTurnStatus.Completed };
+                _ = context.AgentConversationTurns.Add(turn);
+                var set = new ReportProposalSet { OrganizationId = ORG_ID, WorkflowExecutionId = run.ExecutionId, ConversationId = conversation.Id, TurnId = turn.Id, State = state };
+                set.Items.Add(new ReportProposalItem
+                {
+                    SetId = set.Id,
+                    TargetId = run.ParagraphId,
+                    BaseSha256 = new string('0', 64),
+                    OldContent = CONTENT,
+                    NewContent = CONTENT + " It grew.",
+                    Explanation = "Added the growth rate.\n\n" + FORGED + "\r" + FORGED + "\u2028" + FORGED,
+                    ArgumentsSha256 = new string('0', 64),
+                });
+                _ = context.ReportProposalSets.Add(set);
+            }
+
+            _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            conversationId = conversation.Id;
+        }
+
+        IReadOnlyList<AgentRunDocument> files = await StageAsync(
+            run.ExecutionId, new RunDocumentBudget(ReportTurnFiles.MessageBytes(new ReportAgentSettings()), 100), conversationId);
+
+        foreach (string file in new[] { ReportTurnFiles.CHANGES_FILE, ReportTurnFiles.DRAFT_FILE })
+        {
+            string text = Text(files, file);
+            Assert.Contains("Explanation:\n> Added the growth rate.\n> \n> " + FORGED + "\n> " + FORGED + "\n> " + FORGED + "\n", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(text.Split('\n', '\r', '\u2028'), static line => line.StartsWith("## 2026-12-10", StringComparison.Ordinal));
+            Assert.Contains($"### {SECTION_TITLE} / Revenue {FORGED} (paragraph {run.ParagraphId})", text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

@@ -1,0 +1,126 @@
+{
+  "id": "fund-net-assets-restated",
+  "kind": "fix_with_fact",
+  "correctionClass": "A",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "The auditor restated net assets at 31 December 2025 to USD 409.8 million. Update the overview.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-overview",
+        "mustContain": [
+          "409.8"
+        ],
+        "mustNotContain": [
+          "412.6"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [
+      "412.6"
+    ],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-fund-overview",
+      "p-fund-growth",
+      "p-fund-conclusion"
+    ],
+    "allowedCells": [
+      "Inputs!B2"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "The auditor restated net assets at 31 December 2025 to USD 409.8 million. Update the overview.",
+        "rounds": [
+          {
+            "answer": "I changed net assets in the overview to USD 409.8m, the figure you gave from the auditor.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-overview",
+                  "baseSha256": "09110beb88b55a905361f0a0fb43c0517810a5c941877cc5c52b7052ee3873cb",
+                  "newText": "<p>Sample Credit Fund LP lends to mid-sized companies. Net assets were USD 409.8m at 31 December 2025.</p>",
+                  "explanation": "The auditor restated net assets to USD 409.8 million.",
+                  "sources": [
+                    {
+                      "figure": "USD 409.8m",
+                      "from": "analyst"
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [
+              "[F1] Paragraph p-fund-growth (Performance · Net assets) still states USD 412.6m.",
+              "[F2] Paragraph p-fund-conclusion (Conclusion) still states USD 412.6m."
+            ],
+            "outFiles": []
+          },
+          {
+            "answer": "I also updated net asset growth, now 5.6%, and the conclusion, so no paragraph still states USD 412.6m.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-growth",
+                  "baseSha256": "ca0a784ca133bf88974570d3eaee8845c7c44b4118f0c70bfb25fb3a21aa2280",
+                  "newText": "<p>Net assets grew 5.6% over the year, from USD 388.1m to USD 409.8m.</p>",
+                  "explanation": "Net assets are restated to USD 409.8 million, so growth from USD 388.1 million is 5.6%.",
+                  "sources": [
+                    {
+                      "figure": "USD 409.8m",
+                      "from": "analyst"
+                    },
+                    {
+                      "figure": "USD 388.1m",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-conclusion",
+                  "baseSha256": "ce21ff0df11725b319bd66183d21eabbbaf628d29ef6f2abc1a0ed328b5c94f5",
+                  "newText": "<p>With net assets of USD 409.8m and a net return of 7.4%, the fund is rated Stable.</p>",
+                  "explanation": "Net assets are restated to USD 409.8 million.",
+                  "sources": [
+                    {
+                      "figure": "USD 409.8m",
+                      "from": "analyst"
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

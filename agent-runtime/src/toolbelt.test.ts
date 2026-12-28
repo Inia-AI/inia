@@ -23,6 +23,7 @@ import {
 } from "./libreoffice-pool.js";
 import { createNarrower } from "./narrow.js";
 import { biasOomScoreAdj } from "./oom.js";
+import { RECALC_MAX_WORKBOOK_BYTES } from "./recalc.js";
 import { buildQueryOptions, RUN_GIT_IDENTITY_ENV } from "./run-report.js";
 import { SANDBOX_PROBE_BWRAP_ARGV, SDK_BWRAP_ARGV_PREFIX, SDK_BWRAP_ARGV_SUFFIX } from "./sandbox-probe.js";
 import { privilegeDropArgs, runAsUid } from "./setpriv.js";
@@ -491,6 +492,7 @@ describe("image permissions", () => {
     expect(lok).toContain(`\nPOOL_ENV = "${LIBREOFFICE_SLOTS_ENV_VAR}"\n`);
     expect(lok).toContain(`\nSLOT_PREFIX = "${LIBREOFFICE_SLOT_PREFIX}"\n`);
     expect(lok).toContain(`\nRETRY_SLOTS = ${LIBREOFFICE_RETRY_SLOTS}\n`);
+    expect(lok).toContain(`\nMAX_PACKAGE_MB = ${RECALC_MAX_WORKBOOK_BYTES / BYTES_PER_MIB}\n`);
   });
 
   it("lets a process bias itself toward the OOM killer, which the run child does at entry", () => {
@@ -569,6 +571,9 @@ const RECALC_WORKBOOK_FIXTURE = fileURLToPath(new URL("toolbelt-recalc.fixture.x
 
 const RECALC_MACRO_WORKBOOK_FIXTURE = fileURLToPath(new URL("toolbelt-recalc.fixture.xlsm", import.meta.url));
 
+const RECALC_SPREAD_FIXTURE = fileURLToPath(new URL("toolbelt-recalc-spread.fixture.xlsx", import.meta.url));
+const RECALC_READS_FIXTURE = fileURLToPath(new URL("toolbelt-recalc-reads.fixture.xlsx", import.meta.url));
+
 const RECALC_NO_VALUES_FIXTURE = fileURLToPath(
   new URL("toolbelt-recalc-novalues.fixture.xlsx", import.meta.url),
 );
@@ -581,6 +586,11 @@ const MACRO_MARKER_PATH = "/tmp/macro-ran.marker";
 const INPUT_CELL_B1 = '<c r="B1"><v>2</v></c>';
 
 const EDITED_CELL_B1 = '<c r="B1"><v>5</v></c>';
+
+// D4 reads NOW() through D3; as a rating aged by the date, it scores B1 while the date is set.
+const NOW_FED_CELL_D4 = '<c r="D4"><f>D3+1</f><v>46001.5</v></c>';
+
+const AGED_RATING_D4 = '<c r="D4"><f>IF(D3&gt;0,B1*10,0)</f><v>20</v></c>';
 
 const SHARED_FORMULA_CHILD_C2 = '<c r="C2"><f t="shared" si="0"/><v>30</v></c>';
 
@@ -693,12 +703,59 @@ const CONSTANT_F3 = '<c r="F3"><v>7</v></c>';
 
 const EMPTY_FORMATTED_F3 = '<c r="F3" s="0"/>';
 
-// Prints one READ line of JSON: the named cells of Sheet1 as openpyxl reads their stored values.
+// The Python program that writes the workbook argv names: one sheet S, whose row elements program puts in `rows`.
+const sheetWriter = (program: readonly string[]): string =>
+  [
+    "import sys, zipfile",
+    "main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'",
+    "rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'",
+    "pkg = 'http://schemas.openxmlformats.org/package/2006/'",
+    "kind = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'",
+    ...program,
+    "with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:",
+    '    z.writestr(\'[Content_Types].xml\', f\'<Types xmlns="{pkg}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="{kind}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{kind}worksheet+xml"/></Types>\')',
+    '    z.writestr(\'_rels/.rels\', f\'<Relationships xmlns="{pkg}relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>\')',
+    '    z.writestr(\'xl/workbook.xml\', f\'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>\')',
+    '    z.writestr(\'xl/_rels/workbook.xml.rels\', f\'<Relationships xmlns="{pkg}relationships"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>\')',
+    "    z.writestr('xl/worksheets/sheet1.xml', f'<worksheet xmlns=\"{main}\"><sheetData>' + ''.join(rows) + '</sheetData></worksheet>')",
+  ].join("\n");
+
+// Writes a workbook of 30,000 rows, each with a rolling sum and a rolling average of the sums, and one
+// result, J1, stored as no engine gives it.
+const ROLLING_SUMS = sheetWriter([
+  "sums = [min(i, 12) for i in range(1, 30001)]",
+  "def row(i):",
+  "    near = sums[max(0, i - 4):i]",
+  "    extra = '<c r=\"H1\"><v>1</v></c><c r=\"J1\"><f>IF(H1&gt;0,1,0)</f><v>7</v></c>' if i == 1 else ''",
+  '    return (f\'<row r="{i}"><c r="A{i}"><v>1</v></c><c r="B{i}"><f>SUM(A{max(1, i - 11)}:A{i})*$H$1</f><v>{sums[i - 1]}</v></c>\'',
+  "            f'<c r=\"C{i}\"><f>AVERAGE(B{max(1, i - 3)}:B{i})</f><v>{sum(near) / len(near)}</v></c>{extra}</row>')",
+  "rows = map(row, range(1, 30001))",
+]);
+
+// E2:E3 is a data table over B1. Its formula E1 counts the breaches in A2, which no engine here can
+// calculate, so every result agrees with the stored one whether or not there is a breach.
+const FED_TABLE = sheetWriter([
+  "rows = [",
+  '    \'<row r="1"><c r="A1"><v>400</v></c><c r="B1"><v>160</v></c><c r="E1"><f>IF(COUNTIF(A2:A2,"Breach")&gt;0,2,1)*B1</f><v>160</v></c></row>\',',
+  '    \'<row r="2"><c r="A2" t="str"><f>_xlfn.NOSUCHFUNCTION(A1)</f><v>OK</v></c><c r="D2"><v>100</v></c><c r="E2"><f t="dataTable" ref="E2:E3" dt2D="0" dtr="0" r1="B1"/><v>100</v></c></row>\',',
+  '    \'<row r="3"><c r="A3"><f>E3*2</f><v>400</v></c><c r="D3"><v>200</v></c><c r="E3"><v>200</v></c></row>\',',
+  "]",
+]);
+
+// A2 stores #N/A where LibreOffice, which lacks its function, gives #NAME?. A3:A6 read it in the ways
+// that turn an error into a result, and A7 reads the edited cell alone.
+const STORED_ERROR = sheetWriter([
+  "readers = [('IF(IFERROR(A2,\"none\")=\"Breach\",2,1)', 1), ('IF(ISERROR(A2),1,2)', 1), ('COUNTIF(A2:A2,\"Breach\")', 0), ('_xlfn.AGGREGATE(3,6,A2:A2)', 0), ('A1*2', 800)]",
+  'rows = [\'<row r="1"><c r="A1"><v>400</v></c></row>\', \'<row r="2"><c r="A2" t="e"><f>_xlfn.NOSUCHFUNCTION(A1)</f><v>#N/A</v></c></row>\']',
+  'rows += [f\'<row r="{i}"><c r="A{i}"><f>{formula}</f><v>{stored}</v></c></row>\' for i, (formula, stored) in enumerate(readers, 3)]',
+]);
+
+// Prints one READ line of JSON: the named cells of the first sheet as openpyxl reads their stored values.
 const READ_CELLS = [
   "import json, sys, warnings",
   "import openpyxl",
   "warnings.simplefilter('ignore')",
-  "sheet = openpyxl.load_workbook(sys.argv[1], data_only=True)['Sheet1']",
+  "sheet = openpyxl.load_workbook(sys.argv[1], data_only=True).worksheets[0]",
   "print('READ ' + json.dumps({ref: sheet[ref].value for ref in sys.argv[2:]}))",
 ].join("\n");
 
@@ -1107,6 +1164,61 @@ describe("toolbelt inside the run sandbox", () => {
   );
 
   it(
+    "always reports a watched formula cell past --limit, and leaves out a watched cell no formula computes",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx edited.xlsx '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json --limit 1 --watch=Sheet1!C3 --watch=Sheet1!B1 > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        const report: unknown = JSON.parse(labelledLine(output, "REPORT"));
+        expect(report).toMatchObject({
+          changed: 6,
+          watched: [
+            {
+              cell: "Sheet1!C3",
+              before: 60,
+              after: 150,
+              stored: 60,
+              formula: "B3*10",
+              format: GENERAL_FORMAT,
+            },
+          ],
+        });
+        expect(report).toHaveProperty("changes", [expect.anything()]);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "reports a watched cell that a volatile function feeds, flagged, with its before and after from the same recalculation",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            `${EDIT} in.xlsx base.xlsx '${NOW_FED_CELL_D4}' '${AGED_RATING_D4}'`,
+            `${EDIT} base.xlsx edited.xlsx '${INPUT_CELL_B1}' '${EDITED_CELL_B1}'`,
+            "xlsx-recalc edited.xlsx --baseline base.xlsx --json r.json --watch=Sheet1!D4 > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        const report: unknown = JSON.parse(labelledLine(output, "REPORT"));
+        expect(report).toMatchObject({
+          watched: [
+            { cell: "Sheet1!D4", before: 20, after: 50, formula: "IF(D3>0,B1*10,0)", volatile: true },
+          ],
+        });
+        expect(report).toHaveProperty("volatile", expect.arrayContaining(["Sheet1!D4"]));
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
     "lists exactly the results an edit moved against a baseline",
     async () => {
       await inRecalcSandbox({ "in.xlsx": RECALC_WORKBOOK_FIXTURE }, async (run) => {
@@ -1122,12 +1234,48 @@ describe("toolbelt inside the run sandbox", () => {
         expect(report).toHaveProperty(
           "changes",
           expect.arrayContaining([
-            { cell: "Sheet1!B3", before: 6, after: 15, format: GENERAL_FORMAT },
-            { cell: "Sheet1!C1", before: 20, after: 50, format: GENERAL_FORMAT },
-            { cell: "Sheet1!C3", before: 60, after: 150, format: GENERAL_FORMAT },
-            { cell: "Sheet1!D1", before: 4, after: 10, format: GENERAL_FORMAT },
-            { cell: "Sheet1!F2", before: 102, after: 105, format: GENERAL_FORMAT },
-            { cell: "Sheet1!H1", before: 102, after: 105, format: GENERAL_FORMAT },
+            { cell: "Sheet1!B3", before: 6, after: 15, stored: 6, formula: "B1*B2", format: GENERAL_FORMAT },
+            {
+              cell: "Sheet1!C1",
+              before: 20,
+              after: 50,
+              stored: 20,
+              formula: "B1*10",
+              format: GENERAL_FORMAT,
+            },
+            {
+              cell: "Sheet1!C3",
+              before: 60,
+              after: 150,
+              stored: 60,
+              formula: "B3*10",
+              format: GENERAL_FORMAT,
+            },
+            {
+              cell: "Sheet1!D1",
+              before: 4,
+              after: 10,
+              stored: 4,
+              formula: "_xlfn.LET(_xlpm.x,B1,_xlpm.x*2)",
+              format: GENERAL_FORMAT,
+            },
+            {
+              cell: "Sheet1!F2",
+              before: 102,
+              after: 105,
+              stored: 102,
+              formula: "B1+100",
+              format: GENERAL_FORMAT,
+            },
+            {
+              cell: "Sheet1!H1",
+              before: 102,
+              after: 105,
+              stored: 102,
+              formula: '_xlfn.XLOOKUP("a",Table1[Key],Table1[Val])',
+              format: GENERAL_FORMAT,
+              clock: "time",
+            },
           ]),
         );
       });
@@ -1911,6 +2059,278 @@ describe("toolbelt inside the run sandbox", () => {
           uncalculated: [{ cell: "Sheet1!F3", value: 0.25, calculated: "#NAME?", format: PERCENT_FORMAT }],
         });
         expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ F3: 0.25 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline lists the volatile results an edit moved, never those the clock moved, and --write-back refreshes them",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_SPREAD_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Spread!B1 500 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back out.xlsx --json r.json --values > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+            `${READ} out.xlsx B4 B5 B6 B13`,
+          ].join(" && "),
+        );
+        const report: unknown = JSON.parse(labelledLine(output, "REPORT"));
+        const volatileChange = (cell: string, before: number, after: number, formula: string) => ({
+          ...change(cell, before, after, formula),
+          clock: "date",
+        });
+        const change = (cell: string, before: number, after: number, formula: string) => ({
+          cell: `Spread!${cell}`,
+          before,
+          after,
+          stored: before,
+          formula,
+          format: GENERAL_FORMAT,
+        });
+        expect(report).toMatchObject({
+          volatileChanged: 3,
+          volatileChanges: [
+            volatileChange("B4", 400, 500, "IF(B3>TODAY(),B1,0)"),
+            volatileChange("B5", 2.5, 3.125, "B4/B2"),
+            volatileChange("B13", 0.25, 0.2, "IF(TODAY()>0,100/B1,0)"),
+          ],
+          changes: [change("E1", 2.5, 3.125, "B1/B2")],
+          values: { Spread: { B15: "TODAY() isn't a call" } },
+        });
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({
+          B4: 500,
+          B5: 3.125,
+          B6: 27000.5,
+          B13: 0.2,
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline reports an error the edit gives a volatile cell",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_SPREAD_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Spread!B1 0 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            'echo "REPORT $(jq -c . r.json)"',
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toMatchObject({
+          newErrors: [{ cell: "Spread!B13", value: "#DIV/0!", format: GENERAL_FORMAT }],
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline names the texts and flags it cannot calculate and the results it cannot confirm, and --write-back leaves them alone",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_SPREAD_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Spread!B1 500 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back out.xlsx --json r.json --watch=Spread!E2 > /dev/null",
+            'echo "REPORT $(jq -c "{uncalculatedCells, uncalculated, unconfirmedCells, unconfirmed, watched}" r.json)"',
+            `${READ} out.xlsx B7 B8 B9 B10 B14 E2 E3 E4`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toEqual({
+          uncalculatedCells: 3,
+          uncalculated: [
+            { cell: "Spread!B7", value: "BB", calculated: "#NAME?", format: GENERAL_FORMAT },
+            { cell: "Spread!B8", value: true, calculated: "#NAME?", format: GENERAL_FORMAT },
+            { cell: "Spread!B14", value: "", calculated: "#NAME?", format: GENERAL_FORMAT },
+          ],
+          unconfirmedCells: 5,
+          unconfirmed: [
+            { cells: "Spread!E2:E4", count: 3, reason: "data_table" },
+            { cells: "Spread!B9", count: 1, reason: "not_reproduced" },
+            { cells: "Spread!B10", count: 1, reason: "random" },
+          ],
+          watched: [],
+        });
+        const stored = narrowReport.asRecord(JSON.parse(labelledLine(output, "READ")), "READ");
+        expect(stored).toMatchObject({ B7: "BB", B8: true, B9: 7, B10: 50, E2: 4, E3: 2.5, E4: 2 });
+        expect(stored["B14"] ?? "").toBe("");
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline names every disagreement the edit may reach, however the formula refers to it",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_READS_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Reads!B1 500 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back out.xlsx --json r.json > /dev/null",
+            `echo "UNCONFIRMED $(jq -c '[.unconfirmed[] | "\\(.cells) \\(.reason)"]' r.json)"`,
+            `echo "MOVED $(jq -c '[(.changes + .volatileChanges)[] | [.cell, .clock]]' r.json)"`,
+            `${READ} out.xlsx D1 D11 D12`,
+          ].join(" && "),
+        );
+        const differs = ["D1", "D13", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"];
+        expect(JSON.parse(labelledLine(output, "UNCONFIRMED"))).toEqual([
+          "Reads!G2:G3 data_table",
+          ...differs.map((cell) => `Reads!${cell} not_reproduced`),
+          ...["D11", "D12", "I5"].map((cell) => `Reads!${cell} random`),
+        ]);
+        expect(JSON.parse(labelledLine(output, "MOVED"))).toEqual([
+          ["Reads!G1", null],
+          ["Reads!D13", "time"],
+        ]);
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ D1: 7, D11: 7, D12: 7 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline --write-back gives an edit that was taken back its original results again",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_SPREAD_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Spread!B1 500 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back first.xlsx > /dev/null",
+            "xlsx-edit first.xlsx back.xlsx --set Spread!B1 400 > /dev/null",
+            "xlsx-recalc back.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            'echo "UNCONFIRMED $(jq -c "[.unconfirmed[].cells]" r.json)"',
+            "xlsx-recalc back.xlsx --baseline in.xlsx --write-back out.xlsx --json w.json --limit 1 --watch=Spread!B5 > /dev/null",
+            'echo "WATCHED $(jq -c "[.unconfirmedCells, .unconfirmed[].cells]" w.json)"',
+            `${READ} out.xlsx B4 B5 B13 E1`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "UNCONFIRMED"))).toEqual([
+          "Spread!B13",
+          "Spread!B4",
+          "Spread!B5",
+          "Spread!E1",
+          "Spread!B10",
+        ]);
+        expect(JSON.parse(labelledLine(output, "WATCHED"))).toEqual([5, "Spread!B5"]);
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ B4: 400, B5: 2.5, B13: 0.25, E1: 2.5 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline finds a result an edit that was taken back left in a workbook that stored none",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_NO_VALUES_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Sheet1!B1 5 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --write-back first.xlsx > /dev/null",
+            "xlsx-edit first.xlsx back.xlsx --set Sheet1!B1 2 > /dev/null",
+            "xlsx-recalc back.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            'echo "UNCONFIRMED $(jq -c "[.unconfirmed[].cells]" r.json)"',
+            "xlsx-recalc back.xlsx --baseline in.xlsx --write-back out.xlsx > /dev/null",
+            `${READ} out.xlsx B3 F2`,
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "UNCONFIRMED"))).toEqual(
+          ["B3", "C1", "C3", "D1", "F2", "H1"].map((cell) => `Sheet1!${cell}`),
+        );
+        expect(JSON.parse(labelledLine(output, "READ"))).toEqual({ B3: 6, F2: 102 });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline names a data table, and what reads it, when a cell it cannot calculate feeds the table",
+    async () => {
+      await inRecalcSandbox({}, async (run) => {
+        const output = await run(
+          [
+            `python3 -I -c "$FED_TABLE" in.xlsx`,
+            "xlsx-edit in.xlsx edited.xlsx --set S!A1 500 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            `echo "UNCONFIRMED $(jq -c '[.unconfirmed[] | "\\(.cells) \\(.reason)"]' r.json)"`,
+          ].join(" && "),
+          { FED_TABLE },
+        );
+        expect(JSON.parse(labelledLine(output, "UNCONFIRMED"))).toEqual([
+          "S!E2:E3 data_table",
+          "S!A3 reads_unconfirmed",
+          "S!E1 reads_unconfirmed",
+        ]);
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline names what reads a cell that stores one error where LibreOffice, lacking its function, gives #NAME?",
+    async () => {
+      await inRecalcSandbox({}, async (run) => {
+        const output = await run(
+          [
+            `python3 -I -c "$STORED_ERROR" in.xlsx`,
+            "xlsx-edit in.xlsx edited.xlsx --set S!A1 900 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            `echo "REPORT $(jq -c '{uncalculated, unconfirmed: [.unconfirmed[] | "\\(.cells) \\(.reason)"]}' r.json)"`,
+          ].join(" && "),
+          { STORED_ERROR },
+        );
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toEqual({
+          uncalculated: [],
+          unconfirmed: ["A3", "A4", "A5", "A6"].map((cell) => `S!${cell} reads_unconfirmed`),
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline traces a disagreement through 60,000 rolling sums in seconds",
+    async () => {
+      await inRecalcSandbox({}, async (run) => {
+        const output = await run(
+          [
+            `python3 -I -c "$ROLLING_SUMS" in.xlsx`,
+            "xlsx-edit in.xlsx edited.xlsx --set S!H1 1.1 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            'echo "REPORT $(jq -c "{changed, unconfirmed, quick: (.totalSeconds < 20)}" r.json)"',
+          ].join(" && "),
+          { ROLLING_SUMS },
+        );
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toEqual({
+          changed: 60_000,
+          unconfirmed: [{ cells: "S!J1", count: 1, reason: "not_reproduced" }],
+          quick: true,
+        });
+      });
+    },
+    SANDBOX_CAPABILITY_TIMEOUT_MS,
+  );
+
+  it(
+    "xlsx-recalc --baseline leaves out a data table and a disagreement the edit does not reach",
+    async () => {
+      await inRecalcSandbox({ "in.xlsx": RECALC_SPREAD_FIXTURE }, async (run) => {
+        const output = await run(
+          [
+            "xlsx-edit in.xlsx edited.xlsx --set Spread!B11 25 > /dev/null",
+            "xlsx-recalc edited.xlsx --baseline in.xlsx --json r.json > /dev/null",
+            'echo "REPORT $(jq -c "{changed, volatileChanges, unconfirmed}" r.json)"',
+          ].join(" && "),
+        );
+        expect(JSON.parse(labelledLine(output, "REPORT"))).toEqual({
+          changed: 1,
+          volatileChanges: [],
+          unconfirmed: [{ cells: "Spread!B10", count: 1, reason: "random" }],
+        });
       });
     },
     SANDBOX_CAPABILITY_TIMEOUT_MS,

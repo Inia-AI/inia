@@ -46,7 +46,7 @@ export const PAIRED_INKS: Record<string, string[]> = {
   '--accent-info': ['--accent-info-light'],
 }
 
-export const GRAPHIC_INKS = ['--presence']
+export const GRAPHIC_INKS = ['--presence', '--excel-icon']
 
 export const GRAPHIC_PAIRS: Record<string, string[]> = {
   '--mark-dot': ['--mark-tile'],
@@ -168,8 +168,17 @@ const loadPalette = () => {
 
 export const themeToken = (name: string, theme: Theme) => loadPalette().tokens[theme].get(name)
 
+const COLOR_MIX = /^color-mix\(\s*in srgb\s*,\s*(.+?)\s+([\d.]+)%\s*,\s*(.+)\)$/
+
+const mixed = (top: Rgba, under: Rgba, share: number): Rgba => composite({ ...top, a: share }, under)
+
 export const resolveColor = (value: string, theme: Theme, depth = 0): Rgba | null => {
   if (depth > 8) return null
+  const mix = value.trim().match(COLOR_MIX)
+  if (mix) {
+    const [top, under] = [resolveColor(mix[1], theme, depth + 1), resolveColor(mix[3], theme, depth + 1)]
+    return top && under ? mixed(top, under, Number(mix[2]) / 100) : null
+  }
   const variable = value.trim().match(VAR_REFERENCE)
   if (variable) {
     const token = themeToken(variable[1], theme)

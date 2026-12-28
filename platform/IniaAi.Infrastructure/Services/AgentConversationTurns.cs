@@ -15,7 +15,8 @@ namespace IniaAi.Infrastructure.Services;
 /// <summary>
 /// The shared conversation turn service. A singleton: the process-wide lock serializes the
 /// numbering, the cap checks, the consumer's admission, starting a new conversation and every dispatch,
-/// and each call opens its own scope for the database. A dispatch claims its turn with a conditional update, so
+/// and each call opens its own scope for the database. A send also holds a database lock of its
+/// purpose and organization (<see cref="UserDataTransactionLock"/>), so the admission holds across hosts. A dispatch claims its turn with a conditional update, so
 /// a second host can never start the same turn twice. It dispatches only the purposes its host
 /// serves (<see cref="AgentConversationHostPurposes"/>).
 /// </summary>
@@ -25,6 +26,13 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
     private const string DEPLOYMENT_CAP = "deployment";
     private const string ORGANIZATION_CAP = "organization";
     private const int FIRST_MESSAGE_MAX_LENGTH = 200;
+    private const string ADMISSION_LOCK_PREFIX = "agent-conversations:";
+
+    /// <summary>
+    /// How long a send waits for the organization's database lock before it is refused as busy. The
+    /// wait holds this host's own lock, so every other send and dispatch of the host waits with it.
+    /// </summary>
+    internal TimeSpan AdmissionLockTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IJobsService _jobs;
@@ -62,98 +70,49 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
         AgentConversationSubmission submission,
         CancellationToken cancellationToken = default)
     {
-        AgentConversationTurn turn;
-        AgentConversation conversation;
-        bool busy;
+        ErrorOr<RecordedTurn> recorded;
 
         await _lock.WaitAsync(cancellationToken);
         try
         {
             using IServiceScope scope = _scopeFactory.CreateScope();
             UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
-            AgentConversationPolicy policy = _policies.Of(submission.Purpose);
 
-            AgentConversation? live = await Reachable(context, submission.OrganizationId, submission.UserId, submission.Purpose)
-                .SingleOrDefaultAsync(row => row.Id == submission.ConversationId && row.EndedAt == null, cancellationToken);
-            if (live is null)
-            {
-                return AgentConversationErrors.NotFound;
-            }
+            // This host's lock keeps its own sends apart; the database's keeps those of every host.
+            recorded = UserDataTransactionLock.IsSupported(context)
+                ? await UserDataTransactionLock.RunAsync(
+                    context,
+                    ADMISSION_LOCK_PREFIX + submission.Purpose + ":" + submission.OrganizationId,
+                    token => AdmitAndRecordAsync(scope, context, submission, token),
+                    cancellationToken,
+                    AdmissionLockTimeout,
+                    () => AgentConversationErrors.Busy)
+                : await AdmitAndRecordAsync(scope, context, submission, cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return AgentConversationErrors.NotFound;
+        }
+        catch (DbUpdateException exception)
+        {
+            _logger.LogWarning(
+                exception,
+                "Recording a turn of conversation {ConversationId} collided with another write",
+                submission.ConversationId);
 
-            conversation = live;
-            IQueryable<AgentConversationTurn> turns = context.Set<AgentConversationTurn>();
-            busy = await turns.Where(InFlight).AnyAsync(row => row.ConversationId == conversation.Id, cancellationToken);
-
-            if (policy.RefusesWhileBusy && await InFlightAbout(context, conversation).AnyAsync(cancellationToken))
-            {
-                return AgentConversationErrors.AlreadyRunning;
-            }
-
-            if (!busy && policy.MaxRunningTurnsPerUser is int userCap
-                && await turns.CountAsync(
-                    row => row.UserId == submission.UserId
-                        && row.DispatchedAt != null
-                        && (row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running)
-                        && row.Conversation!.Purpose == conversation.Purpose,
-                    cancellationToken) >= userCap)
-            {
-                return AgentConversationErrors.TooManyRunning(userCap);
-            }
-
-            ErrorOr<Success> admitted = await scope.ServiceProvider.GetServices<IAgentConversationConsumer>()
-                .First(consumer => consumer.Purpose == submission.Purpose)
-                .AdmitAsync(submission, conversation, cancellationToken);
-            if (admitted.IsError)
-            {
-                return admitted.Errors;
-            }
-
-            int lastNumber = await turns
-                .Where(row => row.ConversationId == conversation.Id)
-                .Select(static row => (int?)row.Number)
-                .MaxAsync(cancellationToken) ?? 0;
-
-            DateTime now = DateTime.UtcNow;
-            conversation.ModelId = submission.ModelId;
-            conversation.LastActivityAt = now;
-
-            turn = new AgentConversationTurn
-            {
-                Id = submission.TurnId ?? Guid.NewGuid().ToString(),
-                ConversationId = conversation.Id,
-                UserId = submission.UserId,
-                Number = lastNumber + 1,
-                UserMessage = submission.Message,
-                ModelId = submission.ModelId,
-                ContextRef = submission.ContextRef,
-                CreatedAt = now,
-            };
-            _ = context.Set<AgentConversationTurn>().Add(turn);
-
-            try
-            {
-                _ = await context.SaveChangesAsync(cancellationToken);
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                return AgentConversationErrors.NotFound;
-            }
-            catch (DbUpdateException exception)
-            {
-                _logger.LogWarning(
-                    exception,
-                    "Recording turn {Number} of conversation {ConversationId} collided with another write",
-                    turn.Number,
-                    conversation.Id);
-
-                return AgentConversationErrors.Busy;
-            }
+            return AgentConversationErrors.Busy;
         }
         finally
         {
             _ = _lock.Release();
         }
 
+        if (recorded.IsError)
+        {
+            return recorded.Errors;
+        }
+
+        (AgentConversation conversation, AgentConversationTurn turn, bool busy) = recorded.Value;
         _events.Publish(AgentConversationLedger.Change(conversation, turn));
         if (!busy)
         {
@@ -162,6 +121,82 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
 
         return await ReadTurnAsync(turn.Id) ?? turn;
     }
+
+    /// <summary>
+    /// Checks the busy refusal, the running cap and the consumer's admission, then records the turn.
+    /// The caller holds the organization's lock, so what the checks counted still holds when the
+    /// turn is written. A retry of the transaction runs it again from the start.
+    /// </summary>
+    private async Task<ErrorOr<RecordedTurn>> AdmitAndRecordAsync(
+        IServiceScope scope,
+        UserDataDbContext context,
+        AgentConversationSubmission submission,
+        CancellationToken cancellationToken)
+    {
+        context.ChangeTracker.Clear();
+        AgentConversationPolicy policy = _policies.Of(submission.Purpose);
+        AgentConversation? live = await Reachable(context, submission.OrganizationId, submission.UserId, submission.Purpose)
+            .SingleOrDefaultAsync(row => row.Id == submission.ConversationId && row.EndedAt == null, cancellationToken);
+        if (live is null)
+        {
+            return AgentConversationErrors.NotFound;
+        }
+
+        AgentConversation conversation = live;
+        IQueryable<AgentConversationTurn> turns = context.Set<AgentConversationTurn>();
+        bool busy = await turns.Where(InFlight).AnyAsync(row => row.ConversationId == conversation.Id, cancellationToken);
+
+        if (policy.RefusesWhileBusy && await InFlightAbout(context, conversation).AnyAsync(cancellationToken))
+        {
+            return AgentConversationErrors.AlreadyRunning;
+        }
+
+        if (!busy && policy.MaxRunningTurnsPerUser is int userCap
+            && await turns.CountAsync(
+                row => row.UserId == submission.UserId
+                    && row.DispatchedAt != null
+                    && (row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running)
+                    && row.Conversation!.Purpose == conversation.Purpose,
+                cancellationToken) >= userCap)
+        {
+            return AgentConversationErrors.TooManyRunning(userCap);
+        }
+
+        ErrorOr<Success> admitted = await scope.ServiceProvider.GetServices<IAgentConversationConsumer>()
+            .First(consumer => consumer.Purpose == submission.Purpose)
+            .AdmitAsync(submission, conversation, cancellationToken);
+        if (admitted.IsError)
+        {
+            return admitted.Errors;
+        }
+
+        int lastNumber = await turns
+            .Where(row => row.ConversationId == conversation.Id)
+            .Select(static row => (int?)row.Number)
+            .MaxAsync(cancellationToken) ?? 0;
+
+        DateTime now = DateTime.UtcNow;
+        conversation.ModelId = submission.ModelId;
+        conversation.LastActivityAt = now;
+
+        var turn = new AgentConversationTurn
+        {
+            Id = submission.TurnId ?? Guid.NewGuid().ToString(),
+            ConversationId = conversation.Id,
+            UserId = submission.UserId,
+            Number = lastNumber + 1,
+            UserMessage = submission.Message,
+            ModelId = submission.ModelId,
+            ContextRef = submission.ContextRef,
+            CreatedAt = now,
+        };
+        _ = context.Set<AgentConversationTurn>().Add(turn);
+        _ = await context.SaveChangesAsync(cancellationToken);
+
+        return new RecordedTurn(conversation, turn, busy);
+    }
+
+    private sealed record RecordedTurn(AgentConversation Conversation, AgentConversationTurn Turn, bool Busy);
 
     public async Task<IReadOnlyList<AgentConversationSummary>> ListAsync(AgentConversationScope scope, CancellationToken cancellationToken = default)
     {
@@ -313,8 +348,16 @@ public sealed class AgentConversationTurns : IAgentConversationTurns, IDisposabl
             return Result.Success;
         }
 
+        // Read again now that the stop is written: a run recorded since is this call's to cancel, and
+        // the host that runs the turn cancels one it records later.
+        turn = await context.Set<AgentConversationTurn>().AsNoTracking().SingleOrDefaultAsync(row => row.Id == turn.Id, cancellationToken);
+        if (turn is null || !turn.Status.IsInFlight() || turn.RunExecutionId is null)
+        {
+            return Result.Success;
+        }
+
         IAgentRunExecutor? executor = scope.ServiceProvider.GetService<IAgentRunExecutor>();
-        if (turn.RunExecutionId is null || executor is null)
+        if (executor is null)
         {
             return AgentConversationErrors.StartingElsewhere;
         }

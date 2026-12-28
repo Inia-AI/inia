@@ -111,6 +111,7 @@ writes this list, and CI fails when it is out of date or a licence is outside th
 | @rolldown/binding-linux-x64-gnu | MIT |
 | @rolldown/binding-linux-x64-musl | MIT |
 | @rolldown/binding-openharmony-arm64 | MIT |
+| @rolldown/binding-wasm32-wasi | MIT |
 | @rolldown/binding-win32-arm64-msvc | MIT |
 | @rolldown/binding-win32-x64-msvc | MIT |
 | @rolldown/pluginutils | MIT |
@@ -381,6 +382,7 @@ writes this list, and CI fails when it is out of date or a licence is outside th
 | ms | MIT |
 | muggle-string | MIT |
 | nanoid | MIT |
+| napi-windows-process-start-time | MIT |
 | natural-compare | MIT |
 | nopt | ISC |
 | npm-normalize-package-bin | ISC |

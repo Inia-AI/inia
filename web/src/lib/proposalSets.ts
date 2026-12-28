@@ -1,4 +1,4 @@
-import type { InjectionKey } from 'vue'
+import type { InjectionKey, Ref } from 'vue'
 import {
   isTurnInFlight,
   type ReportProposalItem,
@@ -35,6 +35,9 @@ export interface ChangeStep {
   visited: boolean
 }
 
+/** Why the report on screen does not show changes of an open set: it is being read again, that read failed, or it still differs. */
+export type UnreadState = 'reading' | 'failed' | 'differs'
+
 export interface IniaReview {
   executionId: string
   conversationId: () => string | null
@@ -42,12 +45,12 @@ export interface IniaReview {
   entryOf: (setId: string) => ProposalSetEntry | null
   currentContentOf: (paragraphId: string) => string | null
   goToParagraph: (paragraphId: string) => void
+  /** The change whose reason is open in the card. The page keeps it, because on a phone the card leaves the page while the report shows. */
+  openChange?: Ref<string | null>
   draft: () => ProposalSetEntry | null
-  reviewDraft: () => void
-  changeStep: () => ChangeStep | null
-  stepChange: (by: number) => void
   changeView: () => ChangeView
-  setChangeView: (view: ChangeView) => void
+  unreadOf: (setId: string) => UnreadState | null
+  readAgain: () => Promise<unknown>
 }
 
 export const INIA_REVIEW_KEY = Symbol('iniaReview') as InjectionKey<IniaReview>
@@ -101,8 +104,8 @@ export function paragraphChangesOf(
     const live = isReviewable(entry) || entry.set.state === 'stale'
     for (const item of live ? paragraphItems(entry.set) : []) {
       const moved = hasMoved(item, currentContentOf(item.paragraphId))
-      if (isReviewable(entry) && !moved) {
-        changes.set(item.paragraphId, { item, entry, state: 'open' })
+      if (isReviewable(entry)) {
+        if (!moved) changes.set(item.paragraphId, { item, entry, state: 'open' })
       } else if (moved && changes.get(item.paragraphId)?.state !== 'open') {
         changes.set(item.paragraphId, { item, entry, state: 'stale' })
       }
@@ -110,6 +113,22 @@ export function paragraphChangesOf(
   }
   return changes
 }
+
+export interface UnreadParagraph {
+  key: string
+  setId: string
+}
+
+// The platform closes a set as stale when a paragraph under it changes, so an open set whose paragraph differs from the
+// report on screen was made on text this page has not read yet.
+export const unreadParagraphsOf = (entries: Iterable<ProposalSetEntry>, currentContentOf: (paragraphId: string) => string | null): UnreadParagraph[] =>
+  [...entries]
+    .filter(isReviewable)
+    .flatMap(({ set }) =>
+      paragraphItems(set)
+        .filter(item => hasMoved(item, currentContentOf(item.paragraphId)))
+        .map(item => ({ key: `${set.id}:${set.version}:${item.paragraphId}`, setId: set.id })),
+    )
 
 export function openChangesInReportOrder(sections: readonly ReportSection[], changes: ReadonlyMap<string, ParagraphChange>): string[] {
   return sections.flatMap(section =>

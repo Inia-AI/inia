@@ -13,10 +13,23 @@ and nothing in the fixtures comes from a real workbook. Run it from the reposito
                                          validation, a drawing with one shape, customXml/item1.xml and
                                          a calcChain.xml
   toolbelt-recalc-novalues.fixture.xlsx  the .xlsx with no stored formula result and fullCalcOnLoad="1"
+  toolbelt-recalc-spread.fixture.xlsx    a small debt spread with results a recalculation cannot simply
+                                         confirm: chains that read TODAY() and NOW(), a rating, a flag
+                                         and an empty text from a function LibreOffice lacks, a score
+                                         stored as LibreOffice does not give it, RAND, and a what-if data table;
+                                         INIA_OUTCOME_ names mark the leverage, the rating and the score
+  toolbelt-recalc-covenant.fixture.xlsx  a covenant status from a function LibreOffice lacks and a rating that
+                                         counts its breaches, so the rating reads BB whether or not the
+                                         status is known, and a leverage TODAY() feeds; INIA_OUTCOME_ names mark
+                                         both
+  toolbelt-recalc-reads.fixture.xlsx     B1 and B2 read through a defined name, INDIRECT, OFFSET, a whole
+                                         column and row, a table's column, a TODAY() cell, a data table and
+                                         another cell, each stored as 7 where a recalculation gives 2; RAND
+                                         and NOW behind defined names
   toolbelt-macro.fixture.ods             one sheet whose document-open event runs a Basic macro that
                                          writes /tmp/macro-ran.marker
 
-Each .xlsx and .xlsm also carries the defined name Choices (Sheet1!$E$2:$E$3) and a second cell
+Each .xlsx and .xlsm but the spread and the covenant also carries the defined name Choices (Sheet1!$E$2:$E$3) and a second cell
 format, 0.0%, that no cell uses.
 """
 
@@ -234,6 +247,136 @@ def workbook_parts(macro_enabled: bool, stored_values: bool) -> list[tuple[str, 
     return parts
 
 
+SPREAD_LACKING = "_xlfn.NOSUCHFUNCTION(B1)"
+SPREAD_ROWS = (
+    ("Debt", "<v>400</v>"),
+    ("EBITDA", "<v>160</v>"),
+    ("Maturity (1 January 2100)", "<v>73051</v>"),
+    ("Debt not yet due", "<f>IF(B3&gt;TODAY(),B1,0)</f><v>400</v>"),
+    ("Leverage", "<f>B4/B2</f><v>2.5</v>"),
+    ("Days to maturity", "<f>B3-NOW()</f><v>27000.5</v>"),
+    ("Rating", f'str:<f>{SPREAD_LACKING}</f><v>BB</v>'),
+    ("Investment grade", f'b:<f>{SPREAD_LACKING}</f><v>1</v>'),
+    # Stored as no engine gives it. IFERROR around a missing function would do the same, but
+    # LibreOffice answers that differently on ARM and x86.
+    ("Score", "<f>IF(B1&gt;0,1,0)</f><v>7</v>"),
+    ("Simulated loss", "<f>RAND()*B1</f><v>50</v>"),
+    ("Interest", "<v>20</v>"),
+    ("Interest cover", "<f>B2/B11</f><v>8</v>"),
+    ("Yield while open", "<f>IF(TODAY()&gt;0,100/B1,0)</f><v>0.25</v>"),
+    ("Override", f'str:<f>{SPREAD_LACKING}</f><v></v>'),
+    ("Note", "str:<f>IF(B2&gt;0,\"TODAY() isn't a call\",\"\")</f><v>TODAY() isn't a call</v>"),
+)
+# Leverage for three levels of EBITDA: E2:E4 are one data table, whose formula only E2 carries.
+SPREAD_TABLE = {
+    1: "<c r=\"E1\"><f>B1/B2</f><v>2.5</v></c>",
+    2: '<c r="D2"><v>100</v></c><c r="E2"><f t="dataTable" ref="E2:E4" dt2D="0" dtr="0" r1="B2"/><v>4</v></c>',
+    3: '<c r="D3"><v>160</v></c><c r="E3"><v>2.5</v></c>',
+    4: '<c r="D4"><v>200</v></c><c r="E4"><v>2</v></c>',
+}
+SPREAD_OUTCOMES = {"Leverage": "B5", "Rating": "B7", "Score": "B9"}
+COVENANT_ROWS = (
+    ("Debt", "<v>400</v>"),
+    ("Covenant status", f'str:<f>{SPREAD_LACKING}</f><v>OK</v>'),
+    ("Rating", 'str:<f>IF(COUNTIF(B2:B2,"Breach")&gt;0,"B","BB")</f><v>BB</v>'),
+    ("Interest", "<v>20</v>"),
+    ("EBITDA", "<v>160</v>"),
+    ("Leverage today", "<f>IF(TODAY()&gt;0,B1/B5,0)</f><v>2.5</v>"),
+)
+COVENANT_OUTCOMES = {"Rating": "B3", "Leverage": "B6"}
+
+
+def labelled_sheet(labelled: tuple[tuple[str, str], ...], beside: dict[int, str]) -> str:
+    rows = ""
+    for row, (label, content) in enumerate(labelled, start=1):
+        kind, separator, body = content.partition(":<")
+        typed = f' t="{kind}"><{body}' if separator else f">{content}"
+        rows += (
+            f'<row r="{row}"><c r="A{row}" t="inlineStr"><is><t>{label}</t></is></c>'
+            f'<c r="B{row}"{typed}</c>{beside.get(row, "")}</row>'
+        )
+    return f'{DECL}<worksheet xmlns="{MAIN}"><dimension ref="A1:E{len(labelled)}"/><sheetData>{rows}</sheetData></worksheet>'
+
+
+def labelled_parts(name: str, outcomes: dict[str, str], sheet_xml: str) -> list[tuple[str, bytes | str]]:
+    names = "".join(
+        f'<definedName name="INIA_OUTCOME_{label}">{name}!$B${ref[1:]}</definedName>'
+        for label, ref in outcomes.items()
+    )
+    package = dict(workbook_parts(macro_enabled=False, stored_values=True))
+    return [
+        ("[Content_Types].xml", re.sub(r'<Override PartName="/xl/(tables|sharedStrings)[^>]*/>', "", str(package["[Content_Types].xml"]))),
+        ("_rels/.rels", ROOT_RELS),
+        (
+            "xl/workbook.xml",
+            f'{DECL}<workbook xmlns="{MAIN}" xmlns:r="{REL}"><sheets><sheet name="{name}" sheetId="1" r:id="rId1"/></sheets>'
+            f'<definedNames>{names}</definedNames><calcPr calcId="191029"/></workbook>',
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            f'{DECL}<Relationships xmlns="{PKG_REL}">'
+            f'<Relationship Id="rId1" Type="{REL}/worksheet" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{REL}/styles" Target="styles.xml"/></Relationships>',
+        ),
+        ("xl/worksheets/sheet1.xml", sheet_xml),
+        ("xl/styles.xml", STYLES),
+    ]
+
+
+# Column D counts the numbers in B1:B2 (G2:G3 for the data table), so no edit of B1 moves a result.
+READS = (
+    'COUNT(Figures)',
+    'COUNT(INDIRECT("B1:B2"))',
+    'COUNT(OFFSET(B2,-1,0,2,1))',
+    'COUNT(B:B)',
+    'COUNT(1:1)',
+    'COUNT(Table1[Figure])',
+    'IF(TODAY()&gt;0,COUNT(B1:B2),0)',
+    'COUNT(G2:G3)',
+    'D1',
+    'COUNT(K1:K2)',
+    'Simulated',
+    'SUM(I:I)',
+    'Moment*B1',
+)
+READS_CELLS = {
+    1: '<c r="A1" t="inlineStr"><is><t>Figure</t></is></c><c r="B1"><v>400</v></c>',
+    2: '<c r="A2"><v>5</v></c><c r="B2"><v>160</v></c>',
+    3: '<c r="A3"><v>6</v></c>',
+}
+READS_TABLE = {
+    1: '<c r="G1"><f>B1/B2</f><v>2.5</v></c><c r="K1"><v>1</v></c>',
+    2: '<c r="F2"><v>100</v></c><c r="G2"><f t="dataTable" ref="G2:G3" dt2D="0" dtr="0" r1="B2"/><v>4</v></c><c r="K2"><v>1</v></c>',
+    3: '<c r="F3"><v>160</v></c><c r="G3"><v>2.5</v></c>',
+    5: '<c r="I5"><f>RAND()</f><v>0.5</v></c>',
+}
+READS_NAMES = {"Figures": "Reads!$B$1:$B$2", "Simulated": "RAND()", "Moment": "NOW()"}
+
+
+def reads_parts() -> list[tuple[str, bytes | str]]:
+    package = dict(workbook_parts(macro_enabled=False, stored_values=True))
+    names = "".join(f'<definedName name="{name}">{text}</definedName>' for name, text in sorted(READS_NAMES.items()))
+    rows = "".join(
+        f'<row r="{row}">{READS_CELLS.get(row, "")}<c r="D{row}"><f>{formula}</f><v>7</v></c>{READS_TABLE.get(row, "")}</row>'
+        for row, formula in enumerate(READS, start=1)
+    )
+    table = (
+        f'{DECL}<table xmlns="{MAIN}" id="1" name="Table1" displayName="Table1" ref="A1:A3" totalsRowShown="0">'
+        '<autoFilter ref="A1:A3"/><tableColumns count="1"><tableColumn id="1" name="Figure"/></tableColumns></table>'
+    )
+    replaced = {
+        "xl/workbook.xml": re.sub(
+            r"<sheets>.*</definedNames>",
+            f'<sheets><sheet name="Reads" sheetId="1" r:id="rId1"/></sheets><definedNames>{names}</definedNames>',
+            str(package["xl/workbook.xml"]),
+        ),
+        "xl/worksheets/sheet1.xml": f'{DECL}<worksheet xmlns="{MAIN}" xmlns:r="{REL}"><sheetData>{rows}</sheetData>'
+        '<tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>',
+        "xl/tables/table1.xml": table,
+    }
+    return [(name, replaced.get(name, data)) for name, data in package.items()]
+
+
 MACRO_MARKER = "/tmp/macro-ran.marker"
 ODS_MANIFEST = (
     f"{DECL}"
@@ -290,6 +433,15 @@ def main() -> None:
     write_package(
         out / "toolbelt-recalc-novalues.fixture.xlsx", workbook_parts(macro_enabled=False, stored_values=False)
     )
+    write_package(
+        out / "toolbelt-recalc-spread.fixture.xlsx",
+        labelled_parts("Spread", SPREAD_OUTCOMES, labelled_sheet(SPREAD_ROWS, SPREAD_TABLE)),
+    )
+    write_package(
+        out / "toolbelt-recalc-covenant.fixture.xlsx",
+        labelled_parts("Covenant", COVENANT_OUTCOMES, labelled_sheet(COVENANT_ROWS, {})),
+    )
+    write_package(out / "toolbelt-recalc-reads.fixture.xlsx", reads_parts())
     write_package(
         out / "toolbelt-macro.fixture.ods",
         [

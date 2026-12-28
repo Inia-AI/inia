@@ -19,6 +19,7 @@ using IniaAi.Domain.Entities.Workflows.Enums;
 using IniaAi.Domain.Enums;
 using IniaAi.Domain.Specifications.WorkflowExecutions;
 using IniaAi.Domain.UserData.Interfaces;
+using IniaAi.FileFormats.Excel.CellCheck;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -48,9 +49,24 @@ public sealed class ReportTurnFiles
     private const string CHANGES_INTRO = "Each set below was proposed by Inia and accepted by an analyst, oldest first. The text in report.json already holds every change. A change an analyst later restored is not listed.";
     private const string SET_HEADING = "## {0:yyyy-MM-dd HH:mm} UTC, asked by {1}, accepted by {2}: {3}";
     private const string ITEM_HEADING = "### {0} / {1} (paragraph {2})";
+    private const string WORKBOOK_HEADING = "### Workbook {0} (workbook {1})";
+    private const string CELLS_LABEL = "Cells:";
+    private const string UNCHECKED_CELLS_LABEL = "Cells, with the values the platform last read in a file of yours. These values are unchecked, so check each against what the analyst asked. No file of yours has given a value for a cell that has none here:";
+    private const string MOVED_LABEL = "Results that moved:";
+    private const string CELL_LINE = "- {0}: {1} to {2}";
+    private const string LISTED_CELL_LINE = "- {0}";
+    private const string MORE_MOVED_LINE = "- and {0} more results that moved, not listed here";
+    private const string QUOTING_LABEL = "Paragraphs that quote it: ";
+    private const string NOT_CHECKED = "Not checked yet: the platform checks the file when the message that proposed it answers.";
+    private const string CHECK_FAILED = "The file did not pass the platform's check, so the analyst cannot download it. A new proposal for this workbook replaces this change.";
+    private const string CHECK_PASSED = "The file passed the platform's check.";
+    private const string EMPTY_VALUE = "(empty)";
+    private const string LIST_SEPARATOR = ", ";
     private const string DRAFT_TITLE = "# Your draft in this conversation";
     private const string NO_DRAFT = "No draft is open. Your next proposal starts one.";
-    private const string DRAFT_INTRO = "The analyst has not accepted these changes yet, and report.json does not hold them. The analyst accepts or discards the draft whole. A new proposal for one of these paragraphs replaces its change: start from its After text, and send the paragraph's sha256 from report.json as the base.";
+    private const string DRAFT_INTRO = "The analyst has not accepted these changes yet, and report.json does not hold them. The analyst accepts or discards the draft whole. A new proposal for one of these paragraphs replaces its change: start from its After text, and send the paragraph's sha256 from report.json as the base. To take a paragraph out of the draft, send its Before text. A new proposal for one of these workbooks replaces its change too: edit the staged workbook again, make these changes in it too, and list every cell, these included. When the analyst no longer wants one of them, name its cell in withdrawnCells instead.";
+    private const string DRAFT_BLOCKED = "The analyst cannot accept this draft yet. The message that last proposed the changes marked \"Must be proposed again\" did not finish, so nobody checked them. Propose each of them again, even when its text stays the same, or take the paragraph out of the draft.";
+    private const string PROPOSE_AGAIN = "**Must be proposed again.** The message that proposed this change did not finish.";
     private const string NOT_IN_REPORT_TITLE = "# Your changes that are not in the report";
     private const string NOTHING_LEFT_OUT = "None.";
     private const string NOT_IN_REPORT_INTRO = "You proposed these changes earlier in this conversation, and none of them is in the report. Never answer as if one of them stands. Propose one again only when the analyst asks for it.";
@@ -64,7 +80,7 @@ public sealed class ReportTurnFiles
     private const string AN_ANALYST = "an analyst";
     private const string EMAIL_SIGN = "@";
     private const string BLANK_LINE = "\n\n";
-    private const string EXPLANATION_LABEL = "Explanation: ";
+    private const string EXPLANATION_LABEL = "Explanation:";
     private const string BEFORE_LABEL = "Before:";
     private const string AFTER_LABEL = "After:";
     private const string QUOTE_PREFIX = "> ";
@@ -191,14 +207,13 @@ public sealed class ReportTurnFiles
         _ = text.Append(CHANGES_INTRO).Append(BLANK_LINE);
         foreach (ReportProposalSet set in sets)
         {
-            int count = set.Items.Count(static item => item.Kind == ReportProposalItemKind.Paragraph);
             _ = text.AppendFormat(
                 CultureInfo.InvariantCulture,
                 SET_HEADING,
                 set.DecidedAt ?? set.CreatedAt,
                 NameOf(names, set.Turn?.UserId),
                 NameOf(names, set.DecidedByUserId),
-                ReportProposalSetViews.Summary(count)).Append(BLANK_LINE);
+                ReportProposalSetViews.Summary(set.Items)).Append(BLANK_LINE);
             AppendItems(text, set.Items, places);
         }
 
@@ -223,9 +238,10 @@ public sealed class ReportTurnFiles
                 && set.State != ReportProposalSetState.Accepted)
             .OrderBy(static set => set.CreatedAt)
             .ToListAsync(cancellationToken);
+        _ = sets.RemoveAll(static set => set.State == ReportProposalSetState.Open && !set.Changes.Any());
         Dictionary<string, ProposalPlace> places = sets.Count == 0
             ? []
-            : await ReportProposalSetViews.PlacesAsync(_userData, organizationId, executionId, sets.SelectMany(static set => set.Items), cancellationToken);
+            : await ReportProposalSetViews.PlacesAsync(_userData, organizationId, executionId, sets.SelectMany(static set => set.Changes), cancellationToken);
 
         var text = new StringBuilder(DRAFT_TITLE).Append(BLANK_LINE);
         ReportProposalSet? draft = sets.LastOrDefault(static set => set.State == ReportProposalSetState.Open);
@@ -235,8 +251,15 @@ public sealed class ReportTurnFiles
         }
         else
         {
+            HashSet<string> unfinished = await ReportProposalSetViews.UnfinishedTurnIdsAsync(_userData, [draft], cancellationToken);
+            HashSet<string> blocked = [.. draft.Changes.Where(item => unfinished.Contains(ReportProposalSetViews.WriterOf(item, draft))).Select(static item => item.Id)];
             _ = text.Append(DRAFT_INTRO).Append(BLANK_LINE);
-            AppendItems(text, draft.Items, places);
+            if (blocked.Count > 0)
+            {
+                _ = text.Append(DRAFT_BLOCKED).Append(BLANK_LINE);
+            }
+
+            AppendItems(text, draft.Items, places, blocked);
         }
 
         _ = text.Append(NOT_IN_REPORT_TITLE).Append(BLANK_LINE);
@@ -262,46 +285,133 @@ public sealed class ReportTurnFiles
                 ReportProposalSetState.Open => WAITING_HEADING,
                 _ => STALE_HEADING,
             };
-            int count = set.Items.Count(static item => item.Kind == ReportProposalItemKind.Paragraph);
-            _ = text.AppendFormat(CultureInfo.InvariantCulture, heading, ReportProposalSetViews.Summary(count)).Append(BLANK_LINE);
+            _ = text.AppendFormat(CultureInfo.InvariantCulture, heading, ReportProposalSetViews.Summary(set.Items)).Append(BLANK_LINE);
             AppendItems(text, set.Items, places);
         }
 
         return text.ToString();
     }
 
-    /// <summary>Each item in paragraph id order: where it is, Inia's explanation, and the text before and after.</summary>
-    private static void AppendItems(StringBuilder text, IEnumerable<ReportProposalItem> items, Dictionary<string, ProposalPlace> places)
+    /// <summary>
+    /// Each paragraph item in paragraph id order, with where it is, Inia's explanation, and the text
+    /// before and after; then each workbook item, with its cells and where its check stands. An item
+    /// of <paramref name="blocked"/> says that it must be proposed again.
+    /// </summary>
+    private static void AppendItems(StringBuilder text, IEnumerable<ReportProposalItem> items, Dictionary<string, ProposalPlace> places, HashSet<string>? blocked = null)
     {
-        foreach (ReportProposalItem item in items.OrderBy(static item => item.TargetId, StringComparer.Ordinal))
+        List<ReportProposalItem> all = [.. items.OrderBy(static item => item.TargetId, StringComparer.Ordinal)];
+        foreach (ReportProposalItem item in all.Where(static item => item.Kind == ReportProposalItemKind.Paragraph))
         {
             ProposalPlace? place = places.GetValueOrDefault(item.TargetId);
             _ = text.AppendFormat(
                 CultureInfo.InvariantCulture,
                 ITEM_HEADING,
-                string.IsNullOrWhiteSpace(place?.Section) ? UNNAMED : place.Section,
-                string.IsNullOrWhiteSpace(place?.Subheading) ? UNNAMED : place.Subheading,
+                string.IsNullOrWhiteSpace(place?.Section) ? UNNAMED : ReportPromptText.OneLine(place.Section),
+                string.IsNullOrWhiteSpace(place?.Subheading) ? UNNAMED : ReportPromptText.OneLine(place.Subheading),
                 item.TargetId).Append(BLANK_LINE);
-            _ = text.Append(EXPLANATION_LABEL).Append(item.Explanation).Append(BLANK_LINE);
+            AppendBlocked(text, item, blocked);
+            AppendQuoted(text, EXPLANATION_LABEL, item.Explanation);
             AppendQuoted(text, BEFORE_LABEL, item.OldContent);
             AppendQuoted(text, AFTER_LABEL, item.NewContent);
         }
+
+        foreach (ReportProposalItem item in all.Where(static item => item.Kind == ReportProposalItemKind.Workbook))
+        {
+            AppendWorkbook(text, item, blocked);
+        }
+    }
+
+    private static void AppendBlocked(StringBuilder text, ReportProposalItem item, HashSet<string>? blocked)
+    {
+        if (blocked?.Contains(item.Id) == true)
+        {
+            _ = text.Append(PROPOSE_AGAIN).Append(BLANK_LINE);
+        }
+    }
+
+    /// <summary>A workbook item: its name and id, Inia's explanation, the cells before and after as last read, and the quoting paragraphs.</summary>
+    internal static void AppendWorkbook(StringBuilder text, ReportProposalItem item, HashSet<string>? blocked = null)
+    {
+        ReportWorkbookProposal? proposal = ReportWorkbookProposal.FromJson(item.NewContent);
+        ReportWorkbookCheck? check = proposal?.Check;
+        _ = text.AppendFormat(CultureInfo.InvariantCulture, WORKBOOK_HEADING, ReportPromptText.OneLine(proposal?.WorkbookName ?? UNNAMED), item.TargetId).Append(BLANK_LINE);
+        AppendBlocked(text, item, blocked);
+        AppendQuoted(text, EXPLANATION_LABEL, item.Explanation);
+        bool isUnchecked = check is not { Passed: true } && proposal?.LastReadCells().Count > 0;
+        _ = text.Append(isUnchecked ? UNCHECKED_CELLS_LABEL : CELLS_LABEL).Append('\n');
+        if (check is { Passed: true })
+        {
+            foreach (ChangedCell cell in check.Cells)
+            {
+                AppendCell(text, cell);
+            }
+
+            if (check.MovedResults.Count > 0)
+            {
+                _ = text.Append('\n').Append(MOVED_LABEL).Append('\n');
+                foreach (MovedResult moved in check.MovedResults)
+                {
+                    _ = text.AppendFormat(CultureInfo.InvariantCulture, CELL_LINE, ReportPromptText.OneLine(moved.Cell), ReportPromptText.OneLine(moved.OldValue ?? EMPTY_VALUE), ReportPromptText.OneLine(moved.NewValue ?? EMPTY_VALUE)).Append('\n');
+                }
+
+                if (check.MovedResultCount > check.MovedResults.Count)
+                {
+                    _ = text.AppendFormat(CultureInfo.InvariantCulture, MORE_MOVED_LINE, check.MovedResultCount - check.MovedResults.Count).Append('\n');
+                }
+            }
+        }
+        else
+        {
+            Dictionary<string, ChangedCell> read = (proposal?.LastReadCells() ?? [])
+                .DistinctBy(static cell => ReportWorkbookProposal.CellKey(cell.Cell), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(static cell => ReportWorkbookProposal.CellKey(cell.Cell), StringComparer.OrdinalIgnoreCase);
+            foreach (string cell in proposal?.Cells ?? [])
+            {
+                if (read.TryGetValue(ReportWorkbookProposal.CellKey(cell), out ChangedCell? value))
+                {
+                    AppendCell(text, value);
+                }
+                else
+                {
+                    _ = text.AppendFormat(CultureInfo.InvariantCulture, LISTED_CELL_LINE, ReportPromptText.OneLine(cell)).Append('\n');
+                }
+            }
+        }
+
+        _ = text.Append('\n');
+        if (proposal?.ParagraphIds is { Count: > 0 } quoting)
+        {
+            _ = text.Append(QUOTING_LABEL).Append(string.Join(LIST_SEPARATOR, quoting)).Append(BLANK_LINE);
+        }
+
+        _ = text.Append(check switch
+        {
+            null => NOT_CHECKED,
+            { Passed: true } => CHECK_PASSED,
+            _ => CHECK_FAILED,
+        }).Append(BLANK_LINE);
+    }
+
+    private static void AppendCell(StringBuilder text, ChangedCell cell)
+    {
+        _ = text.AppendFormat(CultureInfo.InvariantCulture, CELL_LINE, ReportPromptText.OneLine(cell.Cell), ReportPromptText.OneLine(cell.OldFormula ?? cell.OldValue ?? EMPTY_VALUE), ReportPromptText.OneLine(cell.NewFormula ?? cell.NewValue ?? EMPTY_VALUE)).Append('\n');
     }
 
     /// <summary>The user's name, or "an analyst" when the user is gone or the only name known is an email address.</summary>
     private static string NameOf(IReadOnlyDictionary<string, string> names, string? userId)
     {
         return userId is not null && names.TryGetValue(userId, out string? name) && !name.Contains(EMAIL_SIGN, StringComparison.Ordinal) && name != userId
-            ? name
+            ? ReportPromptText.OneLine(name)
             : AN_ANALYST;
     }
 
+    /// <summary>Text the platform did not write, every line of it behind the quote mark, so no line of it reads as the file's own.</summary>
     private static void AppendQuoted(StringBuilder text, string label, string? content)
     {
         _ = text.Append(label).Append('\n');
-        foreach (string line in (content ?? string.Empty).Split('\n'))
+        foreach (string line in (content ?? string.Empty).ReplaceLineEndings("\n").Split('\n'))
         {
-            _ = text.Append(QUOTE_PREFIX).Append(line.TrimEnd('\r')).Append('\n');
+            _ = text.Append(QUOTE_PREFIX).Append(line).Append('\n');
         }
 
         _ = text.Append('\n');

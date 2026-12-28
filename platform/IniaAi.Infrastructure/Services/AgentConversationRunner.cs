@@ -36,9 +36,13 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
     private const string NO_ANSWER_ERROR = "The agent finished without an answer.";
     private const string MACHINERY_ERROR = "The agent could not be reached ({0}).";
     private const string AGENT_UNAVAILABLE_ERROR = "The agent is not available on this deployment.";
-    private const decimal MIN_ROUND_BUDGET_USD = 0.05m;
-    private const long MIN_ROUND_DEADLINE_MS = 60_000;
     private const string ROUND_SEPARATOR = "\n\n---\n\n";
+
+    /// <summary>How long the last review of a stopped turn, or the undo of its lost round, may take: a workbook's final recalculation is the slowest part.</summary>
+    private static readonly TimeSpan _lastReviewLimit = TimeSpan.FromMinutes(2);
+
+    /// <summary>The least budget and time worth starting a further round, or a retry of one, with.</summary>
+    private static readonly AgentRunPassFloor _roundFloor = new(MinBudgetUsd: 0.05m, MinDeadline: TimeSpan.FromMinutes(1));
 
     private static readonly JsonSerializerOptions _activityJsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Lazy<string> _transcriptTemplate = new(() => ReadResource(TRANSCRIPT_RESOURCE));
@@ -93,8 +97,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
 
             if (!turn.Status.IsInFlight())
             {
-                return new AgentConversationTurnOutcome(
-                    turn.Status, turn.AnswerMarkdown, turn.CostUsd, turn.Error, turn.ResumedSession);
+                return OutcomeOf(turn);
             }
 
             return await RunAsync(request with { Limits = Clamped(request.Limits) }, turn, conversation, earlier, attempts, cancellationToken);
@@ -108,11 +111,13 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         catch (Exception exception)
         {
             _logger.LogError(exception, "Conversation turn {TurnId} failed outside its run", request.TurnId);
-            decimal spent = await SettleFaultAsync(
+            AgentConversationTurn? settled = await SettleFaultAsync(
                 request, turn, conversation, attempts, AgentConversationTurnStatus.Failed, AgentConversationTurnErrors.INTERNAL_FAILURE);
 
-            return new AgentConversationTurnOutcome(
-                AgentConversationTurnStatus.Failed, null, spent, AgentConversationTurnErrors.INTERNAL_FAILURE, ResumedSession: false);
+            return settled is null
+                ? new AgentConversationTurnOutcome(
+                    AgentConversationTurnStatus.Failed, null, attempts.TotalCostUsd(), AgentConversationTurnErrors.INTERNAL_FAILURE, ResumedSession: false)
+                : OutcomeOf(settled);
         }
     }
 
@@ -131,7 +136,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         string prompt = continuation is null ? freshPrompt : request.Prompt;
         bool continuedFirstRound = continuation is not null;
         PlatformMcpAccess? platform = PlatformAccessFor(request, turn, conversation);
-        DateTime? startedAt = null;
+        var clock = new TurnClock();
         IReadOnlyList<AgentRunDocument> extraDocuments = [];
 
         var bought = new List<AgentRunAttempt>();
@@ -144,12 +149,13 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         // on this host it cancels the token, from another host it ends the next round's run
         // Cancelled, and between rounds it is read before the next round starts.
         bool stopped = false;
+        AgentConversationRound? unreviewed = null;
+        bool laterRoundLost = false;
         try
         {
             for (int round = 1; ; round++)
             {
-                RunBudget budget = Remaining(request, bought, startedAt);
-                startedAt ??= DateTime.UtcNow;
+                RunBudget budget = Remaining(request, bought, clock.StartedAt);
                 RoundOutcome outcome = await RunRoundAsync(
                     request,
                     turn,
@@ -157,6 +163,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                     new RoundPlan(prompt, continuation, continuation is null ? null : freshPrompt, bought.Count, request.ResumeSession, extraDocuments),
                     platform,
                     budget,
+                    clock,
                     attempts,
                     cancellationToken);
 
@@ -180,6 +187,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                         _logger.LogWarning(
                             "Conversation {ConversationId} turn {Turn} round {Round} ended {Status} ({Error}); the turn keeps the previous round's answer",
                             conversation.Id, turn.Number, round, outcome.Status, outcome.Error);
+                        laterRoundLost = true;
                     }
                     else
                     {
@@ -195,11 +203,11 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                     break;
                 }
 
-                RunBudget left = Remaining(request, bought, startedAt);
+                RunBudget left = Remaining(request, bought, clock.StartedAt);
                 bool lastRound = round >= request.MaxRounds || left.Exhausted;
-                AgentConversationRoundReview review = await request.ReviewRound(
-                    new AgentConversationRound(round, lastRound, outcome.Answer!, OutFilesOf(outcome.TraceFiles)),
-                    cancellationToken);
+                unreviewed = new AgentConversationRound(round, lastRound, outcome.Answer!, OutFilesOf(outcome.TraceFiles));
+                AgentConversationRoundReview review = await request.ReviewRound(unreviewed, cancellationToken);
+                unreviewed = null;
                 if (review.ContinueWith is null || lastRound)
                 {
                     break;
@@ -211,6 +219,13 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                         "Conversation {ConversationId} turn {Turn} was stopped after round {Round}; no further round starts",
                         conversation.Id, turn.Number, round);
                     break;
+                }
+
+                if (!review.AnswerIsInterim)
+                {
+                    string roundAnswer = await SettledAnswerAsync(request, outcome.Answer!, cancellationToken);
+                    settledRound = settledRound with { SettledAnswer = roundAnswer };
+                    await _ledger.RecordRoundAnswerAsync(turn.Id, roundAnswer);
                 }
 
                 freshPrompt = WithTranscript(earlier, request.Prompt + ROUND_SEPARATOR + review.ContinueWith);
@@ -227,6 +242,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && settledRound is { Status: AgentConversationTurnStatus.Completed })
         {
             stopped = true;
+            laterRoundLost = unreviewed is null;
             bought.Clear();
             bought.AddRange(attempts);
             _logger.LogInformation(
@@ -234,11 +250,17 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                 conversation.Id, turn.Number);
         }
 
+        if (settledRound is { Status: AgentConversationTurnStatus.Completed } && request.ReturnToReviewed is not null)
+        {
+            await MatchTheLastReviewAsync(request, unreviewed, laterRoundLost);
+        }
+
         decimal cost = bought.TotalCostUsd();
         (AgentConversationTurnStatus status, string? answer, string? error) = (settledRound!.Status, settledRound.Answer, settledRound.Error);
-        if (status == AgentConversationTurnStatus.Completed && answer is not null && request.SettleAnswer is not null)
+        if (status == AgentConversationTurnStatus.Completed && answer is not null)
         {
-            answer = await request.SettleAnswer(answer, stopped ? CancellationToken.None : cancellationToken);
+            answer = settledRound.SettledAnswer
+                ?? await SettledAnswerAsync(request, answer, stopped ? CancellationToken.None : cancellationToken);
         }
 
         IReadOnlyList<AgentRunTraceFile>? allTraceFiles = collected ? traceFiles : null;
@@ -271,7 +293,36 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
 
         return final.Status == status
             ? new AgentConversationTurnOutcome(status, answer, cost, error, resumed)
-            : new AgentConversationTurnOutcome(final.Status, final.AnswerMarkdown, final.CostUsd, final.Error, final.ResumedSession);
+            : OutcomeOf(final);
+    }
+
+    private static AgentConversationTurnOutcome OutcomeOf(AgentConversationTurn turn)
+    {
+        return new AgentConversationTurnOutcome(turn.Status, turn.AnswerMarkdown, turn.CostUsd, turn.Error, turn.ResumedSession);
+    }
+
+    /// <summary>The answer as the turn keeps it, after the consumer's last look.</summary>
+    private static async Task<string> SettledAnswerAsync(AgentConversationTurnRequest request, string answer, CancellationToken cancellationToken)
+    {
+        return request.SettleAnswer is null ? answer : await request.SettleAnswer(answer, cancellationToken);
+    }
+
+    /// <summary>
+    /// Makes the consumer's state match a finished review of the round whose answer the turn keeps:
+    /// reviews that round when a stop interrupted its review, or undoes a later round that was lost.
+    /// A stop does not cut it short, so it has its own time limit.
+    /// </summary>
+    private static async Task MatchTheLastReviewAsync(AgentConversationTurnRequest request, AgentConversationRound? unreviewed, bool laterRoundLost)
+    {
+        using var limit = new CancellationTokenSource(_lastReviewLimit);
+        if (unreviewed is not null)
+        {
+            _ = await request.ReviewRound!(unreviewed with { IsLastRound = true }, limit.Token);
+        }
+        else if (laterRoundLost)
+        {
+            await request.ReturnToReviewed!(limit.Token);
+        }
     }
 
     /// <summary>One round's run: the executor's whole lifecycle, read into the turn's vocabulary.</summary>
@@ -282,6 +333,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         RoundPlan plan,
         PlatformMcpAccess? platform,
         RunBudget budget,
+        TurnClock clock,
         List<AgentRunAttempt> attempts,
         CancellationToken cancellationToken)
     {
@@ -311,6 +363,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         {
             AdmissionPatience = request.Limits?.AdmissionPatience ?? TimeSpan.Zero,
             MaxPasses = _settings.MaxRunPasses,
+            SharedLimitsFloor = _roundFloor with { ClockStarted = clock.StartedAt is not null },
             PollErrorTolerance = _settings.PollErrorTolerance,
             ExecutionIdForPass = pass => AgentRunIds.ForConversationTurn(
                 conversation.Purpose, conversation.Id, turn.Number, passOffset + pass),
@@ -320,12 +373,28 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                 : null,
             ContinuationFallbackPrompt = plan.FallbackPrompt,
             OnAttempt = attempts.Add,
+            OnPassEnded = () => _ledger.RecordRunsEndedAsync(turn.Id, attempts.TotalCostUsd()),
             LiveActivity = request.LiveActivity,
-            OnRunStarted = (started, token) => MarkRunningAsync(
-                turn.Id,
-                started with { Pass = passOffset + started.Pass },
-                passOffset == 0 ? plan.Continuation is not null && !started.RanContinuationFallback : null,
-                token),
+            OnRunStarted = async (started, token) =>
+            {
+                clock.StartedAt ??= DateTime.UtcNow;
+                await MarkRunningAsync(
+                    turn.Id,
+                    started with { Pass = passOffset + started.Pass },
+                    attempts.TotalCostUsd(),
+                    passOffset == 0 ? plan.Continuation is not null && !started.RanContinuationFallback : null,
+                    token);
+
+                // Read after the run is recorded: a stop written before found no run to cancel, and
+                // one written later finds this one.
+                if (await StopRequestedAsync(turn.Id, token))
+                {
+                    _logger.LogInformation(
+                        "Conversation {ConversationId} turn {Turn} was stopped while run {ExecutionId} was starting; cancelling it",
+                        conversation.Id, turn.Number, started.ExecutionId);
+                    await _executor.CancelQuietlyAsync(started.ExecutionId);
+                }
+            },
         };
 
         ErrorOr<AgentRunConclusion> concluded = await _executor.ExecuteAsync(startRequest, options, cancellationToken);
@@ -394,7 +463,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
     }
 
     /// <summary>What is left of the turn's budget and deadline once the runs so far are paid for.</summary>
-    /// <remarks>The clock starts with the first round, so the first round gets the whole declared deadline.</remarks>
+    /// <remarks>The clock starts with the turn's first run, so its first wait for a slot is not counted and every later one is.</remarks>
     private static RunBudget Remaining(AgentConversationTurnRequest request, List<AgentRunAttempt> bought, DateTime? startedAt)
     {
         decimal? budget = request.Limits is { } limits ? limits.MaxBudgetUsd - bought.TotalCostUsd() : null;
@@ -454,9 +523,15 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
 
     private sealed record PlatformMcpAccess(string ServerUrl, string Token);
 
+    /// <summary>When the turn's first run started; null until then.</summary>
+    private sealed class TurnClock
+    {
+        public DateTime? StartedAt { get; set; }
+    }
+
     private sealed record RunBudget(decimal? MaxBudgetUsd, long? DeadlineMs)
     {
-        public bool Exhausted => MaxBudgetUsd < MIN_ROUND_BUDGET_USD || DeadlineMs < MIN_ROUND_DEADLINE_MS;
+        public bool Exhausted => MaxBudgetUsd < _roundFloor.MinBudgetUsd || DeadlineMs < _roundFloor.MinDeadline.TotalMilliseconds;
     }
 
     private sealed record RoundOutcome(
@@ -467,13 +542,18 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         IReadOnlyList<AgentRunTraceFile>? TraceFiles)
     {
         public AgentConversationTurnLimit? LimitReached { get; init; }
+
+        /// <summary>The answer after the consumer's last look; null until the round's answer is settled.</summary>
+        public string? SettledAnswer { get; init; }
     }
 
     /// <summary>
     /// The settle of a turn the runner could not finish normally: the spend its attempts reported
-    /// so far is the turn's cost. Never throws, because it runs on the way out of a fault.
+    /// so far is the turn's cost, and the answer of a finished round is kept when the turn holds one.
+    /// Returns the settled turn, or null when settling failed too. Never throws, because it runs on
+    /// the way out of a fault.
     /// </summary>
-    private async Task<decimal> SettleFaultAsync(
+    private async Task<AgentConversationTurn?> SettleFaultAsync(
         AgentConversationTurnRequest request,
         AgentConversationTurn? turn,
         AgentConversation? conversation,
@@ -496,6 +576,8 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                 await _ledger.RecordSpendAsync(
                     owner, row, _ledger.BillingOf(owner), settled.UnbilledUsd, attempts.Count, traceFiles: null);
             }
+
+            return settled.Turn;
         }
         catch (Exception exception)
         {
@@ -504,9 +586,9 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
                 "Settling conversation turn {TurnId} as {Status} failed; the overdue sweep settles it later",
                 request.TurnId,
                 status);
-        }
 
-        return spent;
+            return null;
+        }
     }
 
     private async Task<(AgentConversationTurn Turn, AgentConversation Conversation, List<Exchange> Earlier)> LoadAsync(
@@ -632,6 +714,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
     private async Task MarkRunningAsync(
         string turnId,
         AgentRunStarted started,
+        decimal endedRunsCostUsd,
         bool? resumed,
         CancellationToken cancellationToken)
     {
@@ -650,6 +733,7 @@ public sealed class AgentConversationRunner : IAgentConversationRunner
         turn.Status = AgentConversationTurnStatus.Running;
         turn.RunExecutionId = started.ExecutionId;
         turn.RunCount = started.Pass;
+        turn.CostUsd = endedRunsCostUsd;
         if (resumed is bool continued)
         {
             turn.ResumedSession = continued;

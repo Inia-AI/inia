@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { AlertTriangle } from '@lucide/vue'
+
+const { hiddenLabel = null } = defineProps<{ hiddenLabel?: string | null }>()
 </script>
 
 <template>
   <p class="inia-warning">
     <AlertTriangle class="inia-warning__icon" aria-hidden="true" />
-    <span><slot /></span>
+    <span><span v-if="hiddenLabel" class="sr-only">{{ `${hiddenLabel} ` }}</span><slot /></span>
   </p>
 </template>
 

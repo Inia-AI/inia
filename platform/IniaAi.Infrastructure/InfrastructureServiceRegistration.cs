@@ -209,6 +209,21 @@ public static class InfrastructureServiceRegistration
             return services;
         }
 
+        _ = services.AddHttpClient<IAgentWorkbookRecalculator, AgentWorkbookRecalculator>(static (serviceProvider, client) =>
+        {
+            AgentRuntimeSettings settings =
+                serviceProvider.GetRequiredService<IOptions<AgentRuntimeSettings>>().Value;
+
+            client.BaseAddress = new Uri(settings.BaseUrl.TrimEnd('/') + "/");
+            client.Timeout = AgentWorkbookRecalculator.Timeout;
+
+            if (!string.IsNullOrWhiteSpace(settings.AuthToken))
+            {
+                client.DefaultRequestHeaders.Authorization =
+                    new AuthenticationHeaderValue("Bearer", settings.AuthToken);
+            }
+        });
+
         _ = services.AddTransient<AgentRuntimeResilienceHandler>();
         _ = services.AddHttpClient<IAgentRuntimeClient, AgentRuntimeClient>(static (serviceProvider, client) =>
         {

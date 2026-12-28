@@ -36,6 +36,7 @@ namespace IniaAi.WebApi.IntegrationTests.Authorization;
 /// sent at the same moment past the last free place of a limit leave exactly one through, each
 /// call ending as an answer with a settled audit row.
 /// </summary>
+[Collection(ReportMessageHost.COLLECTION)]
 public sealed class ReportAgentMcpRouteTests : IAsyncLifetime
 {
     private const string MODEL = "us.anthropic.claude-sonnet-5-5";
@@ -49,7 +50,7 @@ public sealed class ReportAgentMcpRouteTests : IAsyncLifetime
     private const int PARALLEL_CALLS = 6;
     private const string LIST_TOOLS = """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""";
 
-    private readonly StubAgentRuntimeClient _runtime = new();
+    private readonly StubAgentRuntimeClient _runtime = ReportMessageHost.HoldingRuntime();
     private readonly List<string> _executionIds = [];
     private ClientBuilder _api = default!;
     private TestAccount _account = default!;
@@ -57,9 +58,6 @@ public sealed class ReportAgentMcpRouteTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _runtime.OnStartRun = static request => new AgentRunMonitor { ExecutionId = request.ExecutionId, Status = AgentRunStatus.Running, PollInterval = TimeSpan.FromMilliseconds(50) };
-        _runtime.OnGetRun = static id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Running, PollInterval = TimeSpan.FromMilliseconds(50) };
-        _runtime.OnCancelRun = static id => new AgentRunMonitor { ExecutionId = id, Status = AgentRunStatus.Cancelled };
         _api = ClientBuilder.WithSettings(
             new Dictionary<string, string>
             {
@@ -75,6 +73,7 @@ public sealed class ReportAgentMcpRouteTests : IAsyncLifetime
             {
                 _ = services.RemoveAll<IAgentRuntimeClient>();
                 _ = services.AddSingleton<IAgentRuntimeClient>(_runtime);
+                services.RunReportMessages();
             });
         _account = await TestAccount.CreateAsync(_api, ("other", true, false));
         (_accessToken, _) = await _account.SignInAsync();
@@ -82,17 +81,24 @@ public sealed class ReportAgentMcpRouteTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        using (IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope())
+        try
         {
-            UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
-            _ = await db.AgentConversations.Where(row => row.SubjectId != null && _executionIds.Contains(row.SubjectId)).ExecuteDeleteAsync();
-            _ = await db.ReportParagraphs.Where(row => _executionIds.Contains(row.Section.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
-            _ = await db.ReportSections.Where(row => _executionIds.Contains(row.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
-            _ = await db.WorkflowReports.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.WorkflowExecutionId!)).ExecuteDeleteAsync();
-            _ = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).ExecuteDeleteAsync();
-        }
+            using (IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope())
+            {
+                UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
+                _ = await db.AgentConversations.Where(row => row.SubjectId != null && _executionIds.Contains(row.SubjectId)).ExecuteDeleteAsync();
+                _ = await db.ReportParagraphs.Where(row => _executionIds.Contains(row.Section.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
+                _ = await db.ReportSections.Where(row => _executionIds.Contains(row.WorkflowReport.WorkflowExecutionId!)).ExecuteDeleteAsync();
+                _ = await db.WorkflowReports.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.WorkflowExecutionId!)).ExecuteDeleteAsync();
+                _ = await db.WorkflowExecutions.IgnoreQueryFilters().Where(row => _executionIds.Contains(row.Id)).ExecuteDeleteAsync();
+            }
 
-        await _account.DisposeAsync();
+            await _account.DisposeAsync();
+        }
+        finally
+        {
+            await _api.DisposeAsync();
+        }
     }
 
     [Fact]
@@ -104,7 +110,9 @@ public sealed class ReportAgentMcpRouteTests : IAsyncLifetime
         IList<McpClientTool> tools = await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
         CallToolResult result = await client.CallToolAsync(ReportAgentTools.PROPOSE_PARAGRAPH_EDIT, Proposal(turn), cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal([ReportAgentTools.PROPOSE_PARAGRAPH_EDIT], tools.Select(static tool => tool.Name));
+        Assert.Equal(
+            [ReportAgentTools.PROPOSE_PARAGRAPH_EDIT, ReportAgentTools.PROPOSE_WORKBOOK_EDIT, ReportAgentTools.FX_RATE, ReportAgentTools.MARKET_DATA],
+            tools.Select(static tool => tool.Name));
         Assert.NotEqual(true, result.IsError);
         using IServiceScope scope = _api.CurrentScope.ServiceProvider.CreateScope();
         UserDataDbContext db = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();

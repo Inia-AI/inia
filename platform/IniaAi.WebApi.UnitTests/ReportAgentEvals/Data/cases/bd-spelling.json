@@ -1,0 +1,70 @@
+{
+  "id": "bd-spelling",
+  "kind": "fix",
+  "correctionClass": "A",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Fix the spelling mistake in the Balance sheet paragraph.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-bd-leverage",
+        "mustContain": [
+          "Liabilities",
+          "2,030.0",
+          "2,450.0"
+        ],
+        "mustNotContain": [
+          "Liabilites"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-bd-leverage"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Fix the spelling mistake in the Balance sheet paragraph.",
+        "rounds": [
+          {
+            "answer": "I corrected Liabilites to Liabilities.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-leverage",
+                  "baseSha256": "dfca205ea13054a088f12e3ac55c3f0506d7ce0da2a76b93cc074920fc7d5fe3",
+                  "newText": "<p>Liabilities were USD 2,030.0m against total assets of USD 2,450.0m.</p>",
+                  "explanation": "Corrected the spelling of Liabilities."
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -45,6 +45,17 @@ export type LogEventFields = {
   retained_output_measure_failed: { executionId: string; error: Error };
   retained_output_teardown_failed: { executionId: string; error: Error };
   run_cancel_requested: { executionId: string };
+  recalc_abandoned: { durationMs: number };
+  recalc_finished: {
+    formulaCells: number;
+    changed: number;
+    newErrors: number;
+    uncalculated: number;
+    volatileChanged: number;
+    unconfirmed: number;
+    totalSeconds: number;
+  };
+  recalc_unavailable: { reason: string };
   run_completed: { executionId: string };
   run_data_purge_failed: { executionId: string; error: Error };
   run_documents_persist_failed: { executionId: string; error: Error };
@@ -176,6 +187,17 @@ export const LOG_EVENT_KEYS = {
   retained_output_measure_failed: ["executionId", "error"],
   retained_output_teardown_failed: ["executionId", "error"],
   run_cancel_requested: ["executionId"],
+  recalc_abandoned: ["durationMs"],
+  recalc_finished: [
+    "formulaCells",
+    "changed",
+    "newErrors",
+    "uncalculated",
+    "volatileChanged",
+    "unconfirmed",
+    "totalSeconds",
+  ],
+  recalc_unavailable: ["reason"],
   run_completed: ["executionId"],
   run_data_purge_failed: ["executionId", "error"],
   run_documents_persist_failed: ["executionId", "error"],

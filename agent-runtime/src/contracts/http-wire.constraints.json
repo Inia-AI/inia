@@ -84,6 +84,17 @@
     "maxRecarriedOutFiles": 1000,
     "maxRecarriedOutPathChars": 512
   },
+  "recalc": {
+    "formats": ["xlsx", "xlsm"],
+    "unavailableReasons": ["engine_failed", "report_unreadable", "timeout"],
+    "unconfirmedReasons": ["data_table", "not_reproduced", "random", "reads_unconfirmed"],
+    "clocks": ["date", "time"],
+    "deadlineMs": 60000,
+    "maxBodyBytes": 55989590,
+    "maxWorkbookBytes": 20971520,
+    "maxListedEntries": 1000,
+    "maxWatchedCells": 100
+  },
   "fuseCeilings": {
     "deadlineMs": 1800000,
     "maxBudgetUsd": 5,

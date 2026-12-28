@@ -358,6 +358,8 @@ describe("parseMcpServerUrl", () => {
       "http://[fd12:3456::1]/mcp",
       "http://[fc00::1]/mcp",
       "https://xn--bcher-kva/mcp",
+      "http://host.docker.internal:5118/mcp/report-agent",
+      "http://HOST.Docker.Internal:5118/mcp/report-agent",
     ]) {
       expect(parseMcpServerUrl(url, parse, "mcpServerUrl")).toBe(url);
     }
@@ -373,7 +375,10 @@ describe("parseMcpServerUrl", () => {
       "file:///etc/passwd",
       {},
       "http://example.com/mcp",
-      "http://host.docker.internal:5118/mcp",
+      "http://foo.host.docker.internal:5118/mcp",
+      "http://host.docker.internal.example.com/mcp",
+      "http://myhost.docker.internal/mcp",
+      "http://docker.internal/mcp",
       "http://8.8.8.8/mcp",
       "http://172.32.0.1/mcp",
       "http://192.169.0.1/mcp",

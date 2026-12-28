@@ -59,11 +59,17 @@ public sealed class ReportAgentTurnViews
             .Where(static row => row.ProposalSetId is not null)
             .ToDictionary(static row => row.TurnId, static row => row.ProposalSetId!, StringComparer.Ordinal);
         Dictionary<string, ReportProposalSetDto> sets = await _sets.ByTurnAsync(conversation.Id, ids, joined, cancellationToken);
+        ReportFileNames names = await ReportFileNames.ForAsync(
+            _userData,
+            conversation.OrganizationId,
+            conversation.SubjectId ?? string.Empty,
+            [.. turns.SelectMany(turn => StepsOf(turn, live).Append(turn.AnswerMarkdown)), .. rows.Values.Select(static row => row.CitationsJson)],
+            cancellationToken);
 
         return [.. turns.OrderBy(static turn => turn.Number).Select(turn =>
         {
             ReportAgentTurn? row = rows.GetValueOrDefault(turn.Id);
-            List<string> steps = StepsOf(turn, live);
+            List<string> steps = [.. StepsOf(turn, live).Select(names.Shown)];
             bool completed = turn.Status == AgentConversationTurnStatus.Completed;
             string status = StatusOf(turn);
             ReportAgentPlaceDto? place = row?.PlaceJson is string placeJson
@@ -77,10 +83,8 @@ public sealed class ReportAgentTurnViews
                 Place = place,
                 Status = status,
                 Reason = ReasonOf(status, turn.LimitReached, place),
-                Answer = completed ? turn.AnswerMarkdown : null,
-                Citations = completed && row?.CitationsJson is string citations
-                    ? JsonSerializer.Deserialize<List<ReportAgentCitationDto>>(citations, JsonSerializerOptions.Web) ?? []
-                    : [],
+                Answer = completed && turn.AnswerMarkdown is string answer ? names.Shown(answer) : null,
+                Citations = completed && row?.CitationsJson is string citations ? CitationsOf(citations, names) : [],
                 Step = steps.LastOrDefault(),
                 Steps = steps,
                 ProposalSet = turn.Status.IsInFlight() ? null : sets.GetValueOrDefault(turn.Id),
@@ -88,6 +92,13 @@ public sealed class ReportAgentTurnViews
                 CompletedAt = turn.CompletedAt,
             };
         })];
+    }
+
+    /// <summary>The stored citations with their file names as the answer shows them, so a client still finds each citation's text in the answer. The link is the document and page id.</summary>
+    private static List<ReportAgentCitationDto> CitationsOf(string json, ReportFileNames names)
+    {
+        return [.. (JsonSerializer.Deserialize<List<ReportAgentCitationDto>>(json, JsonSerializerOptions.Web) ?? [])
+            .Select(citation => citation with { Text = names.Shown(citation.Text), Document = names.Shown(citation.Document) })];
     }
 
     private static string StatusOf(AgentConversationTurn turn)

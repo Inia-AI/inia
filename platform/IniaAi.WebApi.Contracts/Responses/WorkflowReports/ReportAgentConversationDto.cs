@@ -167,8 +167,9 @@ public sealed record ReportProposalSetDto
     public string? HeadlineWarning { get; init; }
 
     /// <summary>
-    /// One sentence for the analyst when a place of the report still states a figure the set
-    /// replaces, or, after an Undo, a figure the Undo replaced; null when none does.
+    /// What the analyst should check: a sentence when a place of the report still states a figure the
+    /// set replaces, or, after an Undo, a figure the Undo replaced, and a sentence for each workbook
+    /// that stores figures the final recalculation could not confirm; null when there is none.
     /// </summary>
     public string? FigureNotice { get; init; }
 
@@ -182,7 +183,10 @@ public sealed record ReportProposalSetDto
     public IReadOnlyList<ReportProposalItemDto> Items { get; init; } = [];
 }
 
-/// <summary>One change of a set: where it is, the text before and after, and Inia's explanation.</summary>
+/// <summary>
+/// One change of a set: for a paragraph, where it is, the text before and after, and Inia's
+/// explanation; for a workbook, the workbook, its cells and Inia's explanation.
+/// </summary>
 public sealed record ReportProposalItemDto
 {
     /// <summary>The change's id.</summary>
@@ -191,7 +195,7 @@ public sealed record ReportProposalItemDto
     /// <summary><c>paragraph</c> or <c>workbook</c>.</summary>
     public string Kind { get; init; } = string.Empty;
 
-    /// <summary>The paragraph the change rewrites.</summary>
+    /// <summary>The paragraph the change rewrites; empty for a workbook.</summary>
     public string ParagraphId { get; init; } = string.Empty;
 
     /// <summary>The title of the paragraph's section.</summary>
@@ -203,7 +207,7 @@ public sealed record ReportProposalItemDto
     /// <summary>The paragraph's text when Inia proposed the change.</summary>
     public string? OldText { get; init; }
 
-    /// <summary>The text Inia proposes.</summary>
+    /// <summary>The text Inia proposes; empty for a workbook.</summary>
     public string NewText { get; init; } = string.Empty;
 
     /// <summary>What Inia changed and why.</summary>
@@ -211,6 +215,130 @@ public sealed record ReportProposalItemDto
 
     /// <summary>Where each figure the change adds comes from.</summary>
     public IReadOnlyList<ReportProposalSourceDto> Sources { get; init; } = [];
+
+    /// <summary>The workbook change; null for a paragraph.</summary>
+    public ReportProposalWorkbookDto? Workbook { get; init; }
+}
+
+/// <summary>
+/// A workbook Inia proposes to change: the run's output workbook, the cells Inia changed, the
+/// formula results that moved, and the checked file, which downloads through the file route
+/// before Accept.
+/// </summary>
+public sealed record ReportProposalWorkbookDto
+{
+    /// <summary>The run's output workbook the change starts from.</summary>
+    public string DocumentId { get; init; } = string.Empty;
+
+    /// <summary>The workbook's file name.</summary>
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>The paragraphs that quote a changed cell or a moved result, as Inia named them.</summary>
+    public IReadOnlyList<string> ParagraphIds { get; init; } = [];
+
+    /// <summary>True once the end of a round of Inia's checked the file.</summary>
+    public bool Checked { get; init; }
+
+    /// <summary>True when the file passed the check, so <see cref="PendingDocumentId"/> holds it.</summary>
+    public bool Passed { get; init; }
+
+    /// <summary>
+    /// True when the platform recalculated the file after Inia stopped. While false, the moved
+    /// results are the stored results of Inia's file.
+    /// </summary>
+    public bool Recalculated { get; init; }
+
+    /// <summary>The checked file, for <c>GET api/v1/files/{id}</c>; null until a check passes.</summary>
+    public string? PendingDocumentId { get; init; }
+
+    /// <summary>Each changed cell with its value and formula before and after; before a check, only the cells Inia listed.</summary>
+    public IReadOnlyList<ReportProposalCellDto> Cells { get; init; } = [];
+
+    /// <summary>How many formula results moved in all; when it is more than <see cref="MovedResults"/> holds, the rest are only counted.</summary>
+    public int MovedResultCount { get; init; }
+
+    /// <summary>Each formula cell Inia did not list whose result moved, the first 200 of <see cref="MovedResultCount"/>.</summary>
+    public IReadOnlyList<ReportProposalCellDto> MovedResults { get; init; } = [];
+
+    /// <summary>
+    /// The moved results an analyst reads first: the cells the workbook's template marks as outcomes, then the rows its
+    /// labels name as a credit measure, such as debt service cover, a covenant, leverage or a rating. They are read past the
+    /// limit of <see cref="MovedResults"/>, so some are in both lists and some only here. Empty when none moved, and for a
+    /// change checked before this list existed.
+    /// </summary>
+    public IReadOnlyList<ReportProposalCellDto> KeyResults { get; init; } = [];
+
+    /// <summary>The filled cells that stand before each cell Inia filled, up to three in its row, so a new column can be shown beside the ones it follows.</summary>
+    public IReadOnlyList<ReportProposalBesideCellDto> Beside { get; init; } = [];
+
+    /// <summary>Each cell the recalculation cannot calculate, which keeps the result it stores; the analyst sees it marked.</summary>
+    public IReadOnlyList<ReportProposalKeptCellDto> KeptCells { get; init; } = [];
+
+    /// <summary>
+    /// Each line this workbook puts in the set's <see cref="ReportProposalSetDto.HeadlineWarning"/>, one warning each: a
+    /// moved outcome cell, an outcome cell that could not be confirmed, a moved cell no changed cell feeds, or a recalculation that did not run. Empty when it puts none.
+    /// </summary>
+    public IReadOnlyList<string> Headline { get; init; } = [];
+}
+
+/// <summary>A cell the change leaves as it is, with its value as it shows it.</summary>
+public sealed record ReportProposalBesideCellDto
+{
+    /// <summary>The cell with its sheet, such as <c>Model!G5</c>.</summary>
+    public string Cell { get; init; } = string.Empty;
+
+    /// <summary>The value as the cell shows it.</summary>
+    public string Shown { get; init; } = string.Empty;
+
+    /// <summary>The heading of the cell's column; null when the sheet gives none.</summary>
+    public string? Column { get; init; }
+}
+
+/// <summary>A cell the recalculation cannot calculate: the value it keeps, as it shows it, and what the recalculation made of it, such as <c>#NAME?</c>.</summary>
+public sealed record ReportProposalKeptCellDto
+{
+    /// <summary>The cell with its sheet, such as <c>Ratios!E2</c>.</summary>
+    public string Cell { get; init; } = string.Empty;
+
+    /// <summary>The value the cell keeps, as it shows it.</summary>
+    public string Value { get; init; } = string.Empty;
+
+    /// <summary>What the recalculation made of the cell, such as <c>#NAME?</c>.</summary>
+    public string Calculated { get; init; } = string.Empty;
+}
+
+/// <summary>A cell of a workbook change, as <c>Sheet!A1</c>, with the value and formula it stores before and after.</summary>
+public sealed record ReportProposalCellDto
+{
+    /// <summary>The cell with its sheet, such as <c>Inputs!B7</c>.</summary>
+    public string Cell { get; init; } = string.Empty;
+
+    /// <summary>The value the cell stored before, as text; null when it was empty.</summary>
+    public string? OldValue { get; init; }
+
+    /// <summary>The value the cell stores after, as text; null when it is empty.</summary>
+    public string? NewValue { get; init; }
+
+    /// <summary>The cell's formula before; null when it held none.</summary>
+    public string? OldFormula { get; init; }
+
+    /// <summary>The cell's formula after; null when it holds none.</summary>
+    public string? NewFormula { get; init; }
+
+    /// <summary>The value before as the cell shows it, such as 18.4%; null when the cell was empty, before the file is checked, and for a change checked before the platform kept it.</summary>
+    public string? OldShown { get; init; }
+
+    /// <summary>The value after as the cell shows it; null when the cell is empty, and where <see cref="OldShown"/> is not known.</summary>
+    public string? NewShown { get; init; }
+
+    /// <summary>
+    /// The label of the cell's row, such as <c>Revenue</c>: the leftmost text before the cell in its row, or the readable text
+    /// after it when that is an internal key such as <c>is_revenue</c>; null when the row has none.
+    /// </summary>
+    public string? Row { get; init; }
+
+    /// <summary>The heading of the cell's column as the sheet shows it, such as <c>FY2026</c>; null when the sheet gives no clear one.</summary>
+    public string? Column { get; init; }
 }
 
 /// <summary>Where a figure a change adds comes from: a page of a run document, or the analyst (From you).</summary>

@@ -6,9 +6,14 @@ export interface SourcePage {
   page: number
 }
 
+export interface CitedPage extends SourcePage {
+  /** Set when the citation knows only the page of the run, which can differ from the page of the file. */
+  runPage?: number
+}
+
 export interface IniaPageSource {
   fact: HTMLElement
-  page: SourcePage
+  page: CitedPage
 }
 
 export interface PagePreviewEventDetail {

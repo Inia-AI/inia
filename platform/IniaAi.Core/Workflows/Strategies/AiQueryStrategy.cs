@@ -758,28 +758,28 @@ public class AiQueryStrategy : IBlockStrategy
         BlockAnnotations annotationsTarget,
         CancellationToken cancellationToken = default)
     {
-        ResponseContentSequence? responseContent = await GenerateResponseBasedOnConnectorTypeAsync(
+        (ResponseContentSequence responseContent, string modelId) = await AskModelAsync(
             block,
             props,
             context,
             pages,
             cancellationToken).ConfigureAwait(false);
 
-        context.Logger.LogDebug(
-            "{Block} User Prompt: {Length} characters",
-            block,
-            props.ExecutionState?.UserPrompt?.Length ?? 0);
-
-        if (responseContent is null)
+        if (responseContent.Refusal?.IsWorthAskingAgain is true)
         {
-            context.Logger.LogError("{Block} No response for block", block);
-            throw new InvalidOperationException("Null response from LLM");
+            RecordTokenUsage(block, context, responseContent, modelId);
+            context.Logger.LogInformation(
+                "{Block} The model refused the request ({RefusalCategory}), so it is sent once more",
+                block,
+                responseContent.Refusal.Category);
+
+            (responseContent, modelId) = await AskModelAsync(
+                block,
+                props,
+                context,
+                pages,
+                cancellationToken).ConfigureAwait(false);
         }
-
-        RecordModelCalled(props, responseContent);
-
-        // Extract model ID from response metadata (actual model used), normalize for consistent tracking
-        string modelId = GetModelIdFromResponse(responseContent, props);
 
         // A refused request is billed like any other, so its usage is recorded before the block fails.
         if (FindRefusal(responseContent) is ModelRefusal refusal)
@@ -825,6 +825,37 @@ public class AiQueryStrategy : IBlockStrategy
             annotationsTarget);
 
         return responseContent;
+    }
+
+    private static async Task<(ResponseContentSequence Response, string ModelId)> AskModelAsync(
+        Block block,
+        AiQueryProperties props,
+        BlockExecutionContext context,
+        Dictionary<int, Page> pages,
+        CancellationToken cancellationToken)
+    {
+        ResponseContentSequence? response = await GenerateResponseBasedOnConnectorTypeAsync(
+            block,
+            props,
+            context,
+            pages,
+            cancellationToken).ConfigureAwait(false);
+
+        context.Logger.LogDebug(
+            "{Block} User Prompt: {Length} characters",
+            block,
+            props.ExecutionState?.UserPrompt?.Length ?? 0);
+
+        if (response is null)
+        {
+            context.Logger.LogError("{Block} No response for block", block);
+            throw new InvalidOperationException("Null response from LLM");
+        }
+
+        RecordModelCalled(props, response);
+
+        // Extract model ID from response metadata (actual model used), normalize for consistent tracking
+        return (response, GetModelIdFromResponse(response, props));
     }
 
     /// <summary>

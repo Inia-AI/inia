@@ -281,8 +281,24 @@ public sealed partial class WorkflowEditorAgentServiceTests
         AgentWritesOut(RunId(conversation.Id, 1), new() { [EditorAgentReportFetch.OPEN_REPORTS_FILE] = request });
         AgentWritesOut(RunId(conversation.Id, 2), new() { [EditorAgentReportFetch.OPEN_REPORTS_FILE] = request });
 
+        AgentConversationTurn? whenTheSecondRunStarts = null;
+        Func<AgentRunStartRequest, ErrorOr<AgentRunMonitor>> start = _client.OnStartRun!;
+        _client.OnStartRun = run =>
+        {
+            if (run.ExecutionId == RunId(conversation.Id, 2))
+            {
+                using IServiceScope scope = _provider.CreateScope();
+                whenTheSecondRunStarts = scope.ServiceProvider.GetRequiredService<UserDataDbContext>().AgentConversationTurns.Single();
+            }
+
+            return start(run);
+        };
+
         EditorAgentTurnView turn = await SendAndSettleAsync(conversation.Id, EditorAgentWorkflows.Build());
 
+        // A round that only asked for reports is no answer to keep, but what it cost counts.
+        Assert.Null(whenTheSecondRunStarts!.AnswerMarkdown);
+        Assert.Equal(COST_PER_RUN, whenTheSecondRunStarts.CostUsd);
         Assert.Equal(2, _client.StartRequests.Count);
         AgentRunStartRequest second = _client.StartRequests[1];
         Assert.Contains($"staged {EditorAgentReports.HeaderDocumentName(mine)}", second.Prompt, StringComparison.Ordinal);

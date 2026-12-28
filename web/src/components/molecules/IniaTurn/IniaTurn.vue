@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Check, ChevronDown, MapPin } from '@lucide/vue'
 import AgentPresenceDot from '@/components/atoms/AgentPresenceDot/AgentPresenceDot.vue'
 import IniaMark from '@/components/atoms/IniaMark/IniaMark.vue'
+import IniaHeadlineWarnings from '@/components/molecules/IniaHeadlineWarnings/IniaHeadlineWarnings.vue'
 import IniaProposalSet from '@/components/molecules/IniaProposalSet/IniaProposalSet.vue'
 import { Button } from '@/components/ui/button'
 import { isTurnInFlight, type ReportTurn, type ReportTurnStatus } from '@/api/reportConversation/schema'
@@ -186,6 +187,7 @@ const openPlace = (event: MouseEvent) => {
           </span>
         </li>
       </ol>
+      <IniaHeadlineWarnings v-if="turn.proposalSet && turn.id" :set="turn.proposalSet" :turn-id="turn.id" />
       <div
         v-if="turn.status === 'completed'"
         ref="answer"
@@ -195,7 +197,7 @@ const openPlace = (event: MouseEvent) => {
         :data-citations="citationsJson"
         data-testid="inia-turn-answer"
       ></div>
-      <IniaProposalSet v-if="turn.proposalSet && turn.id" :set="turn.proposalSet" :turn-id="turn.id" />
+      <IniaProposalSet v-if="turn.proposalSet && turn.id" :set="turn.proposalSet" :turn-id="turn.id" :busy-id="busyId" />
       <template v-if="ended">
         <p class="inia-turn__reason" data-testid="inia-turn-reason">{{ turn.reason }}</p>
         <div v-if="canTryAgain">

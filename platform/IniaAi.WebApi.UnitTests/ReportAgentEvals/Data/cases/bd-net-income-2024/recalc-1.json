@@ -1,0 +1,55 @@
+{
+  "request": {
+    "original": {
+      "sha256": "67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5",
+      "bytesBase64": "sha256:67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5"
+    },
+    "edited": {
+      "sha256": "b95075f44ed5ce8fd3a31e6e7c1b815d79894d3449af473466af1afc6e38b966",
+      "bytesBase64": "sha256:b95075f44ed5ce8fd3a31e6e7c1b815d79894d3449af473466af1afc6e38b966"
+    },
+    "format": "xlsx",
+    "watch": [
+      "Summary!B7"
+    ]
+  },
+  "reply": {
+    "outcome": "recalculated",
+    "engine": "LibreOffice 25.2.3.2 520(Build:2)",
+    "formulaCells": 6,
+    "changed": 1,
+    "changes": [
+      {
+        "cell": "Summary!B6",
+        "before": "n/a",
+        "after": 12.4,
+        "format": "0.0#",
+        "stored": 12.4,
+        "formula": "IF(Inputs!C7=\"\",\"n/a\",ROUND((Inputs!B7/Inputs!C7-1)*100,1))"
+      }
+    ],
+    "errorCells": 0,
+    "newErrors": [],
+    "uncalculatedCells": 0,
+    "uncalculated": [],
+    "volatileCells": 0,
+    "volatile": [],
+    "watched": [
+      {
+        "cell": "Summary!B7",
+        "before": "Adequate",
+        "after": "Adequate",
+        "format": "0.0#",
+        "stored": "Adequate",
+        "formula": "IF(B4>3,\"Adequate\",\"Weak\")"
+      }
+    ],
+    "totalSeconds": 0.181,
+    "poolWaitSeconds": 0.0,
+    "memoryLimitMb": 768,
+    "writeBack": {
+      "sha256": "b95075f44ed5ce8fd3a31e6e7c1b815d79894d3449af473466af1afc6e38b966",
+      "sizeBytes": 6000
+    }
+  }
+}

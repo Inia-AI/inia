@@ -116,6 +116,18 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
         new(typeof(HelpRequest), [nameof(HelpRequest.WorkflowExecutionId)], []),
         new(typeof(ReportFeedbackItem), [nameof(ReportFeedbackItem.WorkflowExecutionId)], [], RowDeleted: true),
         new(
+            typeof(ReportFileRevision),
+            [
+                nameof(ReportFileRevision.WorkflowExecutionId),
+                nameof(ReportFileRevision.FirstDocumentId),
+                nameof(ReportFileRevision.ReplacedDocumentId),
+                nameof(ReportFileRevision.ReplacementDocumentId),
+                nameof(ReportFileRevision.ReplacedWordDocumentId),
+                nameof(ReportFileRevision.ReplacementWordDocumentId),
+            ],
+            [],
+            RowDeleted: true),
+        new(
             typeof(ReportParagraphRevision),
             [nameof(ReportParagraphRevision.WorkflowExecutionId), nameof(ReportParagraphRevision.ReportParagraphId)],
             [],
@@ -522,6 +534,12 @@ public class SoftDeleteCleanupService : ISoftDeleteCleanupService
                         || purgedSectionParagraphIds.Contains(revision.ReportParagraphId)))
                 .ExecuteDeleteAsync(ct);
             LogStep(deletedPerTable, "ReportParagraphRevisions", count, organizationId);
+
+            // A workbook's versions go with its run, never on their own.
+            count = await _db.ReportFileRevisions
+                .Where(revision => revision.OrganizationId == organizationId && purgedReportRunIds.Contains(revision.WorkflowExecutionId))
+                .ExecuteDeleteAsync(ct);
+            LogStep(deletedPerTable, "ReportFileRevisions", count, organizationId);
 
             // ReportParagraphs (leaves)
             count = await selection.ReportParagraphs.ExecuteDeleteAsync(ct);

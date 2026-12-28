@@ -9,14 +9,17 @@ and never starts that pipe (desktop/source/lib/init.cxx calls RequestHandler::En
   lok.py soffice ARGS...       the soffice wrapper's entry: a plain --convert-to runs here when
                                unix sockets are denied; every other invocation execs soffice.real
   lok.py convert --convert-to FMT[:FILTER[:OPTIONS]] [--outdir DIR] FILE...
-  lok.py recalc WORKBOOK [--baseline ORIGINAL] [--json OUT] [--values] [--write-back OUT]
+  lok.py recalc WORKBOOK [--baseline ORIGINAL [--watch SHEET!CELL ...]] [--json OUT] [--values] [--write-back OUT]
   lok.py edit WORKBOOK OUT [--set CELL VALUE] [--text CELL TEXT] [--clear CELL] [--no-full-calc-on-load]
 """
 
 import argparse
+import bisect
 import ctypes
 import fcntl
+import html
 import io
+import itertools
 import json
 import math
 import os
@@ -29,8 +32,10 @@ import sys
 import tempfile
 import time
 import zipfile
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 PROGRAM_DIR = "/usr/lib/libreoffice/program"
 MERGED_LIB = "libmergedlo.so"
@@ -361,44 +366,63 @@ def number_formats(zf: zipfile.ZipFile) -> list[str]:
     return codes
 
 
-def formula_cells(path: Path) -> dict[str, dict]:
-    """{sheet: {ref: {"formula": str|None, "value": cached, "style": int}}} for every cell a formula
-    computes.
+DATA_TABLE = "dataTable"
 
-    A shared formula's child cells carry the master's text, moved by their offset from it.
+
+def _formula_cell(cell, formula: str | None, strings: list[str]) -> dict:
+    value = cell_value(cell, strings)
+    empty_text = cell.get("t") == "str" and cell.find(Q + "v") is not None
+    return {"formula": formula, "value": value, "style": _style(cell), "stored": value is not None or empty_text, "table": None}
+
+
+def formula_cells(path: Path) -> dict[str, dict]:
+    """{sheet: {ref: {"formula": str|None, "value": cached, "style": int, "stored": bool, "table": range|None}}}
+    for every cell a formula computes.
+
+    A shared formula's child cells carry the master's text, moved by their offset from it. "stored"
+    says whether the file holds a result, an empty text included. "table" is the range of the what-if
+    data table whose formula the cell carries; the other cells of the range hold values alone. Two
+    more keys are there only when they say something. "array" is the first cell of the array formula a
+    cell belongs to, whose formula computes it. "opaque" marks a shared formula's child whose text is not
+    known: a whole column or row in it moves with the cell.
     """
     out: dict[str, dict] = {}
     with zipfile.ZipFile(path) as zf:
         strings = shared_strings(zf)
         for name, part in sheet_parts(zf):
             cells = {}
-            array_members: set[str] = set()
+            array_members: dict[str, str] = {}
             shared_masters: dict[str, tuple[str, str]] = {}
             for cell in _stream(zf, part, "c"):
                 ref = cell.get("r")
                 f = cell.find(Q + "f")
                 if f is not None:
                     if f.get("t") == "array" and f.get("ref"):
-                        array_members.update(_range_refs(f.get("ref")))
+                        array_members.update(dict.fromkeys(_range_refs(f.get("ref")), ref))
                     text = f.text
+                    opaque = False
                     if f.get("t") == "shared" and f.get("si") is not None:
                         if text:
                             shared_masters[f.get("si")] = (ref, text)
                         elif f.get("si") in shared_masters:
                             master_ref, master_text = shared_masters[f.get("si")]
                             text = shift_formula(master_text, master_ref, ref)
-                    cells[ref] = {"formula": text, "value": cell_value(cell, strings), "style": _style(cell)}
+                            opaque = bool(RELATIVE_WHOLE_LINE.search(STRING_LITERAL.sub('""', master_text)))
+                    cells[ref] = _formula_cell(cell, text, strings)
+                    if opaque:
+                        cells[ref]["opaque"] = True
+                    if f.get("t") == DATA_TABLE and f.get("ref"):
+                        cells[ref]["table"] = f.get("ref")
                 elif ref in array_members:
-                    cells[ref] = {"formula": None, "value": cell_value(cell, strings), "style": _style(cell)}
+                    cells[ref] = {**_formula_cell(cell, None, strings), "array": array_members[ref]}
             out[name] = cells
     return out
 
 
 # ---------------------------------------------------------------------------------------------
-# volatile cells: a function whose value changes on every recalculation, and every cell that
-# refers to one, directly or through other cells. Names and structured references are not traced.
+# what a formula reads: the cells and ranges it refers to, and the calls whose value changes on every
+# recalculation, followed through defined names.
 
-VOLATILE_CALL = re.compile(r"(?<![A-Za-z0-9_.])(?:_xlfn\.)?(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY)\s*\(", re.I)
 STRING_LITERAL = re.compile(r'"(?:[^"]|"")*"')
 CELL_REFERENCE = re.compile(
     r"(?<![A-Za-z0-9_.\]])(?:(?P<sheet>'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?"
@@ -435,41 +459,267 @@ def shift_formula(formula: str, master: str, child: str) -> str:
     return out
 
 
-def _rectangles(formula: str, own_sheet: str) -> list[tuple[str, int, int, int, int]]:
-    rectangles = []
-    for match in CELL_REFERENCE.finditer(STRING_LITERAL.sub('""', formula)):
-        sheet = _unquote_sheet(match["sheet"] or own_sheet)
-        c1, r1 = _col_row(match["c1"].lstrip("$") + match["r1"].lstrip("$"))
-        c2, r2 = _col_row((match["c2"] or match["c1"]).lstrip("$") + (match["r2"] or match["r1"]).lstrip("$"))
-        rectangles.append((sheet, min(c1, c2), min(r1, r2), max(c1, c2), max(r1, r2)))
-    return rectangles
+Key = tuple[str, int, int]
+Rectangle = tuple[str, int, int, int, int]
+
+MAX_COLUMN = 16384
+MAX_ROW = 1 << 20
+CLOCK_DATE = "date"
+CLOCK_TIME = "time"
+RANDOM = "random"
+VOLATILE_FUNCTIONS = {
+    "TODAY": CLOCK_DATE, "NOW": CLOCK_TIME, "RAND": RANDOM, "RANDBETWEEN": RANDOM, "RANDARRAY": RANDOM,
+}
+# What these refer to is known only once calculated.
+OPAQUE_FUNCTIONS = {"INDIRECT", "OFFSET"}
+LITERAL_WORDS = {"TRUE", "FALSE"}
+FUNCTION_PREFIX = re.compile(r"^(?:_xlfn\.|_xlws\.)+", re.I)
+PARAMETER_PREFIX = "_xlpm."
+READ_TOKEN = re.compile(
+    r"(?P<error>#[A-Z][A-Z0-9/_]*[!?]?)"
+    r"|(?:(?P<sheet>'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(?:"
+    r"(?P<c1>\$?[A-Z]{1,3})(?P<r1>\$?[0-9]{1,7})(?::(?P<c2>\$?[A-Z]{1,3})(?P<r2>\$?[0-9]{1,7}))?(?![\w.(\[])"
+    r"|(?P<w1>\$?[A-Z]{1,3}):(?P<w2>\$?[A-Z]{1,3})(?![\w.(\[!])"
+    r"|(?P<h1>\$?[0-9]{1,7}):(?P<h2>\$?[0-9]{1,7})(?![\w.(\[!])"
+    r"|(?P<word>[^\W\d][\w.\\?]*)(?P<call>\s*\()?)"
+    r"|[0-9]+(?:\.[0-9]*)?(?:E[+-]?[0-9]+)?",
+    re.I,
+)
 
 
-def volatile_cells(cells: dict[str, dict]) -> set[str]:
-    """Every "Sheet!Ref" whose result a recalculation changes whether or not anything was edited."""
-    volatile: set[tuple[str, int, int]] = set()
-    pending: dict[tuple[str, int, int], list] = {}
-    for sheet, refs in cells.items():
-        for ref, cell in refs.items():
-            formula = cell["formula"] or ""
-            key = (sheet, *_col_row(ref))
-            if VOLATILE_CALL.search(STRING_LITERAL.sub('""', formula)):
-                volatile.add(key)
-            elif formula:
-                pending[key] = _rectangles(formula, sheet)
-    grew = bool(volatile)
-    while grew:
-        grew = False
-        for key, rectangles in list(pending.items()):
-            if any(
-                sheet == v_sheet and c1 <= v_col <= c2 and r1 <= v_row <= r2
-                for sheet, c1, r1, c2, r2 in rectangles
-                for v_sheet, v_col, v_row in volatile
-            ):
-                volatile.add(key)
-                del pending[key]
-                grew = True
-    return {f"{sheet}!{_ref(col, row)}" for sheet, col, row in volatile}
+class Reads:
+    """What one formula reads. opaque: it also reads cells its text does not tell, through INDIRECT,
+    OFFSET, a table's column, another workbook, or a name nobody defines."""
+
+    __slots__ = ("rectangles", "calls", "opaque")
+
+    def __init__(self) -> None:
+        self.rectangles: list[Rectangle] = []
+        self.calls: set[str] = set()
+        self.opaque = False
+
+
+class DefinedNames:
+    """The workbook's defined names, each read once. A sheet's own name comes before the workbook's."""
+
+    def __init__(self, path: Path) -> None:
+        self.texts: dict[tuple[str | None, str], str] = {}
+        with zipfile.ZipFile(path) as zf:
+            root = _etree().fromstring(zf.read("xl/workbook.xml"))
+        sheets = [sheet.get("name") for sheet in root.iter(Q + "sheet")]
+        self.sheets = set(sheets)
+        for defined in root.iter(Q + "definedName"):
+            index = defined.get("localSheetId")
+            own = None if index is None else sheets[int(index)] if int(index) < len(sheets) else ""
+            self.texts[own, defined.get("name", "").upper()] = defined.text or ""
+        self._read: dict[tuple[str | None, str], Reads | None] = {}
+
+    def reads(self, name: str, sheet: str) -> Reads | None:
+        """None for a name nobody defines, and for one defined through itself."""
+        key = next((key for key in ((sheet, name.upper()), (None, name.upper())) if key in self.texts), None)
+        if key is None:
+            return None
+        if key not in self._read:
+            self._read[key] = None
+            self._read[key] = formula_reads(self.texts[key], sheet, self, in_name=True)
+        return self._read[key]
+
+    def calls(self) -> set[str]:
+        """The volatile calls any defined name makes."""
+        found = (self.reads(name, own or "") for own, name in self.texts)
+        return set().union(*(reads.calls for reads in found if reads is not None))
+
+
+def formula_reads(formula: str, own_sheet: str, names: DefinedNames, in_name: bool = False) -> Reads:
+    """Anything in the text that is not understood makes the formula opaque, so a caller never takes
+    a cell for unreached that may be reached. In a name, a relative reference moves with the cell that
+    uses the name."""
+    reads = Reads()
+
+    def rectangle(sheet: str | None, columns: tuple[str, str] | None, rows: tuple[str, str] | None) -> bool:
+        source = _unquote_sheet(sheet or own_sheet)
+        ends = [*(columns or ()), *(rows or ())]
+        c1, c2 = sorted(_col_row(c.lstrip("$").upper() + "1")[0] for c in columns) if columns else (1, MAX_COLUMN)
+        r1, r2 = sorted(int(r.lstrip("$")) for r in rows) if rows else (1, MAX_ROW)
+        if c2 > MAX_COLUMN or r2 > MAX_ROW or r1 < 1:
+            return False
+        if source not in names.sheets or (in_name and (sheet is None or not all(end.startswith("$") for end in ends))):
+            reads.opaque = True
+        reads.rectangles.append((source, c1, r1, c2, r2))
+        return True
+
+    def word(name: str, sheet: str | None, called: bool) -> None:
+        plain = FUNCTION_PREFIX.sub("", name).upper()
+        if name.lower().startswith(PARAMETER_PREFIX) or (not called and plain in LITERAL_WORDS):
+            return
+        if called and plain in VOLATILE_FUNCTIONS:
+            reads.calls.add(VOLATILE_FUNCTIONS[plain])
+            return
+        defined = names.reads(name, _unquote_sheet(sheet) if sheet else own_sheet)
+        if defined is not None:
+            reads.rectangles += defined.rectangles
+            reads.calls |= defined.calls
+            reads.opaque |= defined.opaque
+        elif not called or plain in OPAQUE_FUNCTIONS:
+            reads.opaque = True
+
+    def token(match: re.Match) -> str:
+        sheet = match["sheet"]
+        if match["c1"]:
+            last = (match["c2"] or match["c1"], match["r2"] or match["r1"])
+            if not rectangle(sheet, (match["c1"], last[0]), (match["r1"], last[1])):
+                word(match[0], None, False)
+        elif match["w1"]:
+            rectangle(sheet, (match["w1"], match["w2"]), None)
+        elif match["h1"]:
+            rectangle(sheet, None, (match["h1"], match["h2"]))
+        elif match["word"]:
+            word(match["word"], sheet, bool(match["call"]))
+        return " "
+
+    left = READ_TOKEN.sub(token, STRING_LITERAL.sub(" ", formula))
+    if any(mark in left for mark in "[:!'"):
+        reads.opaque = True
+    return reads
+
+
+class ColumnRanges:
+    """The ranges over the same columns of a sheet, by first row, under a tree of their last rows. It is
+    held in arrays, because a large workbook has hundreds of thousands of ranges."""
+
+    def __init__(self, ranges: list[tuple[int, int, list[Key]]]) -> None:
+        ranges.sort(key=lambda entry: entry[:2])
+        self._first = array("i", (entry[0] for entry in ranges))
+        self._readers = [entry[2] for entry in ranges]
+        self._size = 1 << (len(ranges) - 1).bit_length()
+        self._last = array("i", bytes(array("i").itemsize * 2 * self._size))
+        for index, entry in enumerate(ranges):
+            self._last[self._size + index] = entry[1]
+        for node in range(self._size - 1, 0, -1):
+            self._last[node] = max(self._last[2 * node], self._last[2 * node + 1])
+
+    def readers(self, row: int, last: array) -> list[Key]:
+        """The readers of each range that holds the row, whose last row in the given copy of the tree is
+        then cleared, so no walk reads a range twice."""
+        found: list[Key] = []
+        end = bisect.bisect_right(self._first, row)
+        while end:
+            node, low, width = 1, 0, self._size
+            if last[1] < row:
+                break
+            # Down to the first range that reaches the row; none before end means none left.
+            while width > 1:
+                width >>= 1
+                node *= 2
+                if last[node] < row:
+                    node += 1
+                    low += width
+            if low >= end:
+                break
+            found += self._readers[low]
+            last[node] = 0
+            node >>= 1
+            while node:
+                last[node] = max(last[2 * node], last[2 * node + 1])
+                node >>= 1
+        return found
+
+    def unread(self) -> array:
+        return self._last[:]
+
+
+class References:
+    """Which formula cells read which cells, so the cells a set of cells feeds are found in one walk."""
+
+    def __init__(self, cells: dict[str, dict], names: DefinedNames) -> None:
+        self._cells: dict[Key, list[Key]] = {}
+        self._columns: dict[str, dict[tuple[int, int], ColumnRanges]] = {}
+        self.calling: dict[str, set[Key]] = {CLOCK_DATE: set(), CLOCK_TIME: set(), RANDOM: set()}
+        self.opaque: set[Key] = set()
+        ranges: dict[str, dict[tuple[int, int], dict[tuple[int, int], list[Key]]]] = {}
+        for sheet, refs in cells.items():
+            for ref, cell in refs.items():
+                key = (sheet, *_col_row(ref))
+                if "array" in cell:
+                    self._cells.setdefault((sheet, *_col_row(cell["array"])), []).append(key)
+                if "opaque" in cell:
+                    self.opaque.add(key)
+                if not cell["formula"]:
+                    continue
+                reads = formula_reads(cell["formula"], sheet, names)
+                if reads.opaque:
+                    self.opaque.add(key)
+                for call in reads.calls:
+                    self.calling[call].add(key)
+                for source, c1, r1, c2, r2 in reads.rectangles:
+                    if (c1, r1) == (c2, r2):
+                        self._cells.setdefault((source, c1, r1), []).append(key)
+                    else:
+                        ranges.setdefault(source, {}).setdefault((c1, c2), {}).setdefault((r1, r2), []).append(key)
+        for source, columns in ranges.items():
+            self._columns[source] = {
+                span: ColumnRanges([(r1, r2, readers) for (r1, r2), readers in rows.items()])
+                for span, rows in columns.items()
+            }
+
+    def fed_by(self, seeds: set[Key]) -> set[Key]:
+        """The seeds and every formula cell that reads one, directly or through other cells."""
+        fed = set(seeds)
+        pending = list(seeds)
+        unread: dict[tuple[str, tuple[int, int]], array] = {}
+        over: dict[tuple[str, int], list[tuple[ColumnRanges, array]]] = {}
+        while pending:
+            sheet, col, row = pending.pop()
+            if (sheet, col) not in over:
+                over[sheet, col] = [
+                    (ranges, unread.setdefault((sheet, span), ranges.unread()))
+                    for span, ranges in self._columns.get(sheet, {}).items()
+                    if span[0] <= col <= span[1]
+                ]
+            found = [self._cells.get((sheet, col, row), ())]
+            found += [ranges.readers(row, last) for ranges, last in over[sheet, col]]
+            for reader in itertools.chain.from_iterable(found):
+                if reader not in fed:
+                    fed.add(reader)
+                    pending.append(reader)
+        return fed
+
+
+def _name(key: Key) -> str:
+    sheet, col, row = key
+    return f"{sheet}!{_ref(col, row)}"
+
+
+def _key(name: str) -> Key:
+    sheet, _, ref = name.rpartition("!")
+    return (sheet, *_col_row(ref))
+
+
+class VolatileCells:
+    """The "Sheet!Ref" of each cell a volatile call feeds. all: every one. random: those a random number
+    feeds."""
+
+    def __init__(self, references: References, names: DefinedNames) -> None:
+        calling = references.calling
+
+        def fed(seeds: set[Key]) -> set[str]:
+            return {_name(key) for key in references.fed_by(seeds)}
+
+        self.random = fed(calling[RANDOM])
+        self._timed = fed(calling[CLOCK_TIME] | calling[RANDOM])
+        self.all = fed(calling[CLOCK_DATE]) | self._timed
+        present = {call for call, keys in calling.items() if keys} | names.calls()
+        self._unread = CLOCK_DATE if present == {CLOCK_DATE} else CLOCK_TIME if present else None
+        self._opaque = fed(references.opaque) if present else set()
+
+    def clock(self, name: str) -> str | None:
+        """What can make the cell differ between two calculations of one workbook: the date alone, or
+        the time. A cell whose reads are not all known may read any clock the workbook holds."""
+        if name in self._timed:
+            return CLOCK_TIME
+        if name in self._opaque:
+            return self._unread
+        return CLOCK_DATE if name in self.all else None
 
 
 def sheet_values(zf: zipfile.ZipFile, part: str, strings: list[str], refs=None) -> dict:
@@ -691,8 +941,6 @@ LEADING_ZEROS = re.compile(r"^[+-]?0[0-9]")
 # What a document prints around a figure: separators, a currency, a percent sign, brackets for a
 # negative, a scale (3.2m). Removed, they leave a number.
 NUMBER_FORMATTING = re.compile(r"[\s,$\u20ac\u00a3\u00a5%()\u2212]|(?<=[0-9.\s])(?:k|mm|mn|m|bn|b)$", re.I)
-MAX_COLUMN = 16384
-MAX_ROW = 1048576
 MAX_FORMULA_LENGTH = 8192
 MAX_CELL_TEXT = 32767
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -802,7 +1050,6 @@ ARRAYTOTEXT GROUPBY PERCENTOF PIVOTBY REGEXEXTRACT REGEXREPLACE REGEXTEST TRIMRA
 """
 FUTURE_FUNCTION_PREFIX = "_xlfn."
 WORKSHEET_ONLY_PREFIX = "_xlfn._xlws."
-PARAMETER_PREFIX = "_xlpm."
 STORED_FUNCTION_NAMES = {
     **{name: FUTURE_FUNCTION_PREFIX + name for name in FUTURE_FUNCTIONS.split()},
     "FILTER": WORKSHEET_ONLY_PREFIX + "FILTER",
@@ -989,7 +1236,7 @@ class SheetEditor:
                 f = cell.find(Q + "f")
                 if f is None:
                     continue
-                if f.get("t") in ("array", "dataTable") and f.get("ref"):
+                if f.get("t") in ("array", DATA_TABLE) and f.get("ref"):
                     self.blocks.append((f.get("t"), ref, f.get("ref"), *_bounds(f.get("ref"))))
                 if f.get("t") == "shared" and f.get("si") is not None:
                     self.shared_members.setdefault(f.get("si"), []).append(cell)
@@ -1021,7 +1268,7 @@ class SheetEditor:
         for kind, anchor, span, c1, r1, c2, r2 in self.blocks:
             if not (c1 <= col <= c2 and r1 <= row <= r2):
                 continue
-            if kind == "dataTable":
+            if kind == DATA_TABLE:
                 raise RuntimeError(
                     f"{edit.cell} is part of the what-if data table in {anchor}, which Excel only changes as a whole"
                 )
@@ -1029,7 +1276,7 @@ class SheetEditor:
                 raise RuntimeError(
                     f"{edit.cell} is part of the array formula in {anchor}, which Excel only changes as a whole"
                 )
-        if f is not None and f.get("t") == "dataTable":
+        if f is not None and f.get("t") == DATA_TABLE:
             raise RuntimeError(f"{edit.cell} is part of a what-if data table, which Excel only changes as a whole")
         if f is not None and f.get("t") == "shared" and f.text and len(self.shared_members.get(f.get("si"), [])) > 1:
             code = STRING_LITERAL.sub('""', f.text)
@@ -1331,7 +1578,32 @@ IMPLICIT_INTERSECTION = b"_xlfn.SINGLE("
 SPREADSHEET_PACKAGES = (".xlsx", ".xlsm", ".xltx", ".xltm")
 
 
-def prepare_copy(source: Path, dest: Path) -> int:
+# The original and the edited workbook are calculated one after the other, so NOW() differs between
+# them, and TODAY() does over midnight. The copies LibreOffice reads carry one moment in place of the
+# two calls, written as DATE and TIME, which give the right number in either date system.
+CLOCK_CALL = re.compile(r"(?<![A-Za-z0-9_.])(NOW|TODAY)\s*\(\s*\)", re.I)
+FORMULA_TEXT = re.compile(rb"(<(?:\w+:)?(?:f|definedName)(?:\s[^<>]*)?>)([^<]+)(?=</)")
+QUOTED_OR_CLOCK_CALL = re.compile(rf"\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|{CLOCK_CALL.pattern}", re.I)
+CLOCK_PARTS = (WORKBOOK_PART, "xl/worksheets/")
+
+
+def with_clock(data: bytes, clock: time.struct_time) -> bytes:
+    today = f"DATE({clock.tm_year},{clock.tm_mon},{clock.tm_mday})"
+    now = f"({today}+TIME({clock.tm_hour},{clock.tm_min},{clock.tm_sec}))"
+
+    def fixed(match: re.Match) -> str:
+        return match[0] if match[1] is None else now if match[1].upper() == "NOW" else today
+
+    def rewritten(match: re.Match) -> bytes:
+        formula = html.unescape(match[2].decode())
+        if not CLOCK_CALL.search(formula):
+            return match[0]
+        return match[1] + escape(QUOTED_OR_CLOCK_CALL.sub(fixed, formula)).encode()
+
+    return FORMULA_TEXT.sub(rewritten, data)
+
+
+def prepare_copy(source: Path, dest: Path, clock: time.struct_time | None = None) -> int:
     if source.suffix.lower() not in SPREADSHEET_PACKAGES or not zipfile.is_zipfile(source):
         shutil.copyfile(source, dest)
         return 0
@@ -1342,6 +1614,8 @@ def prepare_copy(source: Path, dest: Path) -> int:
             if info.filename.startswith("xl/worksheets/") and IMPLICIT_INTERSECTION in data:
                 rewrites += data.count(IMPLICIT_INTERSECTION)
                 data = data.replace(IMPLICIT_INTERSECTION, b"(")
+            if clock is not None and info.filename.startswith(CLOCK_PARTS):
+                data = with_clock(data, clock)
             out.writestr(info, data, compress_type=info.compress_type)
     return rewrites
 
@@ -1349,10 +1623,10 @@ def prepare_copy(source: Path, dest: Path) -> int:
 RECALCULATED_NAME = "recalculated.xlsx"
 
 
-def recalculate(office: Office, workbook: Path, scratch: Path) -> tuple[Path, dict]:
+def recalculate(office: Office, workbook: Path, scratch: Path, clock: time.struct_time) -> tuple[Path, dict]:
     t0 = time.monotonic()
     copy = scratch / workbook.name
-    rewrites = prepare_copy(workbook, copy)
+    rewrites = prepare_copy(workbook, copy, clock)
     doc = office.load(copy)
     t1 = time.monotonic()
     out = scratch / RECALCULATED_NAME
@@ -1365,21 +1639,225 @@ def recalculate(office: Office, workbook: Path, scratch: Path) -> tuple[Path, di
     return out, timings
 
 
-def diff(before: dict[str, dict], after: dict[str, dict], cells: dict[str, dict], volatile: set[str],
-         format_of) -> list[dict]:
+def diff(before: dict[str, dict], after: dict[str, dict], cells: dict[str, dict], skipped,
+         format_of, with_stored: bool = False) -> list[dict]:
+    """Each formula cell whose value moved, those skipped left out. With a baseline, before is the baseline's recalculated
+    value, so each entry also carries the value the workbook itself stores and its formula."""
     changes = []
     for sheet, refs in cells.items():
-        for ref in refs:
-            if f"{sheet}!{ref}" in volatile:
+        for ref, cell in refs.items():
+            if skipped(f"{sheet}!{ref}"):
                 continue
             old = before.get(sheet, {}).get(ref)
             new = after.get(sheet, {}).get(ref)
             if not same(old, new):
-                changes.append({
+                change = {
                     "cell": f"{sheet}!{ref}", "before": jsonable(old), "after": jsonable(new),
                     "format": format_of(sheet, ref),
-                })
+                }
+                if with_stored:
+                    change["stored"] = jsonable(cell["value"])
+                    change["formula"] = cell["formula"]
+                changes.append(change)
     return changes
+
+
+def watched(names: list[str], before: dict[str, dict], after: dict[str, dict], cells: dict[str, dict],
+            volatile: VolatileCells, format_of) -> list[dict]:
+    """Each watched formula cell, moved or not and past any limit, in the shape of a change, so a
+    caller can confirm a cell it must not miss. A volatile cell is reported too, flagged: its
+    before and after come from the same recalculation, so a TODAY() that ages a rating moves
+    both alike and only the edit moves it. A cell that is not a formula is left out: nothing the
+    engine calculates can confirm it."""
+    out = []
+    seen = set()
+    for name in names:
+        sheet, _, ref = name.rpartition("!")
+        cell = cells.get(sheet, {}).get(ref)
+        if name in seen or cell is None:
+            continue
+        seen.add(name)
+        entry = {
+            "cell": name, "before": jsonable(before.get(sheet, {}).get(ref)),
+            "after": jsonable(after.get(sheet, {}).get(ref)), "format": format_of(sheet, ref),
+            "stored": jsonable(cell["value"]), "formula": cell["formula"],
+        }
+        if name in volatile.all:
+            entry["volatile"] = True
+        if clock := volatile.clock(name):
+            entry["clock"] = clock
+        out.append(entry)
+    return out
+
+
+# Why the engine's result says nothing about a stored one that it can calculate.
+REASON_DATA_TABLE = "data_table"
+REASON_RANDOM = "random"
+REASON_NOT_REPRODUCED = "not_reproduced"
+REASON_READS_UNCONFIRMED = "reads_unconfirmed"
+# Wider than same(): Excel and LibreOffice end an iteration such as IRR a little apart.
+REPRODUCED_TOLERANCE = 1e-6
+
+
+def reproduces(stored, calculated) -> bool:
+    if isinstance(stored, float) and isinstance(calculated, float):
+        return math.isclose(stored, calculated, rel_tol=REPRODUCED_TOLERANCE, abs_tol=REPRODUCED_TOLERANCE)
+    return same(stored, calculated)
+
+
+def take_data_tables(cells: dict[str, dict]) -> list[tuple[str, str]]:
+    """The what-if data tables as (sheet, range), each table's one formula cell taken out of cells: a
+    write-back that refreshed that cell alone would leave the table half old and half new."""
+    tables = []
+    for sheet, refs in cells.items():
+        for ref in [ref for ref, cell in refs.items() if cell["table"]]:
+            tables.append((sheet, refs.pop(ref)["table"]))
+    return tables
+
+
+def unconfirmed_data_tables(tables: list[tuple[str, str]], baseline: Path, before: Path, after: Path) -> list[dict]:
+    """Each data table with a result the edit moved, that LibreOffice did not calculate, or that it did
+    not give for the baseline either: what feeds a table is not traced. Its cells hold no formula of
+    their own, so no write-back refreshes them."""
+    if not tables:
+        return []
+    spans: dict[str, list[str]] = {}
+    for sheet, span in tables:
+        spans.setdefault(sheet, []).append(span)
+
+    def results(path: Path) -> dict[tuple[str, str], tuple]:
+        with zipfile.ZipFile(path) as zf:
+            strings = shared_strings(zf)
+            found = {}
+            for sheet, part in sheet_parts(zf):
+                bounds = [_bounds(span) for span in spans.get(sheet, [])]
+                if not bounds:
+                    continue
+                for cell in _stream(zf, part, "c"):
+                    col, row = _col_row(cell.get("r"))
+                    if any(c1 <= col <= c2 and r1 <= row <= r2 for c1, r1, c2, r2 in bounds):
+                        found[sheet, cell.get("r")] = (cell.find(Q + "f") is not None, cell_value(cell, strings))
+            return found
+
+    stored, old, new = results(baseline), results(before), results(after)
+
+    def confirmed(key: tuple[str, str]) -> bool:
+        (was_calculated, was), (is_calculated, now) = old.get(key, (False, None)), new.get(key, (False, None))
+        _, original = stored.get(key, (False, None))
+        return (
+            was_calculated and is_calculated and not isinstance(now, dict) and same(was, now)
+            and (original is None or reproduces(original, was))
+        )
+
+    entries = []
+    for sheet, span in tables:
+        refs = list(_range_refs(span))
+        if not all(confirmed((sheet, ref)) for ref in refs):
+            entries.append({"cells": f"{sheet}!{span}", "count": len(refs), "reason": REASON_DATA_TABLE})
+    return entries
+
+
+def typed_values(path: Path):
+    """Each cell no formula computes, with its value."""
+    with zipfile.ZipFile(path) as zf:
+        strings = shared_strings(zf)
+        for name, part in sheet_parts(zf):
+            for cell in _stream(zf, part, "c"):
+                if cell.find(Q + "f") is None and (cell.find(Q + "v") is not None or cell.find(Q + "is") is not None):
+                    yield (name, *_col_row(cell.get("r"))), cell_value(cell, strings)
+
+
+def edited_values(baseline: Path, workbook: Path) -> set[Key]:
+    old = dict(typed_values(baseline))
+    edited = {key for key, value in typed_values(workbook) if not same(old.pop(key, None), value)}
+    return edited | {key for key, value in old.items() if not same(value, None)}
+
+
+def fed_through_tables(seeds: set[Key], tables: list[tuple[str, str]], references: References) -> set[Key]:
+    """What the seeds feed, through data tables too: the formulas and inputs beside a table, in the row
+    above it and the column to its left, feed all of its cells."""
+    fed = references.fed_by(seeds)
+    rest = [(sheet, _bounds(span)) for sheet, span in tables]
+    while True:
+        reached = [
+            (sheet, (c1, r1, c2, r2)) for sheet, (c1, r1, c2, r2) in rest
+            if any((sheet, col, r1 - 1) in fed for col in range(c1 - 1, c2 + 1))
+            or any((sheet, c1 - 1, row) in fed for row in range(r1, r2 + 1))
+        ]
+        if not reached:
+            return fed
+        rest = [table for table in rest if table not in reached]
+        fed = references.fed_by(fed | {
+            (sheet, col, row)
+            for sheet, (c1, r1, c2, r2) in reached
+            for col in range(c1, c2 + 1)
+            for row in range(r1, r2 + 1)
+        })
+
+
+@dataclass
+class Uncertain:
+    """What a recalculation cannot settle after an edit. differing: the cells whose stored result
+    LibreOffice did not give for the baseline either, such as IFERROR around a function it lacks.
+    fed: every cell that one of those, a cell LibreOffice cannot calculate or an unconfirmed data
+    table feeds. Its result may agree with the stored one by chance alone."""
+
+    differing: set[str]
+    fed: set[Key]
+
+
+def uncertain_results(baseline: Path, workbook: Path, originals: dict[str, dict], before: dict[str, dict],
+                      after: dict[str, dict], cells: dict[str, dict], left_out: set[str], seeds: set[Key],
+                      in_tables: set[Key], tables: list[tuple[str, str]], references: References) -> Uncertain:
+    """Only what the edit may reach: seeds are the cells known to have moved, and a formula whose reads
+    are not all known counts as reached, and so does all it feeds. Anything the edit cannot reach is no
+    news and stays out."""
+    differing: set[Key] = set()
+    uncalculable: set[Key] = set()
+    for sheet, refs in cells.items():
+        for ref in refs:
+            original = originals.get(sheet, {}).get(ref)
+            was = before.get(sheet, {}).get(ref)
+            if original is None:
+                continue
+            if isinstance(was, dict) and isinstance(after.get(sheet, {}).get(ref), dict):
+                if not isinstance(original["value"], dict) or was == {"error": "#NAME?"} != original["value"]:
+                    uncalculable.add((sheet, *_col_row(ref)))
+            elif original["stored"] and f"{sheet}!{ref}" not in left_out and not reproduces(original["value"], was):
+                differing.add((sheet, *_col_row(ref)))
+    sources = set(in_tables)
+    if differing or uncalculable:
+        edited = edited_values(baseline, workbook) | {
+            (sheet, *_col_row(ref))
+            for sheet, refs in cells.items()
+            for ref, cell in refs.items()
+            if cell["formula"] != originals.get(sheet, {}).get(ref, {}).get("formula")
+        }
+        reached = fed_through_tables(edited | seeds | in_tables | references.opaque, tables, references)
+        differing &= reached
+        sources |= differing | (uncalculable & reached)
+    fed = fed_through_tables(sources, tables, references) if sources else set()
+    return Uncertain({_name(key) for key in differing}, fed)
+
+
+def left_from_earlier(originals: dict[str, dict], before: dict[str, dict], cells: dict[str, dict],
+                      left_out: set[str]) -> dict[str, object]:
+    """{"Sheet!Ref": the result it should store} for each cell the edit does not move that stores
+    another: an edit made and taken back since left it there. That is the original's stored result, or,
+    where the original stores none, the calculated one."""
+    left: dict[str, object] = {}
+    for sheet, refs in cells.items():
+        for ref, cell in refs.items():
+            name = f"{sheet}!{ref}"
+            original = originals.get(sheet, {}).get(ref)
+            if name in left_out or original is None or not cell["stored"]:
+                continue
+            if original["stored"]:
+                if not same(cell["value"], original["value"]):
+                    left[name] = "" if original["value"] is None else original["value"]
+            elif not reproduces(cell["value"], before.get(sheet, {}).get(ref)):
+                left[name] = before.get(sheet, {}).get(ref)
+    return left
 
 
 def _package_limit_reason(zf: zipfile.ZipFile) -> str | None:
@@ -1581,7 +2059,8 @@ def check_recalc_inputs(args) -> None:
             raise RuntimeError(f"cannot write {output}: its folder does not exist")
 
 
-REPORT_LISTS = ("changes", "errors", "values", "volatile", "newErrors", "uncalculated")
+REPORT_LISTS = ("changes", "errors", "values", "volatile", "newErrors", "uncalculated", "watched",
+                "volatileChanges", "unconfirmed")
 
 
 RECALCULATED_DIR = "after"
@@ -1595,9 +2074,10 @@ def recalc_engine(args, attempt: Attempt) -> int:
     started = time.monotonic()
     office = Office(attempt.scratch, RECALC_ALWAYS)
     booted = time.monotonic()
-    _, timings = recalculate(office, Path(args.workbook), attempt.scratch.dir(RECALCULATED_DIR))
+    clock = time.localtime()
+    _, timings = recalculate(office, Path(args.workbook), attempt.scratch.dir(RECALCULATED_DIR), clock)
     if args.baseline:
-        recalculate(office, Path(args.baseline), attempt.scratch.dir(BASELINE_DIR))
+        recalculate(office, Path(args.baseline), attempt.scratch.dir(BASELINE_DIR), clock)
     engine = {"engine": office.version(), "started": started, "bootSeconds": round(booted - started, 3), **timings,
               "peakRssMb": round(peak_rss_mb(), 1)}
     (attempt.scratch.root / ENGINE_REPORT).write_text(json.dumps(engine))
@@ -1613,7 +2093,12 @@ def recalc_report(args, attempt: Attempt) -> int:
     workbook = Path(args.workbook)
     recalculated = attempt.scratch.root / RECALCULATED_DIR / RECALCULATED_NAME
     cells = formula_cells(workbook)
-    volatile = volatile_cells(cells)
+    formula_count = sum(len(refs) for refs in cells.values())
+    tables = take_data_tables(cells) if args.baseline else []
+    names = DefinedNames(workbook)
+    references = References(cells, names)
+    volatile_cells = VolatileCells(references, names)
+    volatile = volatile_cells.all
     computed = all_values(recalculated, cells)
     with zipfile.ZipFile(workbook) as zf:
         formats = number_formats(zf)
@@ -1625,7 +2110,7 @@ def recalc_report(args, attempt: Attempt) -> int:
     report = {
         "engine": engine.pop("engine"),
         "workbook": workbook.name,
-        "formulaCells": sum(len(refs) for refs in cells.values()),
+        "formulaCells": formula_count,
         "poolWaitSeconds": attempt.waited,
         "memoryLimitMb": attempt.limit_mb,
         **engine,
@@ -1636,9 +2121,30 @@ def recalc_report(args, attempt: Attempt) -> int:
     else:
         before = {sheet: {ref: c["value"] for ref, c in refs.items()} for sheet, refs in cells.items()}
         report["comparedWith"] = "the values stored in the workbook"
-    changes = diff(before, computed, cells, volatile, format_of)
+    unverified = []
+    if args.baseline:
+        # A stored result LibreOffice gives an error for in both workbooks: a function it lacks, or a
+        # cell that reads one. Excel's result stays, and the cell is named.
+        unverified = [
+            {
+                "cell": f"{sheet}!{ref}",
+                "value": "" if cell["value"] is None else jsonable(cell["value"]),
+                "calculated": computed[sheet][ref]["error"],
+                "format": format_of(sheet, ref),
+            }
+            for sheet, refs in cells.items()
+            for ref, cell in refs.items()
+            if cell["stored"]
+            and not isinstance(cell["value"], dict)
+            and isinstance(computed.get(sheet, {}).get(ref), dict)
+            and isinstance(before.get(sheet, {}).get(ref), dict)
+        ]
+    uncalculated = {entry["cell"] for entry in unverified}
+    changes = diff(before, computed, cells, (volatile | uncalculated).__contains__, format_of, with_stored=bool(args.baseline))
     report["changed"] = len(changes)
     report["changes"] = changes[: args.limit]
+    if args.baseline:
+        report["watched"] = watched(args.watch, before, computed, cells, volatile_cells, format_of)
     report["volatileCells"] = len(volatile)
     report["volatile"] = sorted(volatile)[: args.limit]
     errors = [
@@ -1649,52 +2155,92 @@ def recalc_report(args, attempt: Attempt) -> int:
     ]
     report["errorCells"] = len(errors)
     report["errors"] = errors[: args.limit]
-    uncalculated = set()
+    volatile_changes = []
+    earlier: dict[str, object] = {}
     if args.baseline:
+        # The two calculations read one clock, so a volatile result that differs is the edit's doing,
+        # unless it reads a random number.
+        random = volatile_cells.random
+        compared = volatile - random - uncalculated
+        volatile_changes = diff(before, computed, cells, lambda name: name not in compared, format_of, with_stored=True)
+        for change in [*changes, *volatile_changes]:
+            if clock := volatile_cells.clock(change["cell"]):
+                change["clock"] = clock
+        report["volatileChanged"] = len(volatile_changes)
+        report["volatileChanges"] = volatile_changes[: args.limit]
         new_errors = [
             {"cell": change["cell"], "value": change["after"]["error"], "format": change["format"]}
-            for change in changes
+            for change in [*changes, *volatile_changes]
             if isinstance(change["after"], dict) and not isinstance(change["before"], dict)
         ]
         report["newErrors"] = new_errors[: args.limit]
-        # A stored number LibreOffice cannot reproduce in either workbook: a function it lacks, or
-        # one it calculates differently. Excel's number stays; the cell is named, not its dependants.
-        unverified = [
-            {
-                "cell": f"{sheet}!{ref}",
-                "value": jsonable(cell["value"]),
-                "calculated": computed[sheet][ref]["error"],
-                "format": format_of(sheet, ref),
-            }
-            for sheet, refs in cells.items()
-            for ref, cell in refs.items()
-            if f"{sheet}!{ref}" not in volatile
-            and isinstance(cell["value"], float)
-            and isinstance(computed.get(sheet, {}).get(ref), dict)
-            and isinstance(before.get(sheet, {}).get(ref), dict)
-        ]
-        uncalculated = {entry["cell"] for entry in unverified}
         report["uncalculatedCells"] = len(unverified)
         report["uncalculated"] = unverified[: args.limit]
+        originals = formula_cells(Path(args.baseline))
+        moved = {change["cell"] for change in [*changes, *volatile_changes]}
+        table_entries = unconfirmed_data_tables(
+            tables, Path(args.baseline), attempt.scratch.root / BASELINE_DIR / RECALCULATED_NAME, recalculated
+        )
+        in_tables = {
+            _key(f"{sheet}!{ref}")
+            for sheet, _, span in (entry["cells"].rpartition("!") for entry in table_entries)
+            for ref in _range_refs(span)
+        }
+        uncertain = uncertain_results(
+            Path(args.baseline), workbook, originals, before, computed, cells, random | uncalculated,
+            {_key(name) for name in moved}, in_tables, tables, references,
+        )
+        listed = {entry["cells"] for entry in table_entries}
+        for sheet, span in tables:
+            refs = list(_range_refs(span))
+            if f"{sheet}!{span}" not in listed and any((sheet, *_col_row(ref)) in uncertain.fed for ref in refs):
+                table_entries.append({"cells": f"{sheet}!{span}", "count": len(refs), "reason": REASON_DATA_TABLE})
+        # The file given is the one a caller keeps, so what an earlier edit left in it is named
+        # whether or not the copy written back is put right.
+        earlier = left_from_earlier(originals, before, cells, moved | random | uncalculated)
+        differing = uncertain.differing | earlier.keys()
+        fed = {
+            name
+            for sheet, refs in cells.items()
+            for ref, cell in refs.items()
+            if (sheet, *_col_row(ref)) in uncertain.fed and cell["stored"] and not isinstance(cell["value"], dict)
+            and (name := f"{sheet}!{ref}") not in differing
+        }
+        unconfirmed = [
+            *table_entries,
+            *({"cells": name, "count": 1, "reason": REASON_NOT_REPRODUCED} for name in sorted(differing)),
+            *({"cells": name, "count": 1, "reason": REASON_READS_UNCONFIRMED}
+              for name in sorted(fed - random - uncalculated)),
+            *({"cells": name, "count": 1, "reason": REASON_RANDOM} for name in sorted(random - uncalculated)),
+        ]
+        # A caller that watches a cell must hear of it, however long the list is.
+        watch = set(args.watch)
+        unconfirmed.sort(key=lambda entry: entry["cells"] not in watch)
+        report["unconfirmedCells"] = sum(entry["count"] for entry in unconfirmed)
+        report["unconfirmed"] = unconfirmed[: args.limit]
     if args.values:
         report["values"] = {
             sheet: {ref: jsonable(computed.get(sheet, {}).get(ref)) for ref in refs} for sheet, refs in cells.items()
         }
     if args.write_back:
-        # A cell with no stored result always takes LibreOffice's. A cell with one keeps it when it
-        # is volatile, or, with a baseline, when the edit did not move it: a value Excel and
-        # LibreOffice disagree on, but the edit left alone, keeps Excel's.
-        moved = {change["cell"] for change in changes}
+        # A cell with no stored result always takes LibreOffice's. With a baseline, a cell with one
+        # takes it only when the edit moved it: a value Excel and LibreOffice disagree on, or that a
+        # date has aged, keeps Excel's when the edit left it alone, and gets it back when an earlier
+        # edit had replaced it. Without one, a volatile cell keeps its own.
+        moved = {change["cell"] for change in [*changes, *volatile_changes]}
 
         def refresh(sheet: str, ref: str) -> bool:
-            if cells[sheet][ref]["value"] is None:
+            name = f"{sheet}!{ref}"
+            if not cells[sheet][ref]["stored"]:
                 return True
-            if f"{sheet}!{ref}" in volatile or f"{sheet}!{ref}" in uncalculated:
-                return False
-            return not args.baseline or f"{sheet}!{ref}" in moved
+            return name in moved or name in earlier if args.baseline else name not in volatile
 
         selected = {
-            sheet: {ref: computed.get(sheet, {}).get(ref) for ref in refs if refresh(sheet, ref)}
+            sheet: {
+                ref: earlier.get(f"{sheet}!{ref}", computed.get(sheet, {}).get(ref))
+                for ref in refs
+                if refresh(sheet, ref)
+            }
             for sheet, refs in cells.items()
         }
         report["writeBack"] = write_back(
@@ -1836,6 +2382,8 @@ def main() -> None:
         recalc.add_argument("--full-calc-on-load", action=argparse.BooleanOptionalAction, default=True,
                             help="with --write-back, set fullCalcOnLoad so Excel recalculates on open (default on)")
         recalc.add_argument("--limit", type=int, default=200)
+        recalc.add_argument("--watch", action="append", default=[], metavar="SHEET!CELL",
+                            help="with --baseline, always report this formula cell, moved or not, past --limit")
         edit = sub.add_parser("edit", prog="xlsx-edit")
         edit.set_defaults(tool=edit.prog)
         edit.add_argument("workbook")

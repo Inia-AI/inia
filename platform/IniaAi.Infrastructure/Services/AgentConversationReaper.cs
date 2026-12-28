@@ -14,7 +14,8 @@ namespace IniaAi.Infrastructure.Services;
 /// Ends idle conversations, deletes ended ones whole, and settles turns nobody is watching. Bundle
 /// rows go before their bytes, and a failed byte delete is recorded and retried by the storage's
 /// own retry, so nothing waits on it. The runs' evidence rows carry no foreign key to the
-/// conversation, so they go by the run id prefix every turn's run shares. Retention covers every purpose; startup recovery and
+/// conversation, so they go by the run id prefix every turn's run shares. What a purpose's consumer
+/// keeps elsewhere goes through the consumer. Retention covers every purpose; startup recovery and
 /// the overdue sweep touch only the purposes the host serves (<see cref="AgentConversationHostPurposes"/>).
 /// </summary>
 public sealed class AgentConversationReaper : IAgentConversationReaper
@@ -56,7 +57,9 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
     {
         await EndIdleAsync(cancellationToken);
         await PruneOldTurnsAsync(cancellationToken);
-        return await DeleteEndedAsync(cancellationToken);
+        int deleted = await DeleteEndedAsync(cancellationToken);
+        await SweepLeftoversAsync(cancellationToken);
+        return deleted;
     }
 
     public async Task<int> SettleOverdueTurnsAsync(CancellationToken cancellationToken)
@@ -94,7 +97,7 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
 
         if (settled > 0)
         {
-            _logger.LogWarning("Failed {Count} agent conversation turn(s) still in flight past their deadline", settled);
+            _logger.LogWarning("Settled {Count} agent conversation turn(s) still in flight past their deadline", settled);
         }
 
         return settled;
@@ -128,7 +131,7 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
         if (settled > 0)
         {
             _logger.LogWarning(
-                "Marked {Count} agent conversation turn(s) Cancelled: host {Host} stopped while they were in flight",
+                "Settled {Count} agent conversation turn(s): host {Host} stopped while they were in flight",
                 settled,
                 host);
         }
@@ -177,9 +180,7 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
     {
         using IServiceScope scope = _scopeFactory.CreateScope();
         UserDataDbContext context = scope.ServiceProvider.GetRequiredService<UserDataDbContext>();
-        Dictionary<string, IAgentConversationConsumer> consumers = scope.ServiceProvider.GetServices<IAgentConversationConsumer>()
-            .GroupBy(static consumer => consumer.Purpose, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
+        Dictionary<string, IAgentConversationConsumer> consumers = ConsumersOf(scope);
 
         DateTime now = DateTime.UtcNow;
         foreach ((string purpose, _, DateTime cutoff) in await LivePurposesAsync(context, now, cancellationToken))
@@ -233,6 +234,30 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
         }
     }
 
+    private static Dictionary<string, IAgentConversationConsumer> ConsumersOf(IServiceScope scope)
+    {
+        return scope.ServiceProvider.GetServices<IAgentConversationConsumer>()
+            .GroupBy(static consumer => consumer.Purpose, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
+    }
+
+    /// <summary>Lets each purpose's consumer drop what it kept for conversations that are gone.</summary>
+    private async Task SweepLeftoversAsync(CancellationToken cancellationToken)
+    {
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        foreach ((string purpose, IAgentConversationConsumer consumer) in ConsumersOf(scope))
+        {
+            try
+            {
+                await consumer.SweepLeftoversAsync(cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(exception, "The leftovers of deleted {Purpose} conversations could not be swept; the next sweep tries again", purpose);
+            }
+        }
+    }
+
     /// <summary>
     /// Every purpose with a live conversation, with its policy (null when no consumer declares one)
     /// and the moment its retention window started.
@@ -270,9 +295,15 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
             .Take(MAX_CONVERSATIONS_PER_SWEEP)
             .ToListAsync(cancellationToken);
 
+        Dictionary<string, IAgentConversationConsumer> consumers = ConsumersOf(scope);
         int deleted = 0;
         foreach (AgentConversation conversation in ended)
         {
+            if (consumers.TryGetValue(conversation.Purpose, out IAgentConversationConsumer? consumer))
+            {
+                await ReleaseAsync(consumer, conversation, cancellationToken);
+            }
+
             if (await DeleteAsync(context, conversation, cancellationToken))
             {
                 deleted++;
@@ -285,6 +316,18 @@ public sealed class AgentConversationReaper : IAgentConversationReaper
         }
 
         return deleted;
+    }
+
+    private async Task ReleaseAsync(IAgentConversationConsumer consumer, AgentConversation conversation, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await consumer.ConversationDeletingAsync(conversation, cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(exception, "What {Purpose} conversation {ConversationId} kept elsewhere could not be deleted; a later sweep takes it", conversation.Purpose, conversation.Id);
+        }
     }
 
     private async Task<bool> DeleteAsync(

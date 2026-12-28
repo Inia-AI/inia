@@ -490,6 +490,36 @@ export function figureChangeOf(item: Pick<ReportProposalItem, 'oldText' | 'newTe
   return { before: without(before, after), after: without(after, before) }
 }
 
+type Addition = 'text' | 'table' | 'textAndTable'
+
+const wordsOfHtml = (html: string): string[] =>
+  tokensOf(html)
+    .map(token => token.text.trim() || (token.key.startsWith('<img') ? token.key : ''))
+    .filter(Boolean)
+
+function readForAdditions(content: string | null | undefined) {
+  const { body } = new DOMParser().parseFromString(renderContent(content), 'text/html')
+  const words = wordsOfHtml(body.innerHTML)
+  const tables = body.querySelectorAll('table')
+  tables.forEach(table => table.remove())
+  return { words, tables: tables.length, wordsOutside: wordsOfHtml(body.innerHTML).length }
+}
+
+/** What a change adds when it keeps every word of the old text in its order; null when it removes or replaces any. */
+export function additionOf(item: Pick<ReportProposalItem, 'oldText' | 'newText'>): Addition | null {
+  const before = readForAdditions(item.oldText)
+  const after = readForAdditions(item.newText)
+  let kept = 0
+  after.words.forEach(word => (kept += word === before.words[kept] ? 1 : 0))
+  if (kept < before.words.length || after.words.length === kept || figureChangeOf(item).before.length > 0) {
+    return null
+  }
+  if (after.tables <= before.tables) {
+    return 'text'
+  }
+  return after.wordsOutside > before.wordsOutside ? 'textAndTable' : 'table'
+}
+
 export const changesAFigure = (items: readonly Pick<ReportProposalItem, 'oldText' | 'newText'>[]): boolean =>
   items.some(item => {
     const change = figureChangeOf(item)

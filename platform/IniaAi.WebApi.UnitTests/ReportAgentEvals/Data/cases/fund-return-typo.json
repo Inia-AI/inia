@@ -1,0 +1,85 @@
+{
+  "id": "fund-return-typo",
+  "kind": "fix",
+  "correctionClass": "A",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "The 2025 return in the Performance section is wrong. Page 3 of the annual report says 7.4%.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 1.5
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-fund-return",
+        "mustContain": [
+          "7.4%",
+          "5.9%"
+        ],
+        "mustNotContain": [
+          "7.1%"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [
+      "7.1%"
+    ],
+    "cells": [],
+    "recalculated": [],
+    "allowedParagraphs": [
+      "p-fund-return"
+    ],
+    "allowedCells": [],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "The 2025 return in the Performance section is wrong. Page 3 of the annual report says 7.4%.",
+        "rounds": [
+          {
+            "answer": "I changed the 2025 return to 7.4%, as page 3 of the annual report gives it.",
+            "calls": [
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-fund-return",
+                  "baseSha256": "d806f149468c3e7f2c6c42419e373f1b0861ff2265acbef610b9be75f75aba7d",
+                  "newText": "<p>The fund returned 7.4% net in 2025, after 5.9% in 2024.</p>",
+                  "explanation": "Page 3 gives a net return of 7.4% for 2025.",
+                  "sources": [
+                    {
+                      "figure": "7.4%",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 3
+                    },
+                    {
+                      "figure": "5.9%",
+                      "from": "document",
+                      "document": "Sample Credit Fund 2025 annual report.pdf",
+                      "page": 3
+                    }
+                  ]
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": []
+          }
+        ]
+      }
+    ]
+  }
+}

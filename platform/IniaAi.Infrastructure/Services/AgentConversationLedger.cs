@@ -6,6 +6,7 @@ using IniaAi.Domain.Entities.AgentRuntime;
 using IniaAi.Domain.Entities.TokenUsage.Enums;
 using IniaAi.Infrastructure.Persistence.UserData.Contexts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -41,8 +42,50 @@ public sealed class AgentConversationLedger
     }
 
     /// <summary>
+    /// Records what the ended runs of a turn in flight cost in all, <paramref name="costUsd"/>, and
+    /// that no counted run is named any more, in one statement: whoever settles the turn after this
+    /// host died adds only a run started later. The cost is billed when the turn settles. Never
+    /// throws: a record that fails leaves the ended run named, and recovery asks the runtime for it.
+    /// </summary>
+    public Task RecordRunsEndedAsync(string turnId, decimal costUsd)
+    {
+        return UpdateInFlightQuietlyAsync(
+            turnId,
+            setters => setters
+                .SetProperty(static row => row.CostUsd, costUsd)
+                .SetProperty(static row => row.RunExecutionId, (string?)null));
+    }
+
+    /// <summary>
+    /// Keeps the settled answer of a round the turn goes on from, so a turn cut short later still
+    /// answers. Never throws: a record that fails loses only that.
+    /// </summary>
+    public Task RecordRoundAnswerAsync(string turnId, string answer)
+    {
+        return UpdateInFlightQuietlyAsync(turnId, setters => setters.SetProperty(static row => row.AnswerMarkdown, answer));
+    }
+
+    private async Task UpdateInFlightQuietlyAsync(string turnId, Action<UpdateSettersBuilder<AgentConversationTurn>> setters)
+    {
+        try
+        {
+            using IServiceScope scope = _scopeFactory.CreateScope();
+            _ = await scope.ServiceProvider.GetRequiredService<UserDataDbContext>().Set<AgentConversationTurn>()
+                .Where(row => row.Id == turnId
+                    && (row.Status == AgentConversationTurnStatus.Queued || row.Status == AgentConversationTurnStatus.Running))
+                .ExecuteUpdateAsync(setters, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Recording the progress of conversation turn {TurnId} failed; the turn goes on", turnId);
+        }
+    }
+
+    /// <summary>
     /// Writes the verdict while the turn is in flight, or only a higher cost onto a turn already
-    /// settled. Retries on a concurrent write, which re-reads the row and applies the same rule.
+    /// settled. A turn in flight that holds the answer of a finished round completes with it when the
+    /// verdict brings none, as a stop in a later round does. What the turn's row held while in flight was not billed yet, so settling bills it too.
+    /// Retries on a concurrent write, which re-reads the row and applies the same rule.
     /// </summary>
     public async Task<AgentConversationSettlement> SettleAsync(string turnId, AgentConversationVerdict verdict)
     {
@@ -59,12 +102,23 @@ public sealed class AgentConversationLedger
                 return AgentConversationSettlement.Untouched;
             }
 
-            decimal billedBefore = turn.CostUsd;
             bool settles = turn.Status.IsInFlight();
+            decimal billedBefore = settles ? 0m : turn.CostUsd;
             DateTime now = DateTime.UtcNow;
 
             if (settles)
             {
+                if (verdict.Status != AgentConversationTurnStatus.Completed && turn.AnswerMarkdown is string kept)
+                {
+                    verdict = verdict with { Status = AgentConversationTurnStatus.Completed, Answer = kept, Error = null, LimitReached = null };
+                }
+
+                if (turn.IsBetweenRuns())
+                {
+                    turn.RunExecutionId = AgentRunIds.ForConversationTurn(
+                        turn.Conversation!.Purpose, turn.ConversationId, turn.Number, Math.Max(turn.RunCount, verdict.RunCount));
+                }
+
                 turn.Status = verdict.Status;
                 turn.AnswerMarkdown = verdict.Answer;
                 turn.Error = verdict.Error is { Length: > AgentConversationTurn.ERROR_MAX_LENGTH }
@@ -103,6 +157,11 @@ public sealed class AgentConversationLedger
                     turn.RunCount);
             }
 
+            if (settles && verdict.Status != AgentConversationTurnStatus.Completed)
+            {
+                await UndoUnfinishedAsync(turn.Conversation!, turnId);
+            }
+
             // A turn that settled earlier, such as one stopped at its deadline, can learn its full
             // cost later from the run's teardown; anyone showing the cost reads it again.
             if (settles || turn.CostUsd > billedBefore)
@@ -116,9 +175,12 @@ public sealed class AgentConversationLedger
 
     /// <summary>
     /// Settles a turn whose run nobody is watching any more: cancels the run on the runtime, by
-    /// its run id or by the first-pass id a dispatched turn would have started under, settles the
-    /// turn with what the teardown says it cost, and bills that. False when the turn had already
-    /// settled.
+    /// its run id, or, for a dispatched turn that names none, by the id its next run would have
+    /// started under, since the host can die after the runtime took that run and before it was
+    /// recorded. A run the runtime does not know costs nothing. The turn settles as
+    /// <paramref name="status"/> with <paramref name="error"/>, or with the answer it holds
+    /// (<see cref="SettleAsync"/>), at what its ended runs and the teardown cost together, and that
+    /// is billed. False when the turn had already settled.
     /// </summary>
     public async Task<bool> AbandonAsync(string turnId, AgentConversationTurnStatus status, string error)
     {
@@ -128,25 +190,30 @@ public sealed class AgentConversationLedger
             return false;
         }
 
+        int nextRun = found.Turn.RunCount + 1;
         string? runId = found.Turn.RunExecutionId ?? (found.Turn.DispatchedAt is null
             ? null
             : AgentRunIds.ForConversationTurn(
-                found.Conversation.Purpose, found.Conversation.Id, found.Turn.Number, AgentRunIds.FIRST_PASS));
+                found.Conversation.Purpose, found.Conversation.Id, found.Turn.Number, nextRun));
 
-        decimal cost = 0m;
+        decimal cost = found.Turn.CostUsd;
+        int runs = found.Turn.RunCount;
         if (runId is not null && _executor is not null)
         {
             AgentRunMonitor monitor = await _executor.AbandonQuietlyAsync(
                 runId, new AgentRunTraceAnchor(found.Conversation.OrganizationId, BlockId: null));
-            cost = monitor.EstimatedCostUsd;
+            cost += monitor.EstimatedCostUsd;
+
+            // The next run counts as one only when the runtime knew it; a dispatched turn's first always has.
+            bool known = monitor.Status.IsTerminal() || monitor.EstimatedCostUsd > 0m;
+            if (found.Turn.RunExecutionId is null && (known || nextRun == AgentRunIds.FIRST_PASS))
+            {
+                runs = nextRun;
+            }
         }
 
         AgentConversationSettlement settled = await SettleAsync(
-            turnId,
-            new AgentConversationVerdict(status, null, cost, error)
-            {
-                RunCount = runId is null ? 0 : Math.Max(1, found.Turn.RunCount),
-            });
+            turnId, new AgentConversationVerdict(status, null, cost, error) { RunCount = runs });
 
         if (settled.UnbilledUsd > 0m)
         {
@@ -155,7 +222,7 @@ public sealed class AgentConversationLedger
                 found.Turn,
                 BillingOf(found.Conversation),
                 settled.UnbilledUsd,
-                runs: 1,
+                runs,
                 traceFiles: null);
         }
 
@@ -234,15 +301,35 @@ public sealed class AgentConversationLedger
         }
     }
 
+    /// <summary>Lets the purpose's consumer undo what the unfinished turn left half done. Never throws.</summary>
+    private async Task UndoUnfinishedAsync(AgentConversation conversation, string turnId)
+    {
+        try
+        {
+            using IServiceScope scope = _scopeFactory.CreateScope();
+            if (ConsumerOf(scope, conversation) is { } consumer)
+            {
+                await consumer.TurnUnfinishedAsync(turnId, CancellationToken.None);
+            }
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "Undoing what unfinished conversation turn {TurnId} left half done failed", turnId);
+        }
+    }
+
     /// <summary>The billing the purpose's consumer declares, or null when none is registered.</summary>
     public AgentConversationBilling? BillingOf(AgentConversation conversation)
     {
         using IServiceScope scope = _scopeFactory.CreateScope();
-        IAgentConversationConsumer? consumer = scope.ServiceProvider
+        return ConsumerOf(scope, conversation)?.Billing(conversation);
+    }
+
+    private static IAgentConversationConsumer? ConsumerOf(IServiceScope scope, AgentConversation conversation)
+    {
+        return scope.ServiceProvider
             .GetServices<IAgentConversationConsumer>()
             .FirstOrDefault(candidate => candidate.Purpose == conversation.Purpose);
-
-        return consumer?.Billing(conversation);
     }
 
     public static AgentConversationTurnChanged Change(AgentConversation conversation, AgentConversationTurn turn)

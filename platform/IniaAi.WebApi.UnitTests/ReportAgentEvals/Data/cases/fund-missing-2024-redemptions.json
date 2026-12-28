@@ -1,0 +1,74 @@
+{
+  "id": "fund-missing-2024-redemptions",
+  "kind": "fix",
+  "correctionClass": "F",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "fund",
+  "requiresTools": [],
+  "conversation": {
+    "say": "The 2024 redemptions are blank in the scorecard. Fill them in from the annual report.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 2.0
+  },
+  "expect": {
+    "paragraphs": [],
+    "mustNotState": [],
+    "cells": [
+      {
+        "cell": "Inputs!C5",
+        "value": "18.7"
+      }
+    ],
+    "recalculated": [
+      {
+        "cell": "Summary!B5",
+        "value": "-5.5"
+      }
+    ],
+    "allowedParagraphs": [],
+    "allowedCells": [
+      "Inputs!C5"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "The 2024 redemptions are blank in the scorecard. Fill them in from the annual report.",
+        "rounds": [
+          {
+            "answer": "I filled in 2024 redemptions of 18.7 from page 2 of the annual report. The change in redemptions now calculates to -5.5.",
+            "calls": [
+              {
+                "tool": "propose_workbook_edit",
+                "arguments": {
+                  "workbookId": "doc-fund-scorecard",
+                  "baseSha256": "b50087fadb28aa8f924c148ad839a0bc90611f3116a14090fb97158ed795fded",
+                  "outPath": "out/fund-scorecard.xlsx",
+                  "cells": [
+                    "Inputs!C5"
+                  ],
+                  "explanation": "Page 2 gives redemptions of USD 18.7 million for 2024."
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": [
+              {
+                "path": "fund-scorecard.xlsx",
+                "file": "fund-scorecard-1.xlsx"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -225,6 +225,9 @@ function urlOf(value: string): URL | undefined {
 const HTTP_PROTOCOL = "http:";
 const MCP_URL_PROTOCOLS: readonly string[] = [HTTP_PROTOCOL, "https:"];
 const LOCALHOST = "localhost";
+// Docker's name for the machine it runs on: a runtime in Docker reaches a platform run outside
+// Docker in development. Like loopback, the traffic never leaves the machine. The exact name only.
+const DOCKER_HOST_MACHINE = "host.docker.internal";
 const CLUSTER_SUFFIXES: readonly string[] = [".svc", ".svc.cluster.local", ".cluster.local"];
 const IPV6_LOOPBACK = "::1";
 // fc00::/7: the first 7 bits of the first group.
@@ -262,7 +265,8 @@ export function parseMcpServerUrl(value: unknown, parse: Narrower, label: string
   if (url.protocol === HTTP_PROTOCOL && !isPrivateMcpHost(url.hostname)) {
     parse.fail(
       `${label} must use https, or http only to loopback, a name without a dot, ` +
-        "a name ending .svc, .svc.cluster.local or .cluster.local, or a private IP address, " +
+        "a name ending .svc, .svc.cluster.local or .cluster.local, a private IP address, " +
+        "or exactly host.docker.internal for local development, " +
         "and never to an internationalised (xn--) name",
     );
   }
@@ -280,7 +284,7 @@ function isPrivateMcpHost(hostname: string): boolean {
   if (host.split(".").some((label) => label.startsWith(PUNYCODE_LABEL_PREFIX))) {
     return false;
   }
-  if (host === LOCALHOST || !host.includes(".")) {
+  if (host === LOCALHOST || host === DOCKER_HOST_MACHINE || !host.includes(".")) {
     return true;
   }
   return CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);

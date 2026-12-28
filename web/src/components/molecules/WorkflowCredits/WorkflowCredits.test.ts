@@ -331,6 +331,17 @@ describe('WorkflowCredits documents not used', () => {
     expect(wrapper.emitted('preview')).toHaveLength(1)
   })
 
+  it('leaves out a workbook version a later accepted change replaced', () => {
+    const wrapper = factory({
+      ...baseExecution,
+      workflowExecutionDocuments: [inputDoc()],
+      excludedDocuments: [droppedDoc({ fileId: 'fReplaced', name: 'Example spread', extension: '.xlsx', exclusionReason: 'ReplacedByEdit' })],
+    })
+
+    expect(wrapper.find('[data-testid="document-row-fReplaced"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="documents-trigger-excluded"]').exists()).toBe(false)
+  })
+
   it('shows no list when the run used everything it was sent', () => {
     const wrapper = factory({
       ...baseExecution,

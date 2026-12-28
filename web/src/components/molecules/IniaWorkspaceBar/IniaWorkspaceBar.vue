@@ -3,9 +3,12 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft } from '@lucide/vue'
 import ChangeStepper from '@/components/atoms/ChangeStepper/ChangeStepper.vue'
+import ChangeViewSwitch from '@/components/atoms/ChangeViewSwitch/ChangeViewSwitch.vue'
+import type { ChangeView } from '@/lib/proposalChanges'
 import type { ChangeStep } from '@/lib/proposalSets'
 
 const { title, typeName, changeStep = null } = defineProps<{ title: string; typeName?: string | null; changeStep?: ChangeStep | null }>()
+const changeView = defineModel<ChangeView>('changeView', { default: 'changes' })
 const emit = defineEmits<{ close: []; stepChange: [by: number] }>()
 
 const { t } = useI18n()
@@ -23,7 +26,13 @@ const subtitle = computed(() => (typeName ? t('shared.inia.workingWith', { type:
       <h1 class="inia-bar__heading">{{ title }}</h1>
       <p class="inia-bar__subtitle">{{ subtitle }}</p>
     </div>
-    <ChangeStepper v-if="changeStep" class="inia-bar__stepper" :step="changeStep" announce test-id-prefix="inia-change" @step="emit('stepChange', $event)" />
+    <div v-if="$slots.default" class="inia-bar__files">
+      <slot />
+    </div>
+    <div v-if="changeStep" class="inia-bar__changes">
+      <ChangeViewSwitch v-model="changeView" />
+      <ChangeStepper v-if="changeStep.count > 1" :step="changeStep" announce test-id-prefix="inia-change" @step="emit('stepChange', $event)" />
+    </div>
   </div>
 </template>
 
@@ -59,8 +68,23 @@ const subtitle = computed(() => (typeName ? t('shared.inia.workingWith', { type:
   height: 16px;
 }
 
-.inia-bar__stepper {
+.inia-bar__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
   margin-inline-start: auto;
+}
+
+.inia-bar__changes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.inia-bar__files + .inia-bar__changes {
+  margin-inline-start: 0;
 }
 
 .inia-bar__title {

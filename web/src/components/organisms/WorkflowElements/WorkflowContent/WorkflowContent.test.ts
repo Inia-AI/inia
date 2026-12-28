@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
+import { BASE_AFTER_SAVE_KEY, isEditChanged, PARAGRAPH_EDITS_KEY, type ParagraphEdit } from '@/lib/paragraphEdits'
 import { OPEN_INIA_KEY, type IniaEntry } from '@/lib/iniaWorkspace'
 import { INIA_REVIEW_KEY, type IniaReview, type ParagraphChange } from '@/lib/proposalSets'
 import type { ChangeView } from '@/lib/proposalChanges'
@@ -546,6 +547,138 @@ describe('WorkflowContent paragraph writes', () => {
     wrapper.unmount()
 
     expect(wrapper.emitted('editing')?.at(-1)).toEqual([false])
+  })
+
+  describe('when the page keeps the edits', () => {
+    const mountIn = (edits: Map<string, ParagraphEdit>, onSave: ReturnType<typeof vi.fn> = vi.fn()) =>
+      mount(WorkflowContent, {
+        props: { elementId: 'p1', workflowId: 'run-1', content: 'Revenue', actions: ['edit'], useEditor: false, baseSha256: 'base-2', onSave },
+        global: { plugins: [i18n, queries()], stubs: { AiPanel: true }, provide: { [PARAGRAPH_EDITS_KEY as symbol]: edits } },
+        attachTo: document.body,
+      })
+    const typed = (wrapper: ReturnType<typeof mountIn>) => (wrapper.get('input[aria-label="Paragraph text"]').element as HTMLInputElement).value
+    const press = async (wrapper: ReturnType<typeof mountIn>, name: string) => {
+      wrapper.findAll('button').find(button => button.text() === name)!.element.click()
+      await flushPromises()
+    }
+    const leaveWhileTyping = async (edits: Map<string, ParagraphEdit>, onSave: ReturnType<typeof vi.fn> = vi.fn()) => {
+      const wrapper = mountIn(edits, onSave)
+      ;(wrapper.get('button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+      await flushPromises()
+      await wrapper.get('input[aria-label="Paragraph text"]').setValue('My careful rewrite')
+      await wrapper.setProps({ baseSha256: 'base-3' })
+      return wrapper
+    }
+
+    it('opens the editor again with the typed text and its first base after it left the page, without taking focus', async () => {
+      const edits = reactive(new Map<string, ParagraphEdit>())
+      ;(await leaveWhileTyping(edits)).unmount()
+      const onSave = vi.fn().mockResolvedValue(undefined)
+
+      const wrapper = mountIn(edits, onSave)
+      await flushPromises()
+
+      expect(typed(wrapper)).toBe('My careful rewrite')
+      expect(wrapper.emitted('editing')).toEqual([[true]])
+      expect(document.activeElement).toBe(document.body)
+      await press(wrapper, 'Save')
+      expect(onSave).toHaveBeenCalledExactlyOnceWith({ id: 'p1', content: 'My careful rewrite', baseSha256: 'base-2' })
+      expect(edits.size).toBe(0)
+      wrapper.unmount()
+    })
+
+    const PARTS = [
+      { part: 'paragraph', field: 'Paragraph text', edit: 'Edit paragraph', props: {}, sent: 'content', nextBase: 'base-3' },
+      { part: 'heading', field: 'Heading text', edit: 'Edit heading', props: { propKey: 'subtitle', actions: ['editHeading'] }, sent: 'subtitle', nextBase: 'base-2' },
+    ]
+    it.each(PARTS)('keeps the $part editor open on the new base when more was typed while its save was running, and sends the rest with the next save', async ({ field, edit, props, sent, nextBase }) => {
+      const edits = reactive(new Map<string, ParagraphEdit>())
+      let written: () => void = () => {}
+      const onSave = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { written = resolve })).mockResolvedValue(undefined)
+      const baseAfterSave = vi.fn().mockResolvedValue('base-3')
+      const wrapper = mount(WorkflowContent, {
+        props: { elementId: 'p1', workflowId: 'run-1', content: 'Revenue', actions: ['edit'], useEditor: false, baseSha256: 'base-2', onSave, ...props },
+        global: { plugins: [i18n, queries()], stubs: { AiPanel: true }, provide: { [PARAGRAPH_EDITS_KEY as symbol]: edits, [BASE_AFTER_SAVE_KEY as symbol]: baseAfterSave } },
+        attachTo: document.body,
+      })
+      const box = () => wrapper.find<HTMLInputElement>(`input[aria-label="${field}"]`)
+      ;(wrapper.get(`button[aria-label="${edit}"]`).element as HTMLButtonElement).click()
+      await flushPromises()
+      expect(wrapper.get('[data-testid="save-partly"]').text()).toBe('')
+      await box().setValue('First words')
+      await press(wrapper, 'Save')
+      await box().setValue('First words and more')
+
+      written()
+      await flushPromises()
+
+      expect(box().exists()).toBe(true)
+      expect(box().element.value).toBe('First words and more')
+      expect(wrapper.get('[data-testid="save-partly"]').text()).toBe('Saved up to the moment you pressed Save. What you typed after that is not saved yet: save again.')
+      await press(wrapper, 'Save')
+      expect(onSave).toHaveBeenLastCalledWith({ id: 'p1', [sent]: 'First words and more', baseSha256: nextBase })
+      expect(edits.size).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('knows whether an open editor holds a change, so leaving asks only about real edits', async () => {
+      const edits = reactive(new Map<string, ParagraphEdit>())
+      const wrapper = mountIn(edits)
+      ;(wrapper.get('button[aria-label="Edit paragraph"]').element as HTMLButtonElement).click()
+      await flushPromises()
+      const kept = () => [...edits.values()][0]!
+
+      expect(isEditChanged(kept())).toBe(false)
+      await wrapper.get('input[aria-label="Paragraph text"]').setValue('My careful rewrite')
+      expect(isEditChanged(kept())).toBe(true)
+      await wrapper.get('input[aria-label="Paragraph text"]').setValue('Revenue')
+      expect(isEditChanged(kept())).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('counts an accepted refinement as a change', async () => {
+      answerCapabilities(EVERY_CAPABILITY)
+      const edits = reactive(new Map<string, ParagraphEdit>())
+      const wrapper = mountIn(edits)
+      await flushPromises()
+      wrapper.findComponent({ name: 'AiPanel' }).vm.$emit('accept', 'Refined')
+      await flushPromises()
+
+      expect(isEditChanged([...edits.values()][0]!)).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('lets the text go on Cancel', async () => {
+      const edits = reactive(new Map<string, ParagraphEdit>())
+      const wrapper = await leaveWhileTyping(edits)
+      await press(wrapper, 'Cancel')
+
+      expect(edits.size).toBe(0)
+      wrapper.unmount()
+    })
+
+    it('closes the kept editor when its save is written after it left the page, and keeps the text with the reason when it is refused', async () => {
+      for (const refusal of [undefined, { message: CHANGED, currentBase: 'base-9' }]) {
+        const edits = reactive(new Map<string, ParagraphEdit>())
+        let answer: (value: unknown) => void = () => {}
+        const wrapper = await leaveWhileTyping(edits, vi.fn(() => new Promise(resolve => { answer = resolve })))
+        await press(wrapper, 'Save')
+        wrapper.unmount()
+        const again = mountIn(edits)
+        await flushPromises()
+
+        answer(refusal)
+        await flushPromises()
+
+        expect(again.find('input').exists()).toBe(!!refusal)
+        if (refusal) {
+          expect(typed(again)).toBe('My careful rewrite')
+          expect(again.get('[role="alert"]').text()).toBe(CHANGED)
+          expect([...edits.values()][0]!.base).toBe('base-9')
+        }
+        again.unmount()
+      }
+    })
   })
 
   it('tells its paragraph when the editor opens and closes', async () => {

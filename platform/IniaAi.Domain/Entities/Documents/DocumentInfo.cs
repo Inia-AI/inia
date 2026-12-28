@@ -16,6 +16,12 @@ public partial class DocumentInfo
 {
     public const int MAX_EXCLUSION_REASON_LENGTH = 64;
 
+    /// <summary>
+    /// The exclusion reason of an output workbook, or its Word copy, that a newer version of the
+    /// workbook replaced in the run. Such a document is a version, not a file the run did not use.
+    /// </summary>
+    public const string REPLACED_BY_EDIT = "ReplacedByEdit";
+
     [Key]
     public string Id { get; private set; } = Guid.NewGuid().ToString();
     public string DocumentId { get; set; } = string.Empty;
@@ -56,9 +62,11 @@ public partial class DocumentInfo
     public string DocumentClass { get; set; } = string.Empty;
 
     /// <summary>
-    /// When a stage that runs before document processing took this document out of the run. The
-    /// row and its <see cref="JobId"/> stay for audit, but no reader keyed on the job treats the
-    /// document as run input from then on. Null while the document is run input.
+    /// When the document was taken out of the run: by a stage that runs before document processing,
+    /// or, for an output workbook and its Word copy, by a new version of the workbook that replaced
+    /// it (<see cref="REPLACED_BY_EDIT"/>). The row and its <see cref="JobId"/> stay for audit, but
+    /// no reader keyed on the job treats the document as run input from then on. Null while the
+    /// document is run input.
     /// </summary>
     public DateTime? ExcludedAt { get; private set; }
 
@@ -101,6 +109,17 @@ public partial class DocumentInfo
         ExcludedAt = excludedAt;
         ExclusionReason = reason;
     }
+
+    /// <summary>The reverse of <see cref="ExcludeFromRun"/>: the document is run input again, as when an earlier version of a workbook is restored.</summary>
+    public void IncludeInRun()
+    {
+        ExcludedAt = null;
+        ExclusionReason = null;
+    }
+
+    /// <summary>Whether a newer version of its workbook took the document out of the run (<see cref="REPLACED_BY_EDIT"/>).</summary>
+    [NotMapped]
+    public bool IsReplacedByEdit => ExcludedAt is not null && ExclusionReason == REPLACED_BY_EDIT;
 
     /// <summary>
     /// Check whether this <see cref="DocumentInfo"/> can be processed for given block.

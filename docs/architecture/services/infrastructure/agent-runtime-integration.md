@@ -6,7 +6,7 @@ description: "The shared agent-integration layer: one executor owning start → 
 
 # Agent Runtime Integration
 
-**On this page:** The executor owns the run lifecycle · Persist, then acknowledge — the order is the contract · Session-bundle custody · Protecting spend the workflow already made · What an agent run reports to usage · Which model a run calls · Declaring run fuses · One poller, one gate · A 503 is a refusal, not a transient fault · Request-repair helpers · The task setup section · Agent conversations · How the runtime reaches the platform's MCP server · Registration and the disabled default · Consumers
+**On this page:** The executor owns the run lifecycle · Persist, then acknowledge — the order is the contract · Session-bundle custody · Protecting spend the workflow already made · What an agent run reports to usage · Which model a run calls · Declaring run fuses · One poller, one gate · A 503 is a refusal, not a transient fault · Request-repair helpers · The task setup section · Agent conversations · How the runtime reaches the platform's MCP server · The final recalculation · Registration and the disabled default · Consumers
 
 Agent integration is a **platform-wide capability, not workflow machinery**: only logic
 specific to the workflow engine or the Agent block's product rules lives in a block strategy.
@@ -245,6 +245,18 @@ discarding everything the workflow spent upstream, which is the larger loss.
   deadline. At the shipped defaults the ceiling is 3 × (10 min + 30 min) ≈ **2 hours** before the
   block gives up, plus the ten-minute wait when one of the passes failed `upstream_error`. A tighter bound comes from lowering `MaxRunPasses` or `AdmissionPatienceSeconds`,
   not from a run deadline, which bounds one run rather than the block.
+
+Conversation turns do not compound this way. Their runner sets
+`AgentRunExecutionOptions.SharedLimitsFloor`, so every pass of a call shares one budget and one
+deadline: a later pass gets what the earlier ones left, counted from the first run's start, and none
+is bought with less than the floor left ($0.05 or one minute). The failed pass's verdict then stands.
+A run whose cost the runtime could not report counts as nothing spent. The clock runs through a later
+pass's own wait for a slot, and the wait ends before it would leave less than the floor. The pass
+declares the time left when it first asked and sends that same request on every try, because the
+runtime can refuse a run after registering it and then answers a changed request for its id with
+`payload_conflict`. The wait comes off the time the platform watches the run instead, which carries
+`RunDeadlineMarginSeconds` (120) on top, so a pass that waited can run past the shared deadline by
+as long as it waited, up to that margin. Workflow blocks leave the option unset.
 
 ## What an agent run reports to usage
 
@@ -485,7 +497,7 @@ stages and how it answers are on [Inia on a Report](../../../features/report-age
 | Piece | Owns |
 |---|---|
 | `IAgentConversationTurns` (`AgentConversationTurns`) | Turn numbering, the per-user, per-organization and per-deployment running caps, the order of turns within a conversation, listing and finding a user's conversations about a subject, starting a new one, starting waiting turns, cancel, and ending a conversation. A singleton: a process-wide lock serializes numbering, cap checks, opening and dispatch. |
-| `IAgentConversationConsumer` | One per purpose: the purpose's policy (`AgentConversationPolicy`), its billing, `AdmitAsync`, which admits or refuses a message under the turn layer's lock at send (Inia's spending caps; every message by default), and `StageTurnAsync`, which builds the run's prompt, documents, skills and limits, and may name a `SettleAnswer` step that shapes a completed answer before it is stored. |
+| `IAgentConversationConsumer` | One per purpose: the purpose's policy (`AgentConversationPolicy`), its billing, `AdmitAsync`, which admits or refuses a message under the turn layer's lock at send (Inia's spending caps; every message by default), and `StageTurnAsync`, which builds the run's prompt, documents, skills and limits, and may name a `SettleAnswer` step that shapes a completed answer before it is stored. `TurnUnfinishedAsync` undoes what a turn left half done when it was stopped, failed or was declined. A turn that keeps an earlier round's answer is completed, so it is not undone. It does nothing by default. |
 | `IAgentConversationRunner` (`AgentConversationRunner`) | One turn's run: run identity, the continuation from the previous turn's session bundle or a fresh start with the transcript in the prompt, custody, live activity, the spend record. A run that fails `model_refusal` settles the turn as `Refused`, not `Failed`, for every purpose. |
 | `AgentConversationLedger` | Every write that settles a turn, from any path. |
 | `IAgentConversationReaper` (`AgentConversationReaper`) | Retention, the overdue sweep, and startup recovery. |
@@ -520,10 +532,14 @@ the database, so they survive a reload and a restart. The per-user cap counts di
 a message that would start at once while the user already has the cap running is refused
 (`AgentConversation.TooManyRunning`).
 
-**Admission and spend.** After the busy refusal and the per-user cap, and still under the
-process-wide lock, the turn layer asks the purpose's consumer to admit the message
+**Admission and spend.** A send runs its checks and records its turn in one transaction that holds a
+database lock of the purpose and organization (`UserDataTransactionLock`: `pg_advisory_xact_lock` on
+PostgreSQL, `sp_getapplock` on SQL Server), inside the process-wide lock of its host, so two API hosts
+admit one organization's messages one at a time. A send that waits more than five seconds for the
+database lock is refused with `AgentConversation.Busy` and records nothing. After the busy refusal and the per-user cap, and
+still under both locks, the turn layer asks the purpose's consumer to admit the message
 (`IAgentConversationConsumer.AdmitAsync`) and returns its refusal as it is. The new turn is
-recorded before the lock is released, so the next message admitted counts it. Inia admits through
+recorded before the locks are released, so the next message admitted counts it. Inia admits through
 its spend seam, `IReportAgentSpend`, whose open default holds the daily and monthly caps
 ([spending caps](../../../features/report-agent.md#spending-caps)); the editor agent admits every message and
 warns through its own daily batches. Both read an organization's spend through `AgentSpend`: what
@@ -544,7 +560,7 @@ it and continue it; it is refused with `AgentConversation.StillAnswering` while 
 the user's conversations about the subject waits or runs. Inia uses these three; the editor agent
 opens and ends its own conversations. A purpose that refuses while busy answers a message sent
 while a turn of any of the user's conversations about the same subject is waiting or running with
-`AgentConversation.AlreadyRunning`, checked under the process-wide lock in `SubmitAsync`; the dispatch claim's
+`AgentConversation.AlreadyRunning`, checked under both locks in `SubmitAsync`; the dispatch claim's
 condition covers the same holder, purpose and subject, so a second host cannot start one either. One
 user's messages about one report never run side by side, while two users can ask about one report
 at the same time within the caps.
@@ -574,15 +590,28 @@ is on, report turns and editor turns alike, so on a runtime with a chat reserve
 name and application name). A turn is the current host's while its job service still lists the
 job. Cancel on such a turn cancels the job, which cancels the run and settles and bills the turn.
 Cancel on another host's turn cancels the run on the runtime by its run id and leaves the settle to
-that host; one with no run id yet is refused (`AgentConversation.StartingElsewhere`) rather than
-marked Cancelled while it may still run.
+that host. While a run of that turn is still starting, the stop is recorded and accepted, and the
+turn's host cancels the run once it has recorded it; the turn is never marked Cancelled while it may
+still run. `AgentConversation.StartingElsewhere` is left for a host that has no agent runtime to
+cancel another host's run with.
+
+**What a running turn records.** Each time a run of the turn ends, a retry's included, one statement
+writes the total cost of its ended runs to `CostUsd` and clears `RunExecutionId`, so a run named on a
+turn in flight is one whose cost is not counted yet. When a round's review asks for another round, the
+round's settled answer is written to `AnswerMarkdown` first, unless the review marks it as interim
+(`AnswerIsInterim`), as the editor agent does for a round that only asked to open reports. Nobody is shown it and nothing is billed
+until the turn settles. A stop from another host while no run is named is recorded and accepted. The
+running host reads it before the next round, and again once it has recorded a run it started, and then
+cancels that run; the stopping host reads the turn again after it wrote the stop, so one of the two
+always finds a run that starts at the same moment.
 
 **Settling.** The ledger writes a verdict only while the turn is in flight. A turn another party
 settled first keeps its verdict and only takes cost it was missing, and each settler bills only the
 cost its write added, so a turn is never billed twice. The turn's status is an optimistic
 concurrency token. The runner settles every fault of its own (loading, bundle reads, writes) as
 Failed with the spend its attempts reported, and Cancelled when its token is cancelled; the turn's
-job settles anything that escapes, so no fault leaves a turn in flight.
+job abandons anything that escapes as recovery does, so no fault leaves a turn in flight. A turn that
+holds the answer of a finished round completes with it instead, whichever way it settles.
 
 **Hosts and purposes.** A host declares the purposes whose turns it runs with
 `AddAgentConversationHost(purpose, …)` (`AgentConversationHostPurposes`): WebApp runs `edchat` and
@@ -601,14 +630,18 @@ the conversation, the turn and counts, never a message or an answer
 purpose's deployment cap or an organization's cap is full, once per purpose and cap in each pass,
 naming the cap.
 
-**Recovery and sweeps.** At startup `AgentConversationHostService` settles the turns of its
-purposes that this host dispatched and the database still shows in flight: each run is
-cancelled by its run id, or by the first-pass run id when the run had not reported one yet, and the
-teardown's spend is billed. It then starts waiting turns whose predecessors settled, and every
-`TurnSweepIntervalMinutes` fails turns still in flight `OverdueMarginMinutes` past their purpose's
-deadline (whatever host ran them) and starts waiting turns again. A host that returns under a new
-name never recovers its old turns; the overdue sweep settles those, and until then they hold their
-purpose's running cap. The machine name changes each time a container is recreated, so
+**Recovery and sweeps.** At startup `AgentConversationHostService` settles the turns of its purposes
+that this host dispatched and the database still shows in flight: each run is cancelled by its run
+id, or, when the turn names none, by the id its next run would have, since the host can die after the
+runtime took a run and before it was recorded. A run the runtime does not know costs nothing. The turn
+is billed the cost of its ended runs plus the teardown's spend. A turn that
+holds the answer of a finished round completes with it; any other ends Cancelled. A host that dies
+while a round is being reviewed loses that round's answer, not its cost. The host then starts
+waiting turns whose predecessors settled, and every `TurnSweepIntervalMinutes` settles in the same
+way, as Failed when no round finished, turns still in flight `OverdueMarginMinutes` past their
+purpose's deadline (whatever host ran them) and starts waiting turns again. A host that returns
+under a new name never recovers its old turns; the overdue sweep settles those, and until then they
+hold their purpose's running cap. The machine name changes each time a container is recreated, so
 `distribution/compose.yaml` and the deployment stacks set `HostInstanceId` per container (`api` and
 `admin`), and a deploy's new container recovers the turns its previous one left in flight. The code
 default stays the machine name, so two replicas never abandon each other's live turns.
@@ -627,7 +660,10 @@ consumer keeps of it: they hold what the agent read, such as a past report's out
 outlive the window because the conversation is still active. The turn's answer stays. A pruned turn
 is stamped `PrunedAt`, so each pass takes the oldest unpruned turns of each purpose, at most 500,
 and prunes each turn once. Its evidence rows go by the turn's first-pass run id and that id followed by
-the pass separator, so every pass of the turn goes whatever its run count says. An editor user's
+the pass separator, so every pass of the turn goes whatever its run count says. What a consumer keeps
+outside the conversation's rows, such as files, it drops in `ConversationDeletingAsync`, called just
+before the conversation is deleted, and in `SweepLeftoversAsync`, called once per pass for what is
+left of conversations already gone. A fault in either is logged and does not hold the pass back. An editor user's
 "New conversation" ends the old one at once, cancelling its waiting turns; Inia's New conversation
 ends nothing, so every report conversation stays live and continuable. A report's conversations end with its run: when
 `SoftDeleteCleanupService` purges a run, `AgentConversationEnding.EndForSubjectsAsync` ends every
@@ -690,7 +726,13 @@ otherwise starts fresh with the turn's message, the consumer's message after it 
 the review staged (`AgentConversationRoundReview.Documents`). Every round runs within what is left
 of the turn's budget and deadline; the clock starts when the first round starts, so the first round
 gets the whole declared deadline. A round that fails leaves the turn with the previous round's
-answer, and the turn's answer is the last completed round's.
+answer, and the turn's answer is the last completed round's. A consumer whose rounds change more than
+the answer sets `ReturnToReviewed`: the runner calls it when a later round failed or was stopped, so
+the consumer undoes what that round changed, and reviews a completed round once more, as the last
+one, when a stop interrupted its review. A fault in either settles the turn as any other fault does:
+`Completed` with the answer of an earlier finished round when the turn holds one, otherwise `Failed`.
+A turn that a crash or a fault cuts short can also complete without that call, so the consumer keeps
+with its own state what was reviewed.
 
 **The editor agent's rounds: report requests and the stop gate.** The editor agent's review
 (`EditorAgentConversationConsumer`) allows five rounds: two for report requests
@@ -730,9 +772,9 @@ taken by **Accept all**; it applies only when accepted on its own.
 waits for them to leave the job list, up to the host's shutdown timeout, so their runs are
 cancelled and billed. No waiting turn starts while the host is stopping.
 
-**Single process.** The cap and the numbering are checked under the process lock against the
-database. A second host racing the same conversation is caught by the unique turn number and
-answered with `AgentConversation.Busy`; a cap can be exceeded by one turn per extra host.
+**Several hosts.** A send's checks and its turn number hold across hosts, under the organization's
+database lock. The running caps are counted again when a turn is dispatched, under the lock of each
+host only, so dispatch passes that overlap on two hosts can exceed a running cap.
 
 **Resuming sessions.** A turn resumes the previous turn's session only when the consumer allows it
 (`AgentConversationTurnRequest.ResumeSession`). The editor agent's `EditorAgent:ResumeSessions` is off
@@ -809,6 +851,42 @@ balancer's 60-second idle timeout races the 60-second tool timeout, so the load 
 a slow tool call before it is answered. A deployment with no public load balancer, the
 one-command stack among them, has no such route.
 
+On Inia's AWS stacks the public address is closed for this route: the firewall blocks
+`/mcp/report-agent` from outside, in any case and encoding, as a second barrier behind the token. A
+deployment that publishes the API through its own proxy or load balancer should refuse the path
+there too.
+
+
+## The final recalculation
+
+`IAgentWorkbookRecalculator` calls the runtime's model-free `POST /v1/recalc` for a consumer that
+must know what a changed workbook calculates to; the report agent's round-end gate is the first
+([The final recalculation](../../../features/report-agent.md#the-final-recalculation)). It sends the original
+workbook and the edited one, each as base64 with its SHA-256, the format, `xlsx` or `xlsm`, and in
+`watch` up to 100 cells the caller must hear about however many results move. The runtime checks
+each digest, recalculates the edited file in a fresh LibreOffice sandbox with no network under its
+own 60-second deadline, and answers in the reply: the moved results with each one's value before,
+after and as stored, its formula and its number format; the new errors; the cells it cannot
+calculate; the volatile cells; the moved results that `TODAY()` or `NOW()` feeds, both workbooks
+calculated at one fixed moment; the cells and data table ranges whose stored results it could not
+confirm, each with its cell count; each watched cell a formula computes, moved or not, flagged when
+a volatile function feeds it; and the digest of the file written back. Each list stops at 1,000
+entries and comes with the count of all of them, so a count above the list's length says it was cut
+short. A moved or watched result carries `clock` when time alone can change it: `date` for
+`TODAY()`, `time` for `NOW()`. A runtime of 0.4.15 or earlier sends neither the moved volatile
+results nor the unconfirmed cells, and the client reads their absence as none. A reply that leaves a
+cell's name empty is refused whole, as one the client cannot read. Nothing is stored in the runtime.
+The admission class is `chat`, and the call is not a run: it starts no session, writes no trace and
+costs no model spend. A caller's cancellation closes the connection, and the runtime stops the
+recalculation and leaves no process behind.
+
+Every answer that is not a result is "recalculation unavailable" with a reason, never an empty
+list: the runtime's own `unavailable` outcome (`timeout`, `engine_failed`, `report_unreadable`),
+a 404 from a runtime without the route (`not_served`), any other refusal (`refused`), a runtime
+that cannot be reached (`unreachable`), a reply that cannot be read (`invalid_reply`), and a host
+whose runtime is turned off (`runtime_off`). The client's own timeout is 150 seconds, above the
+runtime's deadline and its wait for admission. Its logs carry counts and reasons, never a cell or
+a value.
 
 ## Registration and the disabled default
 
@@ -818,7 +896,9 @@ persister, the session-bundle custodian and reaper, the poll gate, and the execu
 `AgentRuntimeSettings:Enabled` is true** — the shipped default is disabled. `BlockExecutionContext.AgentRunExecutor` is therefore null exactly when
 the runtime is disabled, and a strategy that needs it fails its own block descriptively (see
 [Block Strategy Pattern](../../workflow-engine/block-strategy-pattern.md)). The conversation
-runner is registered with the executor. The rest of the [conversation](#agent-conversations) layer
+runner is registered with the executor, and the workbook recalculator's HTTP client with the
+client; with the runtime off, `IAgentWorkbookRecalculator` resolves to one that answers every call
+as unavailable. The rest of the [conversation](#agent-conversations) layer
 (`AddAgentConversations`: turns, ledger, turn job, reaper, events, host identity) is registered on
 every host, so retention keeps running after the runtime is turned off and a turn sent while it is
 off settles Failed instead of hanging.

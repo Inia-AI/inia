@@ -88,7 +88,14 @@ public sealed class ReportAgentToolCalls
             return Error.Validation(UNKNOWN_TOOL, "This server has no such tool. Call one of the tools it lists.");
         }
 
-        ProposeParagraphEditArguments? proposal = Parse<ProposeParagraphEditArguments>(arguments);
+        ToolArguments? proposal = tool switch
+        {
+            ReportAgentTools.PROPOSE_PARAGRAPH_EDIT => Parse<ProposeParagraphEditArguments>(arguments),
+            ReportAgentTools.PROPOSE_WORKBOOK_EDIT => Parse<ProposeWorkbookEditArguments>(arguments),
+            ReportAgentTools.FX_RATE => Parse<FxRateArguments>(arguments),
+            ReportAgentTools.MARKET_DATA => Parse<MarketDataArguments>(arguments),
+            _ => null,
+        };
         if (proposal is null)
         {
             _logger.LogWarning("Inia called {Tool} with malformed arguments in TurnId {TurnId}", tool, caller.TurnId);
@@ -103,9 +110,8 @@ public sealed class ReportAgentToolCalls
             UserId = caller.UserId,
             Tool = tool,
             CalledAt = DateTime.UtcNow,
-            ParagraphId = ReportAgentTools.IsParagraphId(proposal.ParagraphId) ? proposal.ParagraphId : null,
-            BaseSha256 = ReportAgentTools.IsSha256(proposal.BaseSha256) ? proposal.BaseSha256 : null,
         };
+        proposal.Describe(audit);
 
         TurnAccess access = await CheckAsync(caller, cancellationToken);
         ReportAgentToolAnswer answer;
@@ -226,7 +232,8 @@ public sealed class ReportAgentToolCalls
     /// The call's place under the limits, taken while the organization's lock is held: the turn's
     /// and the organization's counts, then the call's audit row, pending, or with the refusal as
     /// its outcome. A pending call counts as a call the tool carried out until it ends. A refused
-    /// call counts toward its turn's calls only. Over the tool's own per-turn limit the call still
+    /// call counts toward its turn's calls only, except a lookup that asked its outside service,
+    /// which counts as carried out whatever the service answered. Over the tool's own per-turn limit the call still
     /// runs, to answer a repeat with the item it recorded, and any other call is refused then.
     /// </summary>
     private async Task<Place> TakePlaceAsync(ReportAgentToolCall audit, CancellationToken cancellationToken)
@@ -243,6 +250,9 @@ public sealed class ReportAgentToolCalls
         string organizationId = audit.OrganizationId;
         string tool = audit.Tool;
         DateTime since = audit.CalledAt - _rateWindow;
+        // A lookup that asked its outside service counts whatever the service answered: a ticker it did not know,
+        // a refused key, an error or a timeout each spent a call of the service. Written out, not as a list's
+        // Contains, so SQL Server takes it inside the aggregate.
         var counted = await _userData.Repository<ReportAgentToolCall>()
             .GetAll()
             .AsNoTracking()
@@ -252,11 +262,20 @@ public sealed class ReportAgentToolCalls
             {
                 TurnCalls = group.Count(call => call.TurnId == turnId),
                 TurnToolTaken = group.Count(call => call.TurnId == turnId && call.Tool == tool
-                    && ((call.Outcome == ReportAgentToolCall.OK && !call.Repeated) || call.Outcome == ReportAgentToolCall.PENDING)),
+                    && ((call.Outcome == ReportAgentToolCall.OK && !call.Repeated) || call.Outcome == ReportAgentToolCall.PENDING
+                        || ((call.Tool == ReportAgentTools.FX_RATE || call.Tool == ReportAgentTools.MARKET_DATA)
+                            && (call.Outcome == ReportLookupErrors.TICKER_NOT_FOUND || call.Outcome == ReportLookupErrors.KEY_REFUSED
+                                || call.Outcome == ReportLookupErrors.SOURCE_UNAVAILABLE || call.Outcome == ReportAgentToolCall.FAILED)))),
                 OrganizationCalls = group.Count(call => call.OrganizationId == organizationId && call.CalledAt >= since
-                    && (call.Outcome == ReportAgentToolCall.OK || call.Outcome == ReportAgentToolCall.PENDING)),
+                    && (call.Outcome == ReportAgentToolCall.OK || call.Outcome == ReportAgentToolCall.PENDING
+                        || ((call.Tool == ReportAgentTools.FX_RATE || call.Tool == ReportAgentTools.MARKET_DATA)
+                            && (call.Outcome == ReportLookupErrors.TICKER_NOT_FOUND || call.Outcome == ReportLookupErrors.KEY_REFUSED
+                                || call.Outcome == ReportLookupErrors.SOURCE_UNAVAILABLE || call.Outcome == ReportAgentToolCall.FAILED)))),
                 OrganizationToolCalls = group.Count(call => call.OrganizationId == organizationId && call.CalledAt >= since && call.Tool == tool
-                    && (call.Outcome == ReportAgentToolCall.OK || call.Outcome == ReportAgentToolCall.PENDING)),
+                    && (call.Outcome == ReportAgentToolCall.OK || call.Outcome == ReportAgentToolCall.PENDING
+                        || ((call.Tool == ReportAgentTools.FX_RATE || call.Tool == ReportAgentTools.MARKET_DATA)
+                            && (call.Outcome == ReportLookupErrors.TICKER_NOT_FOUND || call.Outcome == ReportLookupErrors.KEY_REFUSED
+                                || call.Outcome == ReportLookupErrors.SOURCE_UNAVAILABLE || call.Outcome == ReportAgentToolCall.FAILED)))),
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (counted is null)
@@ -274,12 +293,13 @@ public sealed class ReportAgentToolCalls
             return (ReportAgentToolErrors.RateLimited(ReportAgentToolLimits.CALLS_PER_ORGANIZATION_PER_MINUTE, "tool calls"), null);
         }
 
+        bool limitedPerTurn = ReportAgentToolLimits.PerTurn.TryGetValue(tool, out (int Limit, string What) perTurn);
         if (ReportAgentToolLimits.PerOrganizationPerMinute.TryGetValue(tool, out int perMinute) && counted.OrganizationToolCalls >= perMinute)
         {
-            return (ReportAgentToolErrors.RateLimited(perMinute, tool), null);
+            return (ReportAgentToolErrors.RateLimited(perMinute, limitedPerTurn ? perTurn.What : tool), null);
         }
 
-        return ReportAgentToolLimits.PerTurn.TryGetValue(tool, out (int Limit, string What) perTurn) && counted.TurnToolTaken >= perTurn.Limit
+        return limitedPerTurn && counted.TurnToolTaken >= perTurn.Limit
             ? (null, ReportAgentToolErrors.BudgetUsed(perTurn.Limit, perTurn.What))
             : (null, null);
     }
@@ -292,7 +312,7 @@ public sealed class ReportAgentToolCalls
     private async Task<ReportAgentToolAnswer> RunAsync(
         ReportAgentToolCaller caller,
         string organizationId,
-        ProposeParagraphEditArguments proposal,
+        ToolArguments proposal,
         Error? refuseNew,
         ReportAgentToolCall audit,
         long started,
@@ -343,33 +363,84 @@ public sealed class ReportAgentToolCalls
     private async Task<ReportAgentToolAnswer> ProposeAsync(
         ReportAgentToolCaller caller,
         string organizationId,
-        ProposeParagraphEditArguments proposal,
+        ToolArguments proposal,
         Error? refuseNew,
         ReportAgentToolCall audit,
         CancellationToken cancellationToken)
     {
-        ErrorOr<ProposeParagraphEditResult> proposed = await _sender.Send(
-            new ProposeParagraphEditCommand(
-                organizationId,
-                caller.ExecutionId,
-                caller.TurnId,
-                proposal.ParagraphId,
-                proposal.BaseSha256,
-                proposal.NewText,
-                proposal.Explanation,
-                proposal.Sources?.Select(static source => new ProposedFigureSource(source.Figure, source.From, source.Document, source.Page)).ToList(),
-                refuseNew),
-            cancellationToken);
-        if (proposed.IsError)
+        if (proposal is FxRateArguments or MarketDataArguments)
         {
-            return Refusal(audit, proposed.FirstError);
+            return await LookUpAsync(caller, organizationId, proposal, refuseNew, audit, cancellationToken);
+        }
+
+        ErrorOr<Recorded> recorded = proposal switch
+        {
+            ProposeParagraphEditArguments paragraph => (await _sender.Send(
+                new ProposeParagraphEditCommand(
+                    organizationId,
+                    caller.ExecutionId,
+                    caller.TurnId,
+                    paragraph.ParagraphId,
+                    paragraph.BaseSha256,
+                    paragraph.NewText,
+                    paragraph.Explanation,
+                    paragraph.Sources?.Select(static source => new ProposedFigureSource(source.Figure, source.From, source.Document, source.Page)).ToList(),
+                    refuseNew),
+                cancellationToken)).Then(static result => new Recorded(result.ItemId, result.Message, result.ArgumentsSha256, result.Repeated)),
+            ProposeWorkbookEditArguments workbook => (await _sender.Send(
+                new ProposeWorkbookEditCommand(
+                    organizationId,
+                    caller.ExecutionId,
+                    caller.TurnId,
+                    workbook.WorkbookId,
+                    workbook.BaseSha256,
+                    workbook.OutPath,
+                    workbook.Cells,
+                    workbook.Explanation,
+                    workbook.ParagraphIds,
+                    refuseNew,
+                    workbook.WithdrawnCells),
+                cancellationToken)).Then(static result => new Recorded(result.ItemId, result.Message, result.ArgumentsSha256, result.Repeated)),
+            _ => throw new InvalidOperationException("A tool's arguments have no command."),
+        };
+        if (recorded.IsError)
+        {
+            return Refusal(audit, recorded.FirstError);
         }
 
         audit.Outcome = ReportAgentToolCall.OK;
-        audit.Repeated = proposed.Value.Repeated;
-        audit.ArgumentsSha256 = proposed.Value.ArgumentsSha256;
-        audit.ProposalItemId = proposed.Value.ItemId;
-        return new ReportAgentToolAnswer(proposed.Value.Message, IsError: false);
+        audit.Repeated = recorded.Value.Repeated;
+        audit.ArgumentsSha256 = recorded.Value.ArgumentsSha256;
+        audit.ProposalItemId = recorded.Value.ItemId;
+        return new ReportAgentToolAnswer(recorded.Value.Message, IsError: false);
+    }
+
+    /// <summary>Answers <c>fx_rate</c> or <c>market_data</c>, which record nothing but their audit row.</summary>
+    private async Task<ReportAgentToolAnswer> LookUpAsync(
+        ReportAgentToolCaller caller,
+        string organizationId,
+        ToolArguments lookup,
+        Error? refuseNew,
+        ReportAgentToolCall audit,
+        CancellationToken cancellationToken)
+    {
+        ErrorOr<string> answered = lookup switch
+        {
+            FxRateArguments rate => await _sender.Send(
+                new LookUpExchangeRateQuery(organizationId, caller.ExecutionId, rate.From, rate.To, rate.Date, refuseNew),
+                cancellationToken),
+            MarketDataArguments market => await _sender.Send(
+                new LookUpMarketDataQuery(organizationId, market.Ticker, market.Kind, market.Period, market.Periods, refuseNew),
+                cancellationToken),
+            _ => throw new InvalidOperationException("A lookup's arguments have no query."),
+        };
+        if (answered.IsError)
+        {
+            return Refusal(audit, answered.FirstError);
+        }
+
+        audit.Outcome = ReportAgentToolCall.OK;
+        return new ReportAgentToolAnswer(answered.Value, IsError: false);
     }
 
     private static ReportAgentToolAnswer Refusal(ReportAgentToolCall audit, Error error)
@@ -412,13 +483,66 @@ public sealed class ReportAgentToolCalls
     /// <param name="RefuseNew">The refusal for anything but a repeat, when the turn has used the tool's own limit.</param>
     private sealed record Place(Error? Refusal, Error? RefuseNew);
 
+    /// <summary>A tool's parsed arguments, which name in the audit row what the call is about.</summary>
+    private abstract record ToolArguments
+    {
+        public abstract void Describe(ReportAgentToolCall audit);
+    }
+
     /// <summary>The arguments of <c>propose_paragraph_edit</c>, with the JSON shape its schema gives.</summary>
     private sealed record ProposeParagraphEditArguments(
         string ParagraphId,
         string BaseSha256,
         string NewText,
         string Explanation,
-        IReadOnlyList<FigureSourceArgument>? Sources = null);
+        IReadOnlyList<FigureSourceArgument>? Sources = null) : ToolArguments
+    {
+        public override void Describe(ReportAgentToolCall audit)
+        {
+            audit.ParagraphId = ReportAgentTools.IsParagraphId(ParagraphId) ? ParagraphId : null;
+            audit.BaseSha256 = ReportAgentTools.IsSha256(BaseSha256) ? BaseSha256 : null;
+        }
+    }
+
+    /// <summary>The arguments of <c>propose_workbook_edit</c>, with the JSON shape its schema gives.</summary>
+    private sealed record ProposeWorkbookEditArguments(
+        string WorkbookId,
+        string BaseSha256,
+        string OutPath,
+        IReadOnlyList<string> Cells,
+        string Explanation,
+        IReadOnlyList<string>? ParagraphIds = null,
+        IReadOnlyList<string>? WithdrawnCells = null) : ToolArguments
+    {
+        public override void Describe(ReportAgentToolCall audit)
+        {
+            audit.WorkbookId = ReportAgentTools.IsWorkbookId(WorkbookId) ? WorkbookId : null;
+            audit.BaseSha256 = ReportAgentTools.IsSha256(BaseSha256) ? BaseSha256 : null;
+        }
+    }
+
+    /// <summary>The arguments of <c>fx_rate</c>, with the JSON shape its schema gives.</summary>
+    private sealed record FxRateArguments(string From, string To, string Date) : ToolArguments
+    {
+        public override void Describe(ReportAgentToolCall audit)
+        {
+            audit.FromCurrency = ReportAgentTools.IsCurrencyShape(From) ? From : null;
+            audit.ToCurrency = ReportAgentTools.IsCurrencyShape(To) ? To : null;
+            audit.RateDate = ReportAgentTools.DateOf(Date);
+        }
+    }
+
+    /// <summary>The arguments of <c>market_data</c>, with the JSON shape its schema gives.</summary>
+    private sealed record MarketDataArguments(string Ticker, string Kind, string? Period = null, int? Periods = null) : ToolArguments
+    {
+        public override void Describe(ReportAgentToolCall audit)
+        {
+            audit.Ticker = ReportAgentTools.IsTicker(Ticker) ? Ticker : null;
+            audit.Kind = ReportAgentTools.MarketDataKinds.ContainsKey(Kind) ? Kind : null;
+        }
+    }
+
+    private sealed record Recorded(string ItemId, string Message, string ArgumentsSha256, bool Repeated);
 
     private sealed record FigureSourceArgument(string Figure, string From, string? Document = null, int? Page = null);
 }

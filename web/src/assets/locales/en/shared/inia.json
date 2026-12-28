@@ -25,7 +25,8 @@
     "quoted": "“{quote}” in {where}",
     "quotedOnly": "“{quote}”",
     "fromPage": "{place}, from page {page} of {document}",
-    "remove": "Ask about the whole report instead"
+    "remove": "Ask about the whole report instead",
+    "findingPage": "Finding the page…"
   },
   "askAboutThis": "Ask Inia about this",
   "thread": {
@@ -97,26 +98,23 @@
       "otherSet": "Other changes from Inia to the paragraph were accepted.",
       "paragraphChanged": "The paragraph changed after Inia first proposed a change to it."
     },
-    "staleCard": "The report changed since Inia proposed this, so these changes cannot be accepted. Ask Inia to redo them on the current text, or discard them.",
-    "incomplete": "Inia stopped before it finished these changes, so they cannot be accepted. Discard them, or ask Inia again.",
-    "summary": "Changes to {count} paragraph are marked in the report. | Changes to {count} paragraphs are marked in the report.",
-    "details": "Details",
-    "placesLabel": "Changed paragraphs",
-    "goTo": "Go to {where} in the report",
     "placeGone": "A paragraph no longer in the report",
     "placeUntitled": "A paragraph without a heading",
-    "goToUntitled": "Go to the paragraph without a heading in the report",
-    "figures": "{before} to {after}",
-    "figuresAdded": "Adds {after}",
-    "figuresRemoved": "Removes {before}",
-    "reworded": "Reworded, no figures changed",
+    "figuresAdded": "adds {figures}",
+    "figuresRemoved": "removes {figures}",
+    "reworded": "wording only",
+    "addition": {
+      "text": "Text added",
+      "table": "Table added",
+      "textAndTable": "Text and table added"
+    },
     "sourcePage": "{figures} from page {page} of {document}",
     "sourceDocument": "{figures} from {document}",
     "sourceFromYou": "{figures} from you, in this conversation",
     "reason": "Inia's reason:",
     "dataDownload": "The report's data download keeps the figures from the original run.",
-    "accept": "Accept changes",
     "discard": "Discard",
+    "discardAll": "Discard all",
     "redo": "Ask Inia to redo",
     "undo": "Undo",
     "accepted": "Accepted {count} change. | Accepted {count} changes.",
@@ -124,26 +122,259 @@
     "restored": "Undone. The text is back as it was before.",
     "failed": "Your choice was not saved. Try again.",
     "unreached": "Your choice did not reach Inia. Check your connection, then try again.",
-    "working": "Inia is still answering in this conversation. Accept these changes when it has answered.",
-    "detailsFor": "Details of the changes for “{request}”",
-    "acceptFor": "Accept changes for “{request}”",
+    "working": "You can accept when Inia has finished its answer.",
     "discardFor": "Discard the changes for “{request}”",
+    "discardAllFor": "Discard all the changes for “{request}”",
+    "updatedAt": {
+      "accept": "These changes were updated as you pressed Accept, so nothing was accepted. Read them again, then choose.",
+      "discard": "These changes were updated as you pressed Discard, so nothing was discarded. Read them again, then choose."
+    },
+    "viewLeft": "The change to {name} is no longer waiting for your decision, so its view closed. The conversation shows what happened to it.",
     "undoFor": "Undo the changes for “{request}”",
     "redoFor": "Ask Inia to redo “{request}”",
     "redoMessage": "Redo your changes to {places} on the current text. The report changed after you proposed them, so they were not accepted.",
     "draftLabel": "Inia's changes waiting for you",
-    "draftSummary": "Changes to {count} paragraph | Changes to {count} paragraphs",
-    "review": "Review",
-    "reviewFor": "Review: go to the first change in the report",
-    "draftDetailsFor": "Details of Inia's changes",
     "acceptAll": "Accept all",
     "acceptAllFor": "Accept all of Inia's changes",
     "discardDraftFor": "Discard all of Inia's changes",
     "view": {
-      "label": "Show in the report",
+      "label": "Show the changes in the report as",
       "changes": "Changes",
       "new": "New text",
       "original": "Original"
+    },
+    "restoredWorkbook": "Undone. The workbook is back as it was before, as a new version.",
+    "restoredBoth": "Undone. The text and the workbook are back as they were before.",
+    "redoUntitled": "a paragraph without a heading | {count} paragraphs without a heading",
+    "redoMessageWorkbook": "Redo your change to the workbook {names} on its current version. The workbook changed after you proposed it, so it was not accepted. | Redo your changes to the workbooks {names} on their current versions. A workbook changed after you proposed them, so they were not accepted.",
+    "redoMessageBoth": "Redo your changes to {places} on the current text, and to the workbook {names} on its current version. The report or the workbook changed after you proposed them, so they were not accepted. | Redo your changes to {places} on the current text, and to the workbooks {names} on their current versions. The report or a workbook changed after you proposed them, so they were not accepted.",
+    "blocked": {
+      "failed": "{names} did not pass the workbook check, so this change cannot be accepted. | {names} did not pass the workbook check, so none of these changes can be accepted.",
+      "unchecked": "{names} could not be checked, so this change cannot be accepted. | {names} could not be checked, so none of these changes can be accepted.",
+      "both": "{failed} did not pass the workbook check and {unchecked} could not be checked, so none of these changes can be accepted.",
+      "oneFile": "The Excel file"
+    },
+    "retry": "Ask Inia to try again",
+    "retryFor": "Ask Inia to try again with {names}",
+    "retryMessage": {
+      "failed": "Propose your change to the workbook {names} again. The file did not pass the workbook check, so these changes could not be accepted. | Propose your changes to the workbooks {names} again. The files did not pass the workbook check, so these changes could not be accepted.",
+      "unchecked": "Propose your change to the workbook {names} again. The file could not be checked, so these changes could not be accepted. | Propose your changes to the workbooks {names} again. The files could not be checked, so these changes could not be accepted.",
+      "both": "Propose your changes to the workbooks {names} again. {failed} did not pass the workbook check and {unchecked} could not be checked, so these changes could not be accepted."
+    },
+    "undoWorkbookMoved": "The workbook {name} has a newer version than the one these changes made, so nothing was undone. To go back, open History beside the workbook at the top of the report and restore the version you want.",
+    "undoWorkbookGone": "The workbook {name} is no longer in this report, so its change cannot be undone. | A workbook these changes edited is no longer in this report, so nothing was undone. To take back the change to another workbook, open History beside it at the top of the report and restore the version you want.",
+    "unread": {
+      "reading": "Reading the report again to show these changes in it.",
+      "failed": "The report could not be read again, so these changes are not shown in it and cannot be accepted yet.",
+      "differs": "These changes were made on a newer text than the report shows, so they are not shown in it and cannot be accepted yet."
+    },
+    "readAgain": "Read the report again",
+    "listLabel": "Inia's changes",
+    "showAll": "Show all {count} changes",
+    "showFewer": "Show fewer",
+    "accept": "Accept",
+    "acceptOneFor": "Accept Inia's change",
+    "acceptFor": "Accept the changes for “{request}”",
+    "discardOneFor": "Discard Inia's change",
+    "staleCard": "The report changed after Inia proposed this, so it cannot be accepted.",
+    "staleCardWorkbook": "The Excel file changed after Inia proposed this, so it cannot be accepted. | An Excel file changed after Inia proposed this, so it cannot be accepted.",
+    "incomplete": "Inia stopped before it finished, so this cannot be accepted. Discard it, then ask again.",
+    "figuresMany": "{count} figure changed | {count} figures changed",
+    "excel": "Excel:",
+    "readReason": "Shows it in the report, with Inia's reason",
+    "notRecalculated": "The Excel file could not be recalculated, so its results are not confirmed."
+  },
+  "workbook": {
+    "downloadProposed": "Download {name}, proposed version",
+    "downloadVersion": "Download {name}, version {number}",
+    "downloadFailed": "{name} did not download. Try again.",
+    "chip": {
+      "version": "Version {number}",
+      "changeProposed": "Change proposed",
+      "history": "History",
+      "historyFor": "History of {name}",
+      "download": "Download {name}, version {number}",
+      "downloadCurrent": "Download {name}"
+    },
+    "history": {
+      "title": "Versions of {name}",
+      "description": "Each accepted change stores a new file that points to the one it replaces. Downloads and Continue to next workflow use the newest.",
+      "version": "Version {number} · {note}",
+      "kind": {
+        "original": "Made by the report",
+        "accept": "Accepted from Inia",
+        "acceptFor": "Accepted from Inia: “{request}”",
+        "undo": "Undo of a change from Inia",
+        "restore": "Version {number} restored"
+      },
+      "cellsLabel": "Input cells changed in version {number}",
+      "cellChange": "{cell}: {change}",
+      "change": "{was} to {now}",
+      "changeStored": "{value} ({was} to {now})",
+      "noCells": "No input cells changed.",
+      "current": "Current",
+      "restore": "Restore",
+      "restoreFor": "Restore version {number} of {name}",
+      "confirm": "Make version {number} the workbook in use? It is stored as a new version, and every version stays in this list.",
+      "cancel": "Cancel",
+      "confirmRestore": "Yes, restore version {number}",
+      "restored": "Version {number} is in use again, stored as a new version.",
+      "restoreFailed": "The version was not restored. Try again.",
+      "loading": "Loading the versions.",
+      "loadFailed": "The versions did not load. Close this and open History again.",
+      "cellNamed": "{name} ({cell})"
+    },
+    "warnings": {
+      "label": "Warnings about Inia's changes",
+      "hidden": "Warning:",
+      "confirmTitle": "Accept changes that carry a warning?",
+      "confirmDescription": "Read each warning. Accept only if the new values are right.",
+      "confirm": "Accept with these warnings",
+      "cancel": "Cancel"
+    },
+    "formula": {
+      "added": "Formula added: {now}",
+      "changed": "Formula: {was} to {now}",
+      "replaced": {
+        "number": "Formula replaced by a number",
+        "value": "Formula replaced by a value",
+        "nothing": "Formula removed"
+      },
+      "replacedFrom": {
+        "number": "Formula replaced by a number. It was {was}",
+        "value": "Formula replaced by a value. It was {was}",
+        "nothing": "Formula removed. It was {was}"
+      },
+      "it": "It was {was}",
+      "same": {
+        "number": "formula replaced by a number",
+        "value": "formula replaced by a value",
+        "nothing": "formula removed",
+        "changed": "formula changed",
+        "added": "now a formula"
+      }
+    },
+    "see": "Opens the changes",
+    "digest": {
+      "adds": "{count} empty cell filled | {count} empty cells filled",
+      "addsColumn": "New column, {heading}",
+      "changes": "{count} cell changed | {count} cells changed",
+      "none": "No changed cells listed yet"
+    },
+    "names": {
+      "withHeading": "{label}, {heading}",
+      "column": "Column {column}",
+      "place": "{sheet}, {address}",
+      "at": "{name} ({place})"
+    },
+    "value": {
+      "to": "to",
+      "empty": "Empty",
+      "readAll": "Read all of it",
+      "readLess": "Show less",
+      "newNotKnown": "new value not known",
+      "emptyShort": "empty"
+    },
+    "view": {
+      "state": {
+        "open": "Proposed by Inia. Nothing changes until you accept.",
+        "openBlocked": "Proposed by Inia. The workbook in use is unchanged.",
+        "accepted": "Accepted as version {number}.",
+        "acceptedNoNumber": "Accepted.",
+        "notApplied": "Not applied.",
+        "replaced": "Accepted as version {number}, no longer in use.",
+        "restored": "Undone. The workbook is back as it was before this change."
+      },
+      "failed": "This file did not pass the workbook check, so it cannot be accepted.",
+      "unchecked": "This file is not checked, so its values are not known and it cannot be accepted.",
+      "notRecalculated": "The workbook could not be recalculated, so its results are the ones Inia's file stores, not known values. Excel recalculates them when the file is opened.",
+      "download": "Download the file",
+      "dataDownload": "The report's data download keeps the figures from the original run.",
+      "close": "Close the changes",
+      "back": "Back",
+      "backLabel": "Back to the short view",
+      "brief": {
+        "edits": "What Inia changed",
+        "results": "As a result",
+        "resultsStored": "Results stored in the file, not recalculated",
+        "none": "No other result moved.",
+        "moreEdits": "and {count} more cell | and {count} more cells",
+        "moreReplaced": "and {count} more cells, {replaced} with a formula replaced",
+        "moreStriking": "{count} more result changed its text or shows an error. | {count} more results changed their text or show an error.",
+        "kept": "{count} result is not known until you open the file in Excel. | {count} results are not known until you open the file in Excel.",
+        "typedSome": "Typed in. The others are formulas.",
+        "typedAll": "Typed in, not formulas.",
+        "typedNone": "All formulas.",
+        "typed": "typed in",
+        "seeAllResults": "See the result that moved | See all {count} results",
+        "seeMoreResults": "See more of the {count} results",
+        "seeAllEdits": "See all {count} cells",
+        "seeDetails": "See the details",
+        "tableLabel": "The new column in {sheet}, beside the columns before it",
+        "row": "Row"
+      },
+      "list": {
+        "results": "{count} result | {count} results",
+        "more": "{count} more result moved and is not listed here. Download the workbook to see it. | {count} more results moved and are not listed here. Download the workbook to see them."
+      },
+      "why": "Why",
+      "backToSheet": "Back to the sheet"
+    },
+    "documents": {
+      "edited": "Version {number}, edited",
+      "see": "See what changed",
+      "seeFor": "See what changed in {name}"
+    },
+    "preview": {
+      "loading": "Opening the workbook",
+      "grid": "{sheet}, read only",
+      "sheets": "Sheets",
+      "cell": {
+        "was": "was {was}",
+        "edited": "changed by Inia",
+        "moved": "recalculated",
+        "stored": "result in Inia's file, not recalculated"
+      },
+      "rowGap": {
+        "left": "Row {first} is not shown | Rows {first} to {last} are not shown",
+        "hidden": "Row {first} is hidden in the workbook | Rows {first} to {last} are hidden in the workbook"
+      },
+      "columnGap": {
+        "left": "Column {first} is not shown | Columns {first} to {last} are not shown",
+        "hidden": "Column {first} is hidden in the workbook | Columns {first} to {last} are hidden in the workbook",
+        "short": "{first} | {first} to {last}"
+      },
+      "hiddenRow": "hidden row",
+      "hiddenColumn": "hidden column",
+      "quietSheet": "nothing changed on this sheet",
+      "tabEdited": "{count} cell changed by Inia | {count} cells changed by Inia",
+      "tabMoved": "{count} result moved | {count} results moved",
+      "previousChange": "Previous change",
+      "nextChange": "Next change",
+      "change": "Change {at} of {count}",
+      "keyEdited": "Changed by Inia",
+      "keyMoved": "Recalculated",
+      "replaced": "{count} formula replaced by a value | {count} formulas replaced by values",
+      "typed": "Typed in, not a formula",
+      "changes": "{count} changes",
+      "hidden": "hidden",
+      "hiddenSheet": "hidden in the workbook",
+      "quietSheets": "{count} sheet with no change | {count} sheets with no change",
+      "sheetNotShown": "not shown here. See the list of changes",
+      "changeShown": "Change {at} of {count} shown",
+      "kept": "Not known until you open the file in Excel",
+      "keyStored": "Result in Inia's file, not recalculated",
+      "hiddenMove": "Moved by less than the cell shows",
+      "unmarked": "{count} more result moved and is not marked here. | {count} more results moved and are not marked here.",
+      "moreStriking": "{count} more result to check | {count} more results to check",
+      "gapChanged": "with {count} changed cell | with {count} changed cells",
+      "seeList": "See the list of changes",
+      "hiddenEdit": "Changed by less than the cell shows",
+      "unknown": "{count} result had no stored value before, so it is not marked. | {count} results had no stored value before, so they are not marked.",
+      "opened": "The workbook is open.",
+      "listed": "The changes are listed without the sheet.",
+      "notOpened": "The workbook did not open as a sheet.",
+      "tryAgain": "Try again"
     }
   }
 }

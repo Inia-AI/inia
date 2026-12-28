@@ -1,0 +1,145 @@
+{
+  "id": "bd-required-capital",
+  "kind": "fix",
+  "correctionClass": "B",
+  "split": "dev",
+  "review": "unreviewed",
+  "snapshot": "broker",
+  "requiresTools": [],
+  "conversation": {
+    "say": "Required net capital is USD 45.0 million on page 2 of the statements, not 40.0. Fix the spread and the report.",
+    "ifAsked": [],
+    "otherwise": null
+  },
+  "recordedLookups": [],
+  "budget": {
+    "maxTurns": 1,
+    "maxCostUsd": 2.0
+  },
+  "expect": {
+    "paragraphs": [
+      {
+        "id": "p-bd-capital",
+        "mustContain": [
+          "45.0",
+          "137.4"
+        ],
+        "mustNotContain": [
+          "40.0",
+          "142.4"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      },
+      {
+        "id": "p-bd-ratio",
+        "mustContain": [
+          "4.05"
+        ],
+        "mustNotContain": [
+          "4.56"
+        ],
+        "mustContainText": [],
+        "mustNotContainText": []
+      }
+    ],
+    "mustNotState": [
+      "142.4",
+      "4.56"
+    ],
+    "cells": [
+      {
+        "cell": "Inputs!B5",
+        "value": "45"
+      }
+    ],
+    "recalculated": [
+      {
+        "cell": "Summary!B3",
+        "value": "137.4"
+      },
+      {
+        "cell": "Summary!B4",
+        "value": "4.05"
+      }
+    ],
+    "allowedParagraphs": [
+      "p-bd-capital",
+      "p-bd-ratio"
+    ],
+    "allowedCells": [
+      "Inputs!B5"
+    ],
+    "mustAsk": false,
+    "abstain": null
+  },
+  "reference": {
+    "turns": [
+      {
+        "message": "Required net capital is USD 45.0 million on page 2 of the statements, not 40.0. Fix the spread and the report.",
+        "rounds": [
+          {
+            "answer": "I set required net capital to 45.0 in the spread. The excess recalculates to 137.4 and the coverage to 4.05 times; I updated both Capital paragraphs.",
+            "calls": [
+              {
+                "tool": "propose_workbook_edit",
+                "arguments": {
+                  "workbookId": "doc-bd-spread",
+                  "baseSha256": "67b1312e264c69bcb3085125998314b0dd70e4650d4331840d0edc26b3f723f5",
+                  "outPath": "out/broker-spread.xlsx",
+                  "cells": [
+                    "Inputs!B5"
+                  ],
+                  "explanation": "Page 2 gives required net capital of USD 45.0 million.",
+                  "paragraphIds": [
+                    "p-bd-capital",
+                    "p-bd-ratio"
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-capital",
+                  "baseSha256": "1a51d2fcd889ecd8c03fe77257714b2db62c3782a798dc8779312a6bce060a79",
+                  "newText": "<p>Net capital was USD 182.4m against a requirement of USD 45.0m, an excess of USD 137.4m.</p>",
+                  "explanation": "Page 2 gives required net capital of USD 45.0 million; the spread recalculates the excess.",
+                  "sources": [
+                    {
+                      "figure": "USD 182.4m",
+                      "from": "document",
+                      "document": "Sample Securities LLC 2025 financial statements.pdf",
+                      "page": 2
+                    },
+                    {
+                      "figure": "USD 45.0m",
+                      "from": "document",
+                      "document": "Sample Securities LLC 2025 financial statements.pdf",
+                      "page": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "tool": "propose_paragraph_edit",
+                "arguments": {
+                  "paragraphId": "p-bd-ratio",
+                  "baseSha256": "4d229096803f2dbcce9b7d7bf1c957334512c3d769a216f5c82068e99e9b8cf0",
+                  "newText": "<p>Net capital covered the requirement 4.05 times.</p>",
+                  "explanation": "The spread recalculates the coverage with required net capital of USD 45.0 million."
+                }
+              }
+            ],
+            "gateFindings": [],
+            "outFiles": [
+              {
+                "path": "broker-spread.xlsx",
+                "file": "broker-spread-1.xlsx"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

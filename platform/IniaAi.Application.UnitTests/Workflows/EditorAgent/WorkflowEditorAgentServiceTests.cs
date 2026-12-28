@@ -496,24 +496,37 @@ public sealed partial class WorkflowEditorAgentServiceTests : IAsyncDisposable
 
     /// <summary>
     /// A turn another host runs is stopped through the runtime by its run id and left for that host
-    /// to settle; one with no run id yet is refused, never marked Cancelled while it may still run.
+    /// to settle; one with no run id yet is left for that host to stop, never marked Cancelled while it may still run.
     /// </summary>
     [Fact]
-    public async Task CancelTurnAsync_TurnOfAnotherHost_CancelsTheRunOrRefuses_ButNeverMarksIt()
+    public async Task CancelTurnAsync_TurnOfAnotherHost_CancelsTheRunOrLeavesTheStopToThatHost_ButNeverMarksIt()
     {
         EditorAgentConversationView conversation = await StartAsync();
         string withRun = await SeedTurnOfAnotherHostAsync(conversation.Id, 1, $"edchat-{conversation.Id}-t1");
         string starting = await SeedTurnOfAnotherHostAsync(conversation.Id, 2, runId: null);
 
         ErrorOr<Success> cancelled = await Service.CancelTurnAsync(ORG_ID, USER_ID, withRun, TestContext.Current.CancellationToken);
-        ErrorOr<Success> refused = await Service.CancelTurnAsync(ORG_ID, USER_ID, starting, TestContext.Current.CancellationToken);
+        ErrorOr<Success> recorded = await Service.CancelTurnAsync(ORG_ID, USER_ID, starting, TestContext.Current.CancellationToken);
 
         Assert.False(cancelled.IsError);
         Assert.Contains($"edchat-{conversation.Id}-t1", _client.CancelledExecutionIds);
-        Assert.Equal(AgentConversationErrors.STARTING_ELSEWHERE_CODE, refused.FirstError.Code);
+        Assert.False(recorded.IsError);
         EditorAgentConversationView view = (await Service.GetConversationAsync(
             ORG_ID, USER_ID, conversation.Id, TestContext.Current.CancellationToken)).Value;
         Assert.All(view.Turns, turn => Assert.True(turn.Status.IsInFlight()));
+    }
+
+    /// <summary>The answer of a finished round is kept for recovery only: the user sees no answer until the turn completes.</summary>
+    [Fact]
+    public async Task GetConversationAsync_ATurnInALaterRound_ShowsNoAnswerYet()
+    {
+        EditorAgentConversationView conversation = await StartAsync();
+        _ = await SeedTurnOfAnotherHostAsync(conversation.Id, 1, $"edchat-{conversation.Id}-t1-p2", roundAnswer: "the first round's answer");
+
+        EditorAgentConversationView view = (await Service.GetConversationAsync(
+            ORG_ID, USER_ID, conversation.Id, TestContext.Current.CancellationToken)).Value;
+
+        Assert.Null(Assert.Single(view.Turns).AnswerMarkdown);
     }
 
     /// <summary>
@@ -676,7 +689,7 @@ public sealed partial class WorkflowEditorAgentServiceTests : IAsyncDisposable
         _ = await context.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
-    private async Task<string> SeedTurnOfAnotherHostAsync(string conversationId, int number, string? runId)
+    private async Task<string> SeedTurnOfAnotherHostAsync(string conversationId, int number, string? runId, string? roundAnswer = null)
     {
         var turn = new AgentConversationTurn
         {
@@ -687,6 +700,7 @@ public sealed partial class WorkflowEditorAgentServiceTests : IAsyncDisposable
             ModelId = SONNET,
             Status = runId is null ? AgentConversationTurnStatus.Queued : AgentConversationTurnStatus.Running,
             RunExecutionId = runId,
+            AnswerMarkdown = roundAnswer,
             JobId = "job-on-another-host",
             HostInstanceId = "another-host/IniaAi.WebApp",
             DispatchedAt = DateTime.UtcNow,

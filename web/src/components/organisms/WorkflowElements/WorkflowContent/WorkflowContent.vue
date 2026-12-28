@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { PropType, ref, computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
+import { PropType, ref, computed, inject, nextTick, onBeforeUnmount, onMounted, onUnmounted, reactive, useTemplateRef, watch } from 'vue'
 import WorkflowElementWrapper from '../WorkflowElementWrapper/WorkflowElementWrapper.vue'
 import AiPanel from '@/components/organisms/AiPanel/AiPanel.vue'
 import { Button } from '@/components/ui/button'
@@ -33,6 +33,7 @@ import { INIA_REVIEW_KEY, staleReasonKey } from '@/lib/proposalSets'
 import IniaWarning from '@/components/atoms/IniaWarning/IniaWarning.vue'
 import ParagraphHistoryDialog from '@/components/molecules/ParagraphHistoryDialog/ParagraphHistoryDialog.vue'
 import { textWithoutSources } from '@/lib/factText'
+import { BASE_AFTER_SAVE_KEY, PARAGRAPH_EDITS_KEY, isEditChanged, paragraphEditKey, type ParagraphEdits } from '@/lib/paragraphEdits'
 
 import { renderContent, sanitizeHtml, sanitizeModelHtml } from '@/lib/renderContent'
 import { vSafeHtml } from '@/lib/safeHtml'
@@ -136,21 +137,30 @@ const plainTextOf = (html: string) => textWithoutSources(new DOMParser().parseFr
 
 const contentOrigin = computed(() => renderContent(content))
 
-const openedBy = ref<'edit' | 'editHeading'>(actions?.includes('editHeading') ? 'editHeading' : 'edit')
+const keptEdits = inject(PARAGRAPH_EDITS_KEY, null)
+const baseAfterSave = inject(BASE_AFTER_SAVE_KEY, null)
+const edits: ParagraphEdits = (elementId && keptEdits) || reactive(new Map())
+const editKey = paragraphEditKey(elementId ?? '', propKey)
+const edit = computed(() => edits.get(editKey) ?? null)
+const isEditing = computed(() => !!edit.value)
+const openedHere = ref(false)
+
+const openedBy = ref<'edit' | 'editHeading'>(edit.value?.openedBy ?? (actions?.includes('editHeading') ? 'editHeading' : 'edit'))
 const editorLabel = computed(() =>
   $t(openedBy.value === 'editHeading' ? 'shared.components.workflowElement.editor.heading' : 'shared.components.workflowElement.editor.paragraph'),
 )
 const elementWrapper = useTemplateRef<InstanceType<typeof WorkflowElementWrapper>>('elementWrapper')
 const plainEditor = useTemplateRef<InstanceType<typeof Input>>('plainEditor')
 
-const isEditing = ref(false)
-const isSaving = ref(false)
-const saveRefusal = ref('')
-const editedBase = ref(baseSha256)
+const textInReport = () => (useEditor ? text.value : plainTextOf(text.value))
 
-const openEditor = () => {
-  if (!isEditing.value) editedBase.value = baseSha256
-  isEditing.value = true
+const openEditor = (initial: string) => {
+  if (edit.value) {
+    edit.value.text = initial
+    return
+  }
+  openedHere.value = true
+  edits.set(editKey, { text: initial, inReport: textInReport(), base: baseSha256, openedBy: openedBy.value, refusal: '', saving: false, partlySaved: false })
 }
 const isTerminalDialogOpen = ref(false)
 const isHistoryOpen = ref(false)
@@ -167,7 +177,7 @@ const scrollToAiPanel = async () => {
 const targetTag = ref('')
 const text = ref(contentOrigin.value)
 watch(contentOrigin, current => {
-  if (!isEditing.value) text.value = current
+  text.value = current
 })
 const proposedItem = computed(() => (change.value?.state === 'open' ? change.value.item : null))
 const markChanges = useChangeMarks()
@@ -280,14 +290,22 @@ const formattedQuestion = computed(() => {
   return $t('shared.tracer.selectionQuestion', { text: selectedText.value })
 })
 
+// The editor of a field a colleague cleared leaves the page as it closes, before the watcher below can say so.
+let toldOpen = false
+const tellEditing = (editing: boolean) => {
+  if (toldOpen !== editing) {
+    toldOpen = editing
+    $emits('editing', editing)
+  }
+}
+
 onMounted(() => {
+  if (isEditing.value) tellEditing(true)
   document.addEventListener('mouseup', handleTextSelection)
   document.addEventListener('mousedown', hideSelectionButton)
 })
 
-onBeforeUnmount(() => {
-  if (isEditing.value) $emits('editing', false)
-})
+onBeforeUnmount(() => tellEditing(false))
 
 onUnmounted(() => {
   document.removeEventListener('mouseup', handleTextSelection)
@@ -297,8 +315,7 @@ onUnmounted(() => {
 /* Event handlers */
 const onEdit = (action: 'edit' | 'editHeading') => {
   openedBy.value = action
-  if (!useEditor) text.value = plainTextOf(text.value)
-  openEditor()
+  openEditor(textInReport())
 }
 
 const onCopy = async () => {
@@ -352,8 +369,7 @@ const onTerminal = () => {
 }
 
 const onRefinementAccept = (refinedContent: string) => {
-  text.value = useEditor ? sanitizeModelHtml(refinedContent) : refinedContent
-  openEditor()
+  openEditor(useEditor ? sanitizeModelHtml(refinedContent) : refinedContent)
 }
 
 const onRemove = () => {
@@ -385,33 +401,51 @@ const onTrace = async () => {
 /* Action handlers */
 
 watch(isEditing, async editing => {
-  $emits('editing', editing)
+  tellEditing(editing)
+  const focused = document.activeElement
+  // A save sent before the paragraph left the page can close its editor while the reader works elsewhere.
+  const focusIsElsewhere = !!focused && focused !== document.body && !elementWrapper.value?.$el.contains(focused)
   await nextTick()
   if (editing) {
     ;(plainEditor.value?.$el as HTMLInputElement | undefined)?.focus()
-  } else {
+  } else if (!focusIsElsewhere) {
     elementWrapper.value?.focusAction(openedBy.value)
   }
 })
 
 const onEditCancel = () => {
   text.value = contentOrigin.value
-  saveRefusal.value = ''
-  isEditing.value = false
+  edits.delete(editKey)
 }
 
 const onEditSave = async () => {
-  isSaving.value = true
+  const saved = edit.value
+  if (!saved) {
+    return
+  }
+  const sent = saved.text
+  saved.saving = true
+  saved.partlySaved = false
   try {
-    const refusal = await onSave?.({ id: elementId ?? '', [propKey]: text.value, baseSha256: editedBase.value })
-    saveRefusal.value = refusal?.message ?? ''
-    if (!refusal) {
-      isEditing.value = false
+    const refusal = await onSave?.({ id: elementId ?? '', [propKey]: sent, baseSha256: saved.base })
+    saved.refusal = refusal?.message ?? ''
+    if (refusal) {
+      if (refusal.currentBase) saved.base = refusal.currentBase
       return
     }
-    if (refusal.currentBase) editedBase.value = refusal.currentBase
+    // The base is the hash of the paragraph's content, so saving a heading leaves it as it is.
+    if (propKey === 'content' && saved.text !== sent) {
+      saved.base = (await baseAfterSave?.(elementId ?? '', sent)) ?? saved.base
+    }
+    saved.inReport = sent
+    if (isEditChanged(saved)) {
+      saved.partlySaved = true
+    } else if (edits.get(editKey) === saved) {
+      text.value = sent
+      edits.delete(editKey)
+    }
   } finally {
-    isSaving.value = false
+    saved.saving = false
   }
 }
 
@@ -443,16 +477,17 @@ const onTerminalSubmit = () => {
     :place="place"
     :dialog-open="isHistoryOpen"
   >
-    <template v-if="isEditing">
+    <template v-if="edit">
       <!-- eslint-disable-next-line vuejs-accessibility/no-autofocus -- the editor replaces the paragraph whose Edit the user pressed, so focus moves into it -->
-      <TiptapEditor v-if="useEditor" v-model="text" :label="editorLabel" autofocus />
-      <Input v-else ref="plainEditor" v-model="text" :aria-label="editorLabel" />
-      <p class="save-refusal" role="alert" data-testid="save-refusal">{{ saveRefusal }}</p>
+      <TiptapEditor v-if="useEditor" v-model="edit.text" :label="editorLabel" :autofocus="openedHere" />
+      <Input v-else ref="plainEditor" v-model="edit.text" :aria-label="editorLabel" />
+      <p class="save-refusal" role="alert" data-testid="save-refusal">{{ edit.refusal }}</p>
+      <p class="save-partly" role="status" data-testid="save-partly">{{ edit.partlySaved ? $t('shared.components.workflowElement.partlySaved') : '' }}</p>
       <div class="flex justify-end">
         <Button class="mt-4" variant="link" @click="onEditCancel">{{
           $t('shared.components.workflowElement.actions.cancel')
         }}</Button>
-        <Button class="mt-4" variant="soft" :disabled="isSaving" @click="onEditSave">{{
+        <Button class="mt-4" variant="soft" :disabled="edit.saving" @click="onEditSave">{{
           $t('shared.components.workflowElement.actions.save')
         }}</Button>
       </div>
@@ -640,6 +675,13 @@ const onTerminalSubmit = () => {
 
 .save-refusal:empty {
   margin: 0;
+}
+
+.save-partly {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
 }
 
 .save-refusal {
